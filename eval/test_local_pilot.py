@@ -42,6 +42,13 @@ class LocalPilotTests(unittest.TestCase):
                 )
             )
             ctx.enter_context(patch("os.fsync"))
+            ctx.enter_context(
+                patch.object(
+                    pilot,
+                    "owned_server",
+                    side_effect=lambda *_: contextlib.nullcontext({"test_fixture": True}),
+                )
+            )
             ctx.enter_context(contextlib.redirect_stdout(io.StringIO()))
             ctx.enter_context(patch.object(pilot, "RemoteJudge", return_value=InventedJudge()))
             ctx.enter_context(patch("headroom.check", return_value=[]))
@@ -87,6 +94,8 @@ class LocalPilotTests(unittest.TestCase):
                 model,
                 "--enrollment-sha256",
                 en,
+                "--server-binary",
+                "test-only",
                 "--engine-archive",
                 engine,
                 "--weights",
@@ -117,6 +126,28 @@ class LocalPilotTests(unittest.TestCase):
             self.assertTrue(
                 all(r["ok"] for r in json.loads((root / "grades").read_bytes())["grades"].values())
             )
+            last = root / "capture" / "cpp.answer.json"
+            raw = json.loads(last.read_bytes())
+            raw["text"] = "mismatched public test object"
+            last.write_bytes(canonical(raw))
+            with patch.object(pilot, "RemoteJudge") as judge:
+                with self.assertRaisesRegex(ValueError, "native evidence"):
+                    execute(
+                        "grade",
+                        "--corpus",
+                        pack.root,
+                        "--capture",
+                        root / "capture",
+                        "--judge-connection",
+                        "synthetic",
+                        "--image",
+                        "fake",
+                        "--enrollment-sha256",
+                        en,
+                        "--out",
+                        root / "rejected",
+                    )
+                judge.assert_not_called()
 
 
 if __name__ == "__main__":

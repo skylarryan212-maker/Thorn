@@ -2,6 +2,14 @@
 
 import argparse
 import datetime
+from contextlib import contextmanager
+import socket
+import subprocess
+import sys
+import tarfile
+import time
+from urllib.parse import urlsplit
+from adapters import check_llama_props
 import hashlib
 import json
 import os
@@ -86,6 +94,140 @@ def enrollment(cfg):
     Model(cfg, P)  # verifies the loopback endpoint; performs no request
 
 
+@contextmanager
+def owned_server(a, cfg):
+    """Launch the verified archive member on an unused loopback port, with its actual mapped GGUF.
+    This is local operator evidence, not hardware attestation against a malicious host."""
+    if not sys.platform.startswith("linux"):
+        raise ValueError("native pilot server attachment needs Linux")
+    exe = a.server_binary.resolve()
+    weights = a.weights.resolve()
+    with tarfile.open(a.engine_archive) as arch:
+        members = [m for m in arch if m.isfile() and Path(m.name).name == "llama-server"]
+        if len(members) != 1:
+            raise ValueError("archive does not identify a single server executable")
+        with arch.extractfile(members[0]) as f:
+            binary_hash = hashlib.file_digest(f, "sha256").hexdigest()
+    if binary_hash != file_sha(exe):
+        raise ValueError("server executable differs from verified archive member")
+    u = urlsplit(cfg["base_url"])
+    if u.hostname != "127.0.0.1" or not u.port:
+        raise ValueError("pilot needs dedicated IPv4 loopback port")
+    if a.chat_template_file and file_sha(a.chat_template_file) != cfg["template_sha256"]:
+        raise ValueError("local template differs")
+    argv = [
+        str(exe),
+        "-m",
+        str(weights),
+        "-a",
+        cfg["model"],
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(u.port),
+        "-t",
+        "2",
+        "-tb",
+        "2",
+        "-ngl",
+        "0",
+        "-c",
+        "16384",
+        "-np",
+        "1",
+        "--no-webui",
+        "--no-context-shift",
+        "--no-warmup",
+    ]
+    if a.chat_template_file:
+        argv += ["--chat-template-file", str(a.chat_template_file.resolve())]
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", u.port))
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "LANG": "C.UTF-8",
+        "HOME": str(a.out.resolve()),
+        "LD_LIBRARY_PATH": str(exe.parent),
+    }
+    with (a.out / "server.private.log").open("xb") as stream:
+        proc = subprocess.Popen(
+            argv, env=env, stdin=subprocess.DEVNULL, stdout=stream, stderr=stream
+        )
+        try:
+            model = Model(cfg, P)
+            until = time.monotonic() + 90
+            while time.monotonic() < until:
+                if proc.poll() is not None:
+                    raise ValueError("verified local server exited during startup")
+                try:
+                    props = model.exchange("/props", None)
+                except RuntimeError:
+                    time.sleep(0.3)
+                    continue
+                if props.get("model_alias") != cfg["model"]:
+                    time.sleep(0.3)
+                    continue
+                break
+            else:
+                raise ValueError("verified local server never became ready")
+            check_llama_props(cfg, P, props)
+            if (
+                not props.get("model_path")
+                or not weights.samefile(props["model_path"])
+                or not props.get("build_info")
+            ):
+                raise ValueError("live server does not identify the verified weights and build")
+            path = Path("/proc") / str(proc.pid)
+            if not exe.samefile(path / "exe"):
+                raise ValueError("owned PID executable mismatch")
+            stat = weights.stat()
+            expected = (os.major(stat.st_dev), os.minor(stat.st_dev), stat.st_ino)
+            maps = (path / "maps").read_text().splitlines()
+
+            def identity(line):
+                fields = line.split(maxsplit=5)
+                dev = fields[3].split(":")
+                return int(dev[0], 16), int(dev[1], 16), int(fields[4])
+
+            if not any(identity(line) == expected for line in maps):
+                raise ValueError("GGUF not mapped by owned server PID")
+            # Confirm the loopback listener inode belongs to this PID, not another server.
+            table = (path / "net" / "tcp").read_text().splitlines()[1:]
+            inodes = {
+                line.split()[9]
+                for line in table
+                if line.split()[1].upper() == f"0100007F:{u.port:04X}" and line.split()[3] == "0A"
+            }
+            own = set()
+            for fd in (path / "fd").iterdir():
+                try:
+                    own.add(os.readlink(fd))
+                except FileNotFoundError:
+                    pass
+            if not any("socket:[" + inode + "]" in own for inode in inodes):
+                raise ValueError("serving port does not belong to owned PID")
+            proof = {
+                "binary_sha256": binary_hash,
+                "verified_model_file": weights.name,
+                "build_info": props["build_info"],
+                "mapped_weight": True,
+                "owned_loopback_listener": True,
+                "context": props["default_generation_settings"]["n_ctx"],
+                "argv": argv,
+            }
+            yield proof
+            if proc.poll() is not None:
+                raise ValueError("verified server disappeared during capture")
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(5)
+
+
 def capture(a):
     data = load_json(a.bundle)
     cfg = load_json(a.model)
@@ -109,29 +251,31 @@ def capture(a):
         raise ValueError("use clean checked-out harness")
     out = outside(a.out)
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
-    header = {
-        "scope": data["scope"],
-        "bundle_sha256": a.bundle_sha256,
-        "enrollment_sha256": a.enrollment_sha256,
-        "model": cfg,
-        "harness": run.git("rev-parse", "HEAD").decode().strip(),
-        "started_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "status": "generation only; no code executed or scored",
-    }
-    (out / "capture.json").write_bytes(canonical(header) + b"\n")
-    for lg in LANGS:
-        with (out / (lg + ".wire.jsonl")).open("xb") as native:
+    with owned_server(a, cfg) as proven:
+        header = {
+            "scope": data["scope"],
+            "server_provenance": proven,
+            "bundle_sha256": a.bundle_sha256,
+            "enrollment_sha256": a.enrollment_sha256,
+            "model": cfg,
+            "harness": run.git("rev-parse", "HEAD").decode().strip(),
+            "started_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "status": "generation only; no code executed or scored",
+        }
+        (out / "capture.json").write_bytes(canonical(header) + b"\n")
+        for lg in LANGS:
+            with (out / (lg + ".wire.jsonl")).open("xb") as native:
 
-            def log(event, detail):
-                native.write(canonical({"event": event, "utc": run.now(), **detail}) + b"\n")
-                native.flush()
-                os.fsync(native.fileno())
+                def log(event, detail):
+                    native.write(canonical({"event": event, "utc": run.now(), **detail}) + b"\n")
+                    native.flush()
+                    os.fsync(native.fileno())
 
-            answer = Model(cfg, P, audit=log).complete(data["messages"][lg])
-            with (out / (lg + ".answer.json")).open("xb") as f:
-                f.write(canonical(answer) + b"\n")
-        # No model-generated text or task detail in stdout.
-        print(lg, json.dumps(answer["usage"], sort_keys=True), flush=True)
+                answer = Model(cfg, P, audit=log).complete(data["messages"][lg])
+                with (out / (lg + ".answer.json")).open("xb") as f:
+                    f.write(canonical(answer) + b"\n")
+            # No model-generated text or task detail in stdout.
+            print(lg, json.dumps(answer["usage"], sort_keys=True), flush=True)
 
 
 def grade(a):
@@ -148,9 +292,6 @@ def grade(a):
         or run.git("status", "--porcelain", "--", "eval").strip()
     ):
         raise ValueError("cannot regrade a changed pilot enrollment, bundle or harness")
-    judge = RemoteJudge(a.image, a.judge_connection)
-    judge.preflight(run.BASE)
-    headroom.check(judge)
     key = data["task"]
     spec = run.git("show", run.BASE + ":spec/thorn.md").decode("utf-8")
     grades = {}
@@ -161,9 +302,28 @@ def grade(a):
         for language in LANGS
     ):
         raise ValueError("do not grade incomplete capture")
+    answers = {}
     for lg in LANGS:
         task = corpus.public(key, lg)
         answer = load_json(a.capture / (lg + ".answer.json"))
+        receipt = jsonl(a.capture / (lg + ".wire.jsonl"))
+        pre = [
+            {"event": "start"},
+            {"messages": data["messages"][lg]},
+            {"event": "response", "attempt": 1, **answer},
+            {"event": "awaiting_grade"},
+            {"attempt": 1},
+        ]
+        check_wire(receipt, pre, cfg, P, task, lg, spec, ids, capture_only=True)
+        answers[lg] = (answer, receipt)
+    # Only after every frozen prompt, native receipt and source matches do we open a judge.
+    judge = RemoteJudge(a.image, a.judge_connection)
+    judge.preflight(run.BASE)
+    headroom.check(judge)
+    ids = set()
+    for lg in LANGS:
+        task = corpus.public(key, lg)
+        answer, receipt = answers[lg]
         es = [{"event": "start"}]
 
         class Recorded:
@@ -182,7 +342,7 @@ def grade(a):
             attempts=1,
             log=lambda e, d: es.append({"event": e, **d}),
         )
-        check_wire(jsonl(a.capture / (lg + ".wire.jsonl")), es, cfg, P, task, lg, spec, ids)
+        check_wire(receipt, es, cfg, P, task, lg, spec, ids)
         grades[lg] = es[-1]
     with outside(a.out, corpus).open("xb") as f:
         f.write(
@@ -198,7 +358,8 @@ def main():
     a.add_argument("--corpus", required=True, type=Path)
     a.add_argument("--out", required=True, type=Path)
     a = subs.add_parser("capture")
-    for k in ("bundle", "model", "engine-archive", "weights", "out"):
+    a.add_argument("--chat-template-file", type=Path)
+    for k in ("bundle", "model", "engine-archive", "weights", "server-binary", "out"):
         a.add_argument("--" + k, required=True, type=Path)
     for k in ("bundle-sha256", "enrollment-sha256"):
         a.add_argument("--" + k, required=True)

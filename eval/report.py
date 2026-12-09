@@ -140,7 +140,7 @@ def row_from_events(events, cell, model, max_attempts):
     return row
 
 
-def check_wire(wire, events, cfg, p, task, lang, spec, ids):
+def check_wire(wire, events, cfg, p, task, lang, spec, ids, *, capture_only=False):
     """Reconstruct canonical native count and generation bodies, not two matching logs."""
     j = 0
 
@@ -204,6 +204,10 @@ def check_wire(wire, events, cfg, p, task, lang, spec, ids):
         if rid in ids:
             raise ValueError("a response was counted twice")
         ids.add(rid)
+        if capture_only:
+            if a != 1:
+                raise ValueError("capture prevalidation is first-attempt only")
+            continue
         deterministic = (
             "truncated"
             if real["finish"] == "length"
