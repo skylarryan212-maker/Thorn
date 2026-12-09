@@ -42,6 +42,12 @@ class TransportTests(unittest.TestCase):
                 "1",
                 "-subj",
                 "/CN=thorn-test-ca",
+                "-addext",
+                "basicConstraints=critical,CA:TRUE",
+                "-addext",
+                "keyUsage=critical,keyCertSign,cRLSign",
+                "-addext",
+                "subjectKeyIdentifier=hash",
                 "-keyout",
                 "ca.key",
                 "-out",
@@ -62,7 +68,10 @@ class TransportTests(unittest.TestCase):
                     name + ".csr",
                 )
                 (root / "extensions").write_text(
-                    "subjectAltName=DNS:localhost\nextendedKeyUsage=" + usage + "\n", "ascii"
+                    "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nauthorityKeyIdentifier=keyid\nsubjectKeyIdentifier=hash\nsubjectAltName=DNS:localhost\nextendedKeyUsage="
+                    + usage
+                    + "\n",
+                    "ascii",
                 )
                 cmd(
                     "x509",
