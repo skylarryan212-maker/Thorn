@@ -22,7 +22,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Test protocol with fake model and judge
-        run: python3 eval/test_eval.py
+        run: |
+          python3 eval/test_eval.py
+          python3 eval/test_pipeline.py
       - name: Compile the frozen compiler and check public programs in all five languages
         run: python3 eval/build_judge.py --output "$RUNNER_TEMP/verified-judge.json"
       - name: Test isolated compile, runtime, output and time limit classification
