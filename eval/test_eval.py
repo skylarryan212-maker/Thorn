@@ -125,6 +125,8 @@ def config():
                     "engine_sha256": "c" * 64,
                 }
             )
+        if j == 2:
+            x.update(kind="llamacpp", template_sha256=sha(b"toy-template"))
         ms.append(x)
     return {
         "models": ms,
@@ -147,12 +149,19 @@ def native(ms):
 
 
 def fake_transport(path, body):
+    if path == "/props":
+        return {
+            "model_alias": "local2",
+            "total_slots": 1,
+            "chat_template": "toy-template",
+            "default_generation_settings": {"n_ctx": 131072},
+        }
     msgs = body.get("messages", body.get("input", []))
     n = native(msgs)
     model = body["model"]
     if path == "/tokenize":
         return {"count": n, "max_model_len": 131072}
-    if path == "/responses/input_tokens":
+    if path in ("/responses/input_tokens", "/chat/completions/input_tokens"):
         return {"input_tokens": n}
     if path == "/responses":
         return {
@@ -348,6 +357,33 @@ class ProtoTests(unittest.TestCase):
         for invalid in ({**replay, "status": "pass"}, {**replay, "feedback": "arbitrary text"}):
             with self.assertRaisesRegex(ValueError, "regrade disagrees"):
                 compare_regrade([recorded], [invalid])
+
+    def test_llama_backend_requires_native_context_template_and_nonzero_reference(self):
+        cfg = config()["models"][2]
+        p = {"max_input": 600, "max_output": 128}
+        result = Model(cfg, p, fake_transport).complete(messages(TASK, "th", DOC))
+        self.assertEqual(result["usage"]["cached_input"], 0)
+        for altered in (
+            {"chat_template": "different"},
+            {"total_slots": 2},
+            {"default_generation_settings": {"n_ctx": 700}},
+        ):
+
+            def t(path, body):
+                raw = fake_transport(path, body)
+                return {**raw, **altered} if path == "/props" else raw
+
+            with self.assertRaises(InfraError):
+                Model(cfg, p, t).complete(messages(TASK, "th", DOC))
+
+        def ignored(path, body):
+            r = fake_transport(path, body)
+            if path.endswith("/input_tokens"):
+                r["input_tokens"] = 10
+            return r
+
+        with self.assertRaisesRegex(InfraError, "paired native spec count"):
+            Model(cfg, p, ignored).complete(messages(TASK, "th", DOC))
 
     def test_missing_cache_is_null_not_zero(self):
         for raw in ({"prompt_tokens": 7, "completion_tokens": 5, "total_tokens": 12},):

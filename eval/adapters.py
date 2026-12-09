@@ -33,7 +33,27 @@ def parse_usage(raw, kind):
     return {"input": i, "output": o, "cached_input": c, "reasoning_output": r}
 
 
+LOCAL_KINDS = {"vllm", "llamacpp"}
+
+
+def check_llama_props(cfg, p, props):
+    settings = props.get("default_generation_settings") or {}
+    n = settings.get("n_ctx")
+    if (
+        props.get("model_alias") != cfg["model"]
+        or props.get("total_slots") != 1
+        or not nonneg(n)
+        or n < p["max_input"] + p["max_output"]
+        or not isinstance(props.get("chat_template"), str)
+        or not props["chat_template"]
+        or sha(props["chat_template"].encode()) != cfg["template_sha256"]
+    ):
+        raise InfraError("llama.cpp actual model/template/slot context differs from enrollment")
+
+
 def count_request(cfg, ms):
+    if cfg["kind"] == "llamacpp":
+        return "/chat/completions/input_tokens", {"model": cfg["model"], "messages": ms}
     if cfg["kind"] == "responses":
         reasoning = cfg["sampling"].get("reasoning")
         return "/responses/input_tokens", {
@@ -169,7 +189,7 @@ class Model:
         self.audit = audit
         self.kind = config["kind"]
         self.id = config["model"]
-        if self.kind not in ("responses", "vllm"):
+        if self.kind not in {"responses", *LOCAL_KINDS}:
             raise ValueError("unsupported provider")
         self.url = (
             "https://api.openai.com/v1"
@@ -177,7 +197,7 @@ class Model:
             else config["base_url"].rstrip("/")
         )
         u = urlsplit(self.url)
-        if self.kind == "vllm" and (
+        if self.kind in LOCAL_KINDS and (
             u.scheme != "http"
             or u.hostname not in ("127.0.0.1", "localhost", "::1")
             or u.username
@@ -186,7 +206,7 @@ class Model:
             or u.fragment
             or u.path != "/v1"
         ):
-            raise ValueError("local vLLM must use a dedicated loopback /v1 endpoint")
+            raise ValueError("local model server must use a dedicated loopback /v1 endpoint")
 
     def _send(self, path, payload):
         headers = {"Content-Type": "application/json", "X-Client-Request-Id": self.client_id}
@@ -196,8 +216,8 @@ class Model:
                 raise InfraError("OPENAI_API_KEY not supplied")
             headers["Authorization"] = "Bearer " + key
         req = urllib.request.Request(
-            (self.url.removesuffix("/v1") if path == "/tokenize" else self.url) + path,
-            data=json.dumps(payload).encode(),
+            (self.url.removesuffix("/v1") if path in ("/tokenize", "/props") else self.url) + path,
+            data=json.dumps(payload).encode() if payload is not None else None,
             headers=headers,
         )
         try:
@@ -271,7 +291,7 @@ class Model:
     def count(self, ms):
         path, body = count_request(self.cfg, ms)
         d = self.exchange(path, body)
-        n = d.get("input_tokens" if self.kind == "responses" else "count")
+        n = d.get("count" if self.kind == "vllm" else "input_tokens")
         if not nonneg(n) or not n:
             raise InfraError("native count endpoint did not supply a positive count")
         if self.kind == "vllm":
@@ -285,6 +305,8 @@ class Model:
         return n
 
     def complete(self, ms):
+        if self.kind == "llamacpp":
+            check_llama_props(self.cfg, self.p, self.exchange("/props", None))
         predicted = self.count(ms)
         if predicted > self.p["max_input"]:
             raise InfraError("input cap reached before generation; no paid request sent")
@@ -293,7 +315,7 @@ class Model:
             stripped = copy.deepcopy(ms)
             stripped[0]["content"] = BASE
             marginal = predicted - self.count(stripped)
-            if not 0 <= marginal <= predicted:
+            if not 0 < marginal <= predicted:
                 raise InfraError("invalid paired native spec count")
         path, body = generation_request(self.cfg, self.p, ms)
         resp = self.exchange(path, body)

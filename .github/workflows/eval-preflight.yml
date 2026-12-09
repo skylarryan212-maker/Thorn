@@ -25,6 +25,7 @@ jobs:
         run: |
           python3 eval/test_eval.py
           python3 eval/test_pipeline.py
+          python3 eval/test_local_pilot.py
           command -v openssl
           python3 eval/test_transport.py
       - name: Compile the frozen compiler and check public programs in all five languages

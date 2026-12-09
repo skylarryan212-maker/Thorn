@@ -10,7 +10,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from adapters import Model
+from adapters import Model, LOCAL_KINDS
 from experiment import (
     Corpus,
     PROTOCOL,
@@ -70,13 +70,13 @@ def validate(c):
         raise ValueError("confirmation requires the digest of the frozen dev-only decision")
     models = c["models"]
     kinds = collections.Counter(x["kind"] for x in models)
-    if kinds != {"responses": 1, "vllm": 2}:
+    if kinds["responses"] != 1 or sum(kinds[x] for x in LOCAL_KINDS) != 2 or len(models) != 3:
         raise ValueError("primary design: one frontier and two independent local code models")
     if len({x["id"] for x in models}) != len(models) or len({x["model"] for x in models}) != len(
         models
     ):
         raise ValueError("distinct enrollment IDs required")
-    if len({x["weight_manifest_sha256"] for x in models if x["kind"] == "vllm"}) != 2:
+    if len({x["weight_manifest_sha256"] for x in models if x["kind"] in LOCAL_KINDS}) != 2:
         raise ValueError("two distinct sets of weights required")
     for x in models:
         if not re.fullmatch("[a-z0-9_-]{1,40}", x["id"]) or not x["model"]:
@@ -95,6 +95,7 @@ def validate(c):
                 "weight_manifest_sha256",
                 "engine_sha256",
             }
+            | ({"template_sha256"} if kind == "llamacpp" else set())
         ):
             raise ValueError(
                 "unexpected or missing enrollment fields; keep API keys out of configs"
@@ -140,13 +141,15 @@ def validate(c):
             ):
                 if not re.fullmatch("[a-f0-9]{" + str(width) + "}", x[k]):
                     raise ValueError("local immutable provenance missing: " + k)
+            if kind == "llamacpp" and not re.fullmatch("[a-f0-9]{64}", x["template_sha256"]):
+                raise ValueError("llama.cpp requires exact rendered chat-template provenance")
             Model(x, p)  # includes endpoint checks
         rates = x["usd_per_million"]
         if set(rates) != {"input", "cached_input", "output"}:
             raise ValueError("unexpected rate fields")
         for k in ("input", "cached_input", "output"):
             rate = D(str(rates[k]))
-            if not rate.is_finite() or rate < 0 or (kind == "vllm" and rate != 0):
+            if not rate.is_finite() or rate < 0 or (kind in LOCAL_KINDS and rate != 0):
                 raise ValueError("invalid approved rates")
         if D(str(rates["cached_input"])) > D(str(rates["input"])):
             raise ValueError("uncached upper bound below cached price")
@@ -260,7 +263,7 @@ def perform(args):
     out.mkdir(parents=True, exist_ok=True, mode=0o700)
     local = {x["id"]: x for x in c["models"]}
     for m in local.values():
-        if m["kind"] == "vllm":
+        if m["kind"] in LOCAL_KINDS:
             # Independently produced by the serving operator, not by the solving model.
             att = args.attestations / (m["id"] + ".json")
             doc = json.loads(att.read_text("utf-8"))
@@ -274,6 +277,8 @@ def perform(args):
             ):
                 if m[key] != doc.get(key):
                     raise ValueError("local service attestation differs: " + key)
+            if m["kind"] == "llamacpp" and doc.get("template_sha256") != m["template_sha256"]:
+                raise ValueError("template differs from enrollment")
             if (
                 not doc.get("serving_command")
                 or not doc.get("hardware")
@@ -322,7 +327,7 @@ def perform(args):
         "local_attestations": {
             k: sha((args.attestations / (k + ".json")).read_bytes())
             for k, v in local.items()
-            if v["kind"] == "vllm"
+            if v["kind"] in LOCAL_KINDS
         },
     }
     has_config(out, header)

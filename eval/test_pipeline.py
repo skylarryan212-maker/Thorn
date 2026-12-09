@@ -83,7 +83,7 @@ class PipelineTests(unittest.TestCase):
                             **m,
                             "serving_command": "test fixture",
                             "hardware": "none",
-                            "template_sha256": "a" * 64,
+                            "template_sha256": m.get("template_sha256", "a" * 64),
                             "max_model_len": 131072,
                             "server_max_output": 32768,
                         }

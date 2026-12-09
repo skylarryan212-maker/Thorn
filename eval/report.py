@@ -8,7 +8,7 @@ import json
 import math
 import random
 from pathlib import Path
-from adapters import count_request, generation_request, decode
+from adapters import count_request, generation_request, decode, check_llama_props, LOCAL_KINDS
 from experiment import (
     BASE,
     Corpus,
@@ -168,7 +168,7 @@ def check_wire(wire, events, cfg, p, task, lang, spec, ids):
 
     def count(ms):
         raw = pair(count_request(cfg, ms))
-        n = raw.get("input_tokens" if cfg["kind"] == "responses" else "count")
+        n = raw.get("count" if cfg["kind"] == "vllm" else "input_tokens")
         if not nonneg(n) or n == 0:
             raise ValueError("invalid private native count")
         if cfg["kind"] == "vllm" and (
@@ -186,9 +186,11 @@ def check_wire(wire, events, cfg, p, task, lang, spec, ids):
             raise ValueError(
                 "prompt differs from frozen task, example, starter, spec or retry history"
             )
+        if cfg["kind"] == "llamacpp":
+            check_llama_props(cfg, p, pair(("/props", None)))
         n = count(ms)
         marginal = n - count([{**ms[0], "content": BASE}, *ms[1:]]) if lang == "th" else 0
-        if not 0 <= marginal <= n:
+        if not 0 <= marginal <= n or (lang == "th" and marginal == 0):
             raise ValueError("invalid native teaching marginal")
         raw = pair(generation_request(cfg, p, ms))
         try:
@@ -619,7 +621,7 @@ def main():
     expected = {
         m["id"]: sha((args.attestations / (m["id"] + ".json")).read_bytes())
         for m in header["config"]["models"]
-        if m["kind"] == "vllm"
+        if m["kind"] in LOCAL_KINDS
     }
     if expected != header["local_attestations"]:
         raise ValueError("serving attestations changed")
