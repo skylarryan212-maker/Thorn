@@ -94,6 +94,7 @@ def main():
     tasks = run.tasks(args.task)
     if not tasks:
         ap.error("no matching tasks")
+    run.require_large(tasks)
     build = {}
     for task in tasks:
         for key in LANGUAGES:

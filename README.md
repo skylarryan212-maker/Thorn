@@ -27,7 +27,7 @@ Start with the [language specification](spec/thorn.md), [22 worked programs](ben
 ## What we measured
 
 - **Compactness:** Across the 22 submitted solutions and seven pinned tokenizers, Thorn used **40.9% fewer source tokens than the supplied Python and 28.4% fewer than minified Python**. The minified programs were actually run against all 66 fixtures. Jelly was shorter on aggregate. [Per-task counts, raw data and reproduction](bench/report/tokens.md).
-- **Correctness:** `cargo test --workspace` runs parser/lexer tests and an integration harness for 70 programs, including all three fixtures for every Thorn benchmark. Positive feature tests and small/medium benchmark fixtures also run with the runtime's allocation checker. Tests are evidence for exercised paths, not a proof of memory safety.
+- **Correctness:** `cargo test --workspace` runs parser/lexer tests and an integration harness for 70 programs, including the bundled small and medium fixtures for every Thorn benchmark (plus large fixtures if prepared). Positive feature tests and small/medium benchmark fixtures also run with the runtime's allocation checker. Tests are evidence for exercised paths, not a proof of memory safety.
 - **Speed:** The compiler emits optimized native code, but throughput depends on the task and implementations. [Paired end-to-end timings, method and limitations](bench/report/timings.md). These are application timings, not a universal language ranking.
 
 ## Reproduce the research
@@ -39,12 +39,15 @@ python -m pip install -r bench/requirements.txt
 cargo build --release
 cargo test --workspace
 cargo clippy --all-targets -- -D warnings
-python bench/run.py check -l th -a
+python bench/prepare_large.py
+python bench/run.py check -l th --large
 python bench/test_harness.py
 python bench/tokens/report.py --check
-python bench/run.py check -l jelly -a
+python bench/run.py check -l jelly --large
 python bench/measure.py --rounds 7 --output bench/.work/local-timings.json
 ```
+
+A fresh checkout runs the compiler suite with the bundled small and medium cases, without fetching benchmark data. For full checks and timing, `prepare_large.py` regenerates the 22 large inputs and retrieves the 22 frozen reference outputs from the [fixture release](https://github.com/skylarryan212-maker/Thorn/releases/tag/phase-1-fixtures-v1). It verifies all 44 files against the checked-in SHA-256 manifest. Use `--archive PATH` for an offline copy.
 
 The Jelly check deliberately returns a nonzero status if a fixture exceeds its 180-second limit. [See the actual coverage](bench/tasks/JELLY_NOTES.md), not just counts of solutions in the repository. Timing is not run as part of `cargo test`; use an otherwise idle machine.
 

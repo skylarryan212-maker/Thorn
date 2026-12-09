@@ -148,6 +148,15 @@ def first_difference(got: str, want: str) -> str:
     return f"got {len(g)} lines, want {len(w)}"
 
 
+def require_large(selected: list[Path]) -> None:
+    missing = [t.name for t in selected if any(
+        not (t / "tests" / f"3.{ext}").is_file() for ext in ("in", "out")
+    )]
+    if missing:
+        raise SystemExit("Missing large fixtures for " + ", ".join(missing)
+                         + "; run python bench/prepare_large.py first.")
+
+
 def cmd_check(args) -> int:
     failures = 0
     for task in tasks(args.task):
@@ -254,10 +263,13 @@ def main() -> int:
         if name != "consensus":
             p.add_argument("-l", "--lang", action="append", choices=list(LANGS))
         if name == "check":
+            p.add_argument("--large", action="store_true", help="require the large fixtures too")
             p.add_argument("-a", "--all", action="store_true", help="also run tests that have no expected output yet")
         if name == "time":
             p.add_argument("-n", "--repeat", type=int, default=3)
     args = ap.parse_args()
+    if args.cmd == "time" or (args.cmd == "check" and args.large):
+        require_large(tasks(args.task))
     return {"check": cmd_check, "consensus": cmd_consensus, "time": cmd_time}[args.cmd](args)
 
 

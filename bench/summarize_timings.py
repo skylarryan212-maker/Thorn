@@ -59,7 +59,7 @@ def render(data, raw_name):
         "and are not included in this five-way speed table. The Windows Jelly pass/timeout checks are separate.", "",
         f"[Raw millisecond measurements and order for every run]({raw_name}) · [Task specifications](../tasks) · [Token measurements](tokens.md)", "",
         "Reproduce on an idle machine from the checkout root:",
-        "```sh", "cargo build --release", f"python bench/measure.py --rounds {rounds} --seed {data['seed']} --output bench/.work/local-timings.json",
+        "```sh", "cargo build --release", "python bench/prepare_large.py", f"python bench/measure.py --rounds {rounds} --seed {data['seed']} --output bench/.work/local-timings.json",
         "python bench/summarize_timings.py bench/.work/local-timings.json -o bench/.work/local-timings.md", "```", "",
     ]
     return "\n".join(rows)

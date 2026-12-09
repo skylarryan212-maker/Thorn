@@ -12,6 +12,8 @@ __pycache__/
 
 # Benchmark scratch output (reports are committed under bench/report/)
 /bench/.work/
+/bench/tasks/*/tests/3.in
+/bench/tasks/*/tests/3.out
 
 # Editors / OS
 .vscode/
