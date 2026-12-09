@@ -2,7 +2,7 @@
 
 22 tasks, the same frozen input/output specifications, and 7 pinned tokenizers. This measures *these implementations*, not how efficiently a model can learn or write the language.
 
-Summed over all tasks and vocabularies, Thorn uses **40.9% fewer source tokens than the supplied Python** and **28.4% fewer than automatically minified Python**. Jelly uses 2,128 tokens per corpus on average, versus 3,250 for Thorn. Jelly's large-input completion is reported separately; short source does not imply fast execution.
+Summed over all tasks and vocabularies, Thorn uses **40.9% fewer source tokens than the supplied Python** and **28.4% fewer than automatically minified Python**. Jelly uses 2,129 tokens per corpus on average, versus 3,250 for Thorn. Jelly's large-input completion is reported separately; short source does not imply fast execution.
 
 ## Total tokens for all tasks (lower is better)
 
@@ -14,7 +14,7 @@ Summed over all tasks and vocabularies, Thorn uses **40.9% fewer source tokens t
 | JavaScript | 6,017 | 5,943 | 5,943 | 6,346 | 6,185 | 6,577 | 7,007 | 6,288.3 |
 | Rust | 7,588 | 7,505 | 7,505 | 7,946 | 7,884 | 8,275 | 8,701 | 7,914.9 |
 | C++ | 8,222 | 8,195 | 8,195 | 8,617 | 8,413 | 8,858 | 9,622 | 8,588.9 |
-| Jelly | 1,840 | 2,125 | 1,992 | 1,989 | 1,890 | 2,452 | 2,609 | 2,128.1 |
+| Jelly | 1,841 | 2,126 | 1,993 | 1,990 | 1,891 | 2,453 | 2,611 | 2,129.3 |
 
 ## Per task: average tokens across the seven vocabularies
 
@@ -36,7 +36,7 @@ Summed over all tasks and vocabularies, Thorn uses **40.9% fewer source tokens t
 | 14-csv-report | 156.9 | 228.3 | 276.9 | 342.3 | 461.4 | 634.3 | 114.3 |
 | 15-log-analyzer | 133.7 | 200.0 | 230.9 | 309.6 | 446.9 | 480.9 | 137.0 |
 | 16-bank | 278.0 | 582.6 | 624.0 | 591.0 | 806.7 | 723.6 | 377.4 |
-| 17-grades | 118.3 | 182.6 | 209.1 | 288.6 | 402.7 | 456.7 | 126.4 |
+| 17-grades | 118.3 | 182.6 | 209.1 | 288.6 | 402.7 | 456.7 | 127.6 |
 | 18-expr-eval | 393.9 | 428.4 | 493.6 | 423.1 | 767.0 | 911.6 | 280.0 |
 | 19-life | 172.1 | 257.4 | 315.9 | 390.4 | 357.3 | 457.4 | 40.1 |
 | 20-shortest-path | 207.1 | 280.0 | 320.7 | 650.6 | 456.3 | 458.4 | 118.4 |

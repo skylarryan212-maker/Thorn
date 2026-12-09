@@ -160,4 +160,4 @@ a temporary. Each error names the file, line and column and says how to fix it.
 
 Run-time (the program stops with a message and exit code 101): index out of range, missing map key,
 invalid number in `int()`/`float()`, division by zero, integer overflow, `pop` from an empty list.
-There is no undefined behaviour.
+These failures are defined by the language rather than left to the C compiler. The test suite exercises this contract; it is not a proof that the implementation has no bugs.
