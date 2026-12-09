@@ -189,6 +189,8 @@ pub const LIST_ORD_PROTOS: &str = "\
 static int cmp_$K($L a, $L b);
 static $L sort_$K($L a);
 static $E best_$K($L a, int want_max, int line);
+static void heappush_$K($L *p, $E v);
+static $E heappop_$K($L *p, int line);
 ";
 
 pub const LIST_ORD_BODY: &str = "\
@@ -239,6 +241,35 @@ static $E best_$K($L a, int want_max, int line) {
         if (want_max ? c > 0 : c < 0) b = i;
     }
     return a->data[b];
+}
+static void heappush_$K($L *p, $E v) {
+    push_$K(p, v);
+    $E *a = (*p)->data;
+    int64_t i = (*p)->len - 1;
+    while (i > 0) {
+        int64_t up = (i - 1) / 2;
+        if (cmp_$EK(v, a[up]) >= 0) break;
+        a[i] = a[up];
+        i = up;
+    }
+    a[i] = v;
+}
+static $E heappop_$K($L *p, int line) {
+    if (!len_$K(*p)) rt_panic(line, \"pop from an empty heap\");
+    $L l = unique_$K(p, 0);
+    $E *a = l->data, top = a[0], last = a[--l->len];
+    int64_t n = l->len, i = 0;
+    if (!n) return top;
+    for (;;) {
+        int64_t c = 2 * i + 1;
+        if (c >= n) break;
+        if (c + 1 < n && cmp_$EK(a[c + 1], a[c]) < 0) c++;
+        if (cmp_$EK(a[c], last) >= 0) break;
+        a[i] = a[c];
+        i = c;
+    }
+    a[i] = last;
+    return top;
 }
 ";
 

@@ -34,6 +34,7 @@ pub fn generate(p: TProgram, src: &Source) -> String {
         emitted: HashSet::new(),
         struct_done: HashSet::new(),
         sortperm_done: HashSet::new(),
+        lazy_done: HashSet::new(),
         lits: Vec::new(),
         lit_ids: HashMap::new(),
         specs: String::new(),
@@ -56,6 +57,8 @@ struct Gen<'a> {
     emitted: HashSet<Ty>,
     struct_done: HashSet<Ty>,
     sortperm_done: HashSet<Ty>,
+    /// Helpers generated on first use, by name.
+    lazy_done: HashSet<String>,
     lits: Vec<String>,
     lit_ids: HashMap<String, usize>,
     specs: String,
@@ -540,6 +543,39 @@ impl<'a> Gen<'a> {
                 &[("$E", c.as_str()), ("$EK", k.as_str())],
             );
         }
+    }
+
+    /// `transpose` for a list of lists (rows shorter than the first are truncated, as with zip).
+    fn ensure_transpose(&mut self, outer: Ty) {
+        let k = self.key(outer);
+        if !self.lazy_done.insert(format!("transpose_{k}")) {
+            return;
+        }
+        let inner = self.elem(outer);
+        let (l, ic, ik) = (self.cty(outer), self.cty(inner), self.key(inner));
+        let ek = self.key(self.elem(inner));
+        writeln!(self.protos, "static {l} transpose_{k}({l} g);").unwrap();
+        write!(
+            self.helpers,
+            "static {l} transpose_{k}({l} g) {{
+    int64_t rows = len_{k}(g);
+    if (!rows) return NULL;
+    int64_t cols = len_{ik}(g->data[0]);
+    for (int64_t r = 1; r < rows; r++) if (len_{ik}(g->data[r]) < cols) cols = len_{ik}(g->data[r]);
+    if (!cols) return NULL;
+    {l} out = alloc_{k}(cols);
+    for (int64_t c = 0; c < cols; c++) {{
+        {ic} row = alloc_{ik}(rows);
+        for (int64_t r = 0; r < rows; r++) row->data[r] = retain_{ek}(g->data[r]->data[c]);
+        row->len = rows;
+        out->data[c] = row;
+    }}
+    out->len = cols;
+    return out;
+}}
+"
+        )
+        .unwrap();
     }
 
     // ============================================================ program
@@ -1969,7 +2005,7 @@ impl<'a> Gen<'a> {
                 let clo = self.addressable(fx, vals[1].clone(), at(1));
                 let (_, el) = self.open_loop(fx, &a[0], at(0));
                 let rt = self.fns[f as usize].ret;
-                let r = self.lambda_call(fx, f, &clo, &[el.clone()]);
+                let r = self.lambda_call(fx, f, &clo, std::slice::from_ref(&el));
                 let c = self.cond_of(&r, rt);
                 fx.line(&format!(
                     "if ({c}) push_{rk}(&{}, retain_{}({el}));",
@@ -2037,7 +2073,7 @@ impl<'a> Gen<'a> {
                 };
                 let clo = self.addressable(fx, vals[1].clone(), at(1));
                 let (_, el) = self.open_loop(fx, &a[0], at(0));
-                let r = self.lambda_call(fx, f, &clo, &[el.clone()]);
+                let r = self.lambda_call(fx, f, &clo, std::slice::from_ref(&el));
                 let kv = self.stable(fx, r, kty);
                 fx.line(&format!(
                     "push_{}(slot_{rk}(&{}, {}), retain_{}({el}));",
@@ -2260,7 +2296,19 @@ impl<'a> Gen<'a> {
                 ));
                 res
             }
-            B::Push | B::Pop | B::PopAt | B::Insert | B::MapPop | B::SetAdd | B::SetRemove => {
+            B::Transpose => {
+                self.ensure_transpose(at(0));
+                owned!(format!("transpose_{k0}({})", a[0]))
+            }
+            B::Push
+            | B::Pop
+            | B::PopAt
+            | B::Insert
+            | B::MapPop
+            | B::SetAdd
+            | B::SetRemove
+            | B::HeapPush
+            | B::HeapPop => {
                 unreachable!("mutating builtins are BuiltinMut")
             }
         }
@@ -2280,7 +2328,7 @@ impl<'a> Gen<'a> {
         let mut a = Vec::new();
         for (v, arg) in vals.into_iter().zip(args) {
             let v = match b {
-                B::Push | B::Insert if a.len() + 1 == args.len() => {
+                B::Push | B::Insert | B::HeapPush if a.len() + 1 == args.len() => {
                     let t = self.take(fx, v, arg.ty);
                     Val::b(t)
                 }
@@ -2302,6 +2350,11 @@ impl<'a> Gen<'a> {
             B::Pop => self.call_result(fx, ty, format!("pop_{k}({p}, {line})")),
             B::PopAt => self.call_result(fx, ty, format!("popat_{k}({p}, {}, {line})", a[0])),
             B::MapPop => self.call_result(fx, ty, format!("pop_{k}({p}, {}, {line})", a[0])),
+            B::HeapPush => {
+                fx.line(&format!("heappush_{k}({p}, {});", a[0]));
+                Val::b("")
+            }
+            B::HeapPop => self.call_result(fx, ty, format!("heappop_{k}({p}, {line})")),
             B::SetAdd => {
                 fx.line(&format!("*slot_{k}({p}, {}) = 1;", a[0]));
                 Val::b("")

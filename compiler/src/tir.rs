@@ -191,6 +191,8 @@ pub enum Builtin {
     MapPop,
     SetAdd,
     SetRemove,
+    HeapPush,
+    HeapPop,
     // lists
     Sum,
     SumBy(FnId),
@@ -215,6 +217,7 @@ pub enum Builtin {
     Find,
     Freq,
     Uniq,
+    Transpose,
     Flat,
     Enumerate,
     Zip,

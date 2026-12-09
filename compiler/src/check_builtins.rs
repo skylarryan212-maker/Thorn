@@ -7,7 +7,9 @@ use crate::diag::{Diag, Result, Span};
 use crate::tir::{Builtin, Builtin as B, FnId, TExpr, TExprKind, TPlace};
 use crate::types::{Ty, TyKind};
 
-pub const MUTATING: &[&str] = &["push", "pop", "insert", "add", "remove"];
+pub const MUTATING: &[&str] = &[
+    "push", "pop", "insert", "add", "remove", "heappush", "heappop",
+];
 
 pub const BUILTIN_NAMES: &[&str] = &[
     "print",
@@ -17,6 +19,8 @@ pub const BUILTIN_NAMES: &[&str] = &[
     "insert",
     "add",
     "remove",
+    "heappush",
+    "heappop",
     "sum",
     "min",
     "max",
@@ -33,6 +37,7 @@ pub const BUILTIN_NAMES: &[&str] = &[
     "freq",
     "uniq",
     "flat",
+    "transpose",
     "enumerate",
     "zip",
     "join",
@@ -134,6 +139,17 @@ impl<'p> Checker<'p> {
         Ok(())
     }
 
+    /// True (and the pass marked incomplete) when `t` is still an unknown type in a soft pass,
+    /// so a check that depends on it must wait for a later pass.
+    fn deferred(&mut self, cx: &mut Cx, t: Ty) -> bool {
+        let t = self.t.shallow(t);
+        if cx.soft && self.t.unbound_var(t).is_some() && !self.t.is_numeric_var(t) {
+            cx.incomplete = true;
+            return true;
+        }
+        false
+    }
+
     fn is_closure(&self, t: Ty) -> bool {
         matches!(self.t.kind(self.t.shallow(t)), TyKind::Closure(_))
     }
@@ -147,6 +163,9 @@ impl<'p> Checker<'p> {
         name: &str,
     ) -> Result<Option<(FnId, Ty)>> {
         if !self.is_closure(f.ty) {
+            if self.deferred(cx, f.ty) {
+                return Ok(None);
+            }
             return Err(Diag::new(
                 f.span,
                 format!("`{name}` expects a lambda here, e.g. `{name}{{_*2}}`"),
@@ -185,6 +204,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Check a builtin call whose arguments are already checked.
+    #[allow(clippy::needless_range_loop)] // the checking macros take argument indices
     pub(crate) fn builtin_typed(
         &mut self,
         cx: &mut Cx,
@@ -285,6 +305,9 @@ impl<'p> Checker<'p> {
             "sum" => {
                 self.arity(name, &a, 1, 2, span)?;
                 let e = elem!(0);
+                if self.deferred(cx, e) {
+                    return Ok(Some(self.unknown(span)));
+                }
                 if n == 1 {
                     if !self.is_num(e) {
                         return Err(Diag::new(
@@ -459,6 +482,9 @@ impl<'p> Checker<'p> {
                     )
                 }
                 let e = elem!(0);
+                if self.deferred(cx, a[1].ty) {
+                    return Ok(Some(self.unknown(span)));
+                }
                 if self.is_closure(a[1].ty) {
                     let (f, r) = lam!(1, &[e]);
                     self.cond_ret(r, &a[1])?;
@@ -514,6 +540,15 @@ impl<'p> Checker<'p> {
                 match self.t.kind(e) {
                     TyKind::List(_) => done!(B::Flat, e),
                     _ => Err(Diag::new(span, "`flat` needs a list of lists")),
+                }
+            }
+            "transpose" => {
+                self.arity(name, &a, 1, 1, span)?;
+                let e = elem!(0);
+                let e = deep!(e);
+                match self.t.kind(e) {
+                    TyKind::List(_) => done!(B::Transpose, a[0].ty),
+                    _ => Err(Diag::new(span, "`transpose` needs a list of lists")),
                 }
             }
             "enumerate" => {
@@ -596,7 +631,7 @@ impl<'p> Checker<'p> {
                             kind: TExprKind::Unit,
                         },
                     );
-                    a[i] = self.to_float(x);
+                    a[i] = self.promote_float(x);
                 }
                 let b = match name {
                     "sqrt" => B::Sqrt,
@@ -613,7 +648,7 @@ impl<'p> Checker<'p> {
                 self.arity(name, &a, 1, 1, span)?;
                 self.num_arg(&a[0], name)?;
                 let x = a.pop().unwrap();
-                a.push(self.to_float(x));
+                a.push(self.promote_float(x));
                 done!(
                     match name {
                         "floor" => B::Floor,
@@ -823,7 +858,7 @@ impl<'p> Checker<'p> {
 
     fn coerce(&mut self, target: Ty, v: TExpr, ctx: &str) -> Result<TExpr> {
         if self.t.shallow(target) == Ty::FLOAT && self.t.shallow(v.ty) == Ty::INT {
-            return Ok(self.to_float(v));
+            return Ok(self.promote_float(v));
         }
         let sp = v.span;
         self.unify_at(target, v.ty, sp, ctx)?;
@@ -838,6 +873,21 @@ impl<'p> Checker<'p> {
         mut a: Vec<TExpr>,
         span: Span,
     ) -> Result<TExpr> {
+        let pt = self.t.shallow(place.ty);
+        if self.t.unbound_var(pt).is_some() && !self.t.is_numeric_var(pt) {
+            // the operation says what kind of container this is: `m[k].push(x)` makes a list
+            let elem = self.t.fresh_var(false);
+            let implied = match (name, a.len()) {
+                ("push" | "insert" | "heappush", _) | ("pop" | "heappop", 0) => {
+                    Some(self.t.list(elem))
+                }
+                ("add" | "remove", _) => Some(self.t.set(elem)),
+                _ => None,
+            };
+            if let Some(t) = implied {
+                self.unify_at(place.ty, t, span, &format!("`{name}`"))?;
+            }
+        }
         let pty = match self.need(cx, place.ty, span)? {
             Some(t) => t,
             None => return Ok(self.unknown(span)),
@@ -870,6 +920,27 @@ impl<'p> Checker<'p> {
                 let v = self.coerce(*e, v, "inserted value")?;
                 a.push(v);
                 Ok(mk(B::Insert, Ty::UNIT, place, a))
+            }
+            ("heappush", TyKind::List(e), 1) | ("heappop", TyKind::List(e), 0) => {
+                let e = *e;
+                if let Some(v) = a.pop() {
+                    a.push(self.coerce(e, v, "pushed value")?);
+                }
+                let ety = match self.need_deep(cx, e, span)? {
+                    Some(t) => t,
+                    None => return Ok(self.unknown(span)),
+                };
+                if !self.t.supports_ord(ety) {
+                    return Err(Diag::new(
+                        span,
+                        format!("{} values cannot be ordered in a heap", self.t.display(ety)),
+                    ));
+                }
+                Ok(if name == "heappush" {
+                    mk(B::HeapPush, Ty::UNIT, place, a)
+                } else {
+                    mk(B::HeapPop, e, place, a)
+                })
             }
             ("add" | "remove", TyKind::Set(e), 1) => {
                 let v = a.pop().unwrap();
@@ -906,6 +977,7 @@ impl<'p> Checker<'p> {
             .help(match name {
                 "push" | "insert" => "lists: `xs.push(v)`, `xs.insert(i,v)`",
                 "pop" => "lists: `xs.pop`, `xs.pop(i)`; maps: `m.pop(k)`",
+                "heappush" | "heappop" => "lists used as a min-heap: `h.heappush(x)`, `h.heappop`",
                 _ => "sets: `s.add(x)`, `s.remove(x)`",
             })),
         }

@@ -46,8 +46,8 @@ pub(crate) struct Cx {
     captures: Vec<(String, Ty)>,
     placeholder: Option<LocalId>,
     ret: Ty,
-    soft: bool,
-    incomplete: bool,
+    pub(crate) soft: bool,
+    pub(crate) incomplete: bool,
     loops: u32,
     hints: HashMap<NodeId, Ty>,
     new_hints: Vec<(NodeId, Ty)>,
@@ -685,13 +685,13 @@ impl<'p> Checker<'p> {
             && self.is_numberish(b.ty)
             && (self.is_float(a.ty) || self.is_float(b.ty))
         {
-            return Ok((self.to_float(a), self.to_float(b)));
+            return Ok((self.promote_float(a), self.promote_float(b)));
         }
         self.unify_at(a.ty, b.ty, span, ctx)?;
         Ok((a, b))
     }
 
-    pub(crate) fn to_float(&mut self, e: TExpr) -> TExpr {
+    pub(crate) fn promote_float(&mut self, e: TExpr) -> TExpr {
         if self.is_float(e.ty) {
             return e;
         }
@@ -706,7 +706,7 @@ impl<'p> Checker<'p> {
     /// Coerce `value` to the type of an existing slot (`int` → `float` is implicit).
     fn coerce_to(&mut self, target: Ty, value: TExpr, ctx: &str) -> Result<TExpr> {
         if self.is_float(target) && self.t.shallow(value.ty) == Ty::INT {
-            return Ok(self.to_float(value));
+            return Ok(self.promote_float(value));
         }
         let span = value.span;
         self.unify_at(target, value.ty, span, ctx)?;
@@ -816,15 +816,19 @@ impl<'p> Checker<'p> {
                     Some(t) => t,
                     None => return Ok(()),
                 };
-                let TyKind::Tuple(items) = self.t.kind(ty).clone() else {
-                    return Err(Diag::new(
-                        v.span,
-                        format!(
-                            "cannot unpack {} into {} names",
-                            self.t.display(ty),
-                            targets.len()
-                        ),
-                    ));
+                let (items, is_list) = match self.t.kind(ty).clone() {
+                    TyKind::Tuple(items) => (items, false),
+                    TyKind::List(e) => (vec![e; targets.len()], true),
+                    _ => {
+                        return Err(Diag::new(
+                            v.span,
+                            format!(
+                                "cannot unpack {} into {} names",
+                                self.t.display(ty),
+                                targets.len()
+                            ),
+                        ))
+                    }
                 };
                 if items.len() != targets.len() {
                     return Err(Diag::new(
@@ -844,15 +848,36 @@ impl<'p> Checker<'p> {
                     },
                     v,
                 ));
-                for (i, ((name, span), ity)) in targets.iter().zip(items).enumerate() {
-                    let get = self.mk(
-                        ity,
-                        *span,
-                        TExprKind::TupleGet(
-                            Box::new(self.mk(ty, *span, TExprKind::Local(tmp))),
-                            i as u32,
-                        ),
+                if is_list {
+                    // a list must hold exactly as many items as there are names
+                    let n = targets.len();
+                    let sp = s.span;
+                    let list = self.mk(ty, sp, TExprKind::Local(tmp));
+                    let len = self.mk(Ty::INT, sp, TExprKind::Builtin(Builtin::Len, vec![list]));
+                    let want = self.mk(Ty::INT, sp, TExprKind::Int(n as i64));
+                    let cond = self.mk(
+                        Ty::BOOL,
+                        sp,
+                        TExprKind::Binary(BinOp::Ne, Box::new(len), Box::new(want)),
                     );
+                    let msg = format!("expected exactly {n} items to unpack");
+                    let msg = self.mk(Ty::STR, sp, TExprKind::Str(msg));
+                    let fail =
+                        self.mk(Ty::NEVER, sp, TExprKind::Builtin(Builtin::Panic, vec![msg]));
+                    let body = TBlock {
+                        stmts: vec![TStmt::Expr(fail)],
+                        value: None,
+                    };
+                    out.push(TStmt::If(vec![(cond, body)], None));
+                }
+                for (i, ((name, span), ity)) in targets.iter().zip(items).enumerate() {
+                    let base = Box::new(self.mk(ty, *span, TExprKind::Local(tmp)));
+                    let get = if is_list {
+                        let idx = Box::new(self.mk(Ty::INT, *span, TExprKind::Int(i as i64)));
+                        self.mk(ity, *span, TExprKind::Index(base, idx))
+                    } else {
+                        self.mk(ity, *span, TExprKind::TupleGet(base, i as u32))
+                    };
                     self.assign_name(cx, name, *span, get, out)?;
                 }
             }
@@ -1045,6 +1070,17 @@ impl<'p> Checker<'p> {
         v: TExpr,
         span: Span,
     ) -> Result<TExpr> {
+        let pt = self.t.shallow(place.ty);
+        if self.t.unbound_var(pt).is_some() && !self.t.is_numeric_var(pt) {
+            // a new map entry (or an element of a list not yet typed) takes the type of what is
+            // combined with it: `m[k]+=1` makes the values ints, `m[k]+="x"` strings
+            let target = if op == BinOp::Div { Ty::FLOAT } else { v.ty };
+            self.unify_at(place.ty, target, span, "compound assignment")?;
+        }
+        if self.t.is_numeric_var(pt) && (op == BinOp::Div || self.t.shallow(v.ty) == Ty::FLOAT) {
+            // an integer literal meeting a float becomes one: `t=0;t+=1.5` makes `t` a float
+            self.t.unify(place.ty, Ty::FLOAT).ok();
+        }
         let pty = need!(self, cx, place.ty, span);
         let vt = self.t.shallow(v.ty);
         match op {
@@ -1062,7 +1098,7 @@ impl<'p> Checker<'p> {
             }
             _ if self.is_numberish(pty) && self.is_numberish(vt) => {
                 if self.is_float(pty) {
-                    Ok(self.to_float(v))
+                    Ok(self.promote_float(v))
                 } else if self.is_float(vt) {
                     if self.t.is_numeric_var(place.ty) {
                         self.t.unify(place.ty, Ty::FLOAT).ok();
@@ -1151,6 +1187,15 @@ impl<'p> Checker<'p> {
             }
             ExprKind::Index(base, idx) => {
                 let base = self.place(cx, base)?;
+                let i = self.expr(cx, idx)?;
+                let pt = self.t.shallow(base.ty);
+                if self.t.unbound_var(pt).is_some() && !self.t.is_numeric_var(pt) {
+                    // assigning into an element of a new slot (`m[a][b]+=1`): a list there would be
+                    // empty, so the slot holds a map keyed by the index
+                    let v = self.t.fresh_var(false);
+                    let m = self.t.map(i.ty, v);
+                    self.unify_at(base.ty, m, e.span, "nested map")?;
+                }
                 let bty = match self.need(cx, base.ty, e.span)? {
                     Some(t) => t,
                     None => {
@@ -1160,7 +1205,6 @@ impl<'p> Checker<'p> {
                         })
                     }
                 };
-                let i = self.expr(cx, idx)?;
                 match self.t.kind(bty).clone() {
                     TyKind::List(elem) => {
                         self.unify_at(Ty::INT, i.ty, i.span, "list index")?;
@@ -1814,7 +1858,7 @@ impl<'p> Checker<'p> {
                         kind: TExprKind::Unit,
                     },
                 );
-                *it = self.to_float(e);
+                *it = self.promote_float(e);
             }
             return Ok(Ty::FLOAT);
         }
@@ -2040,7 +2084,7 @@ impl<'p> Checker<'p> {
                 let (xt, yt) = (self.t.shallow(x.ty), self.t.shallow(y.ty));
                 if self.is_numberish(xt) && self.is_numberish(yt) {
                     if op == Div {
-                        let (x, y) = (self.to_float(x), self.to_float(y));
+                        let (x, y) = (self.promote_float(x), self.promote_float(y));
                         return Ok(bin(self, Ty::FLOAT, x, y));
                     }
                     let (x, y) = self.promote(x, y, span, &format!("`{}`", op.symbol()))?;
@@ -2224,7 +2268,7 @@ impl<'p> Checker<'p> {
             if p.ty.is_some() && self.t.shallow(a.ty) == Ty::INT {
                 let want = self.type_expr(p.ty.as_ref().unwrap())?;
                 if want == Ty::FLOAT {
-                    out.push(self.to_float(a));
+                    out.push(self.promote_float(a));
                     continue;
                 }
             }

@@ -27,7 +27,7 @@ for w,n in c.items.sort{(-_[1],_[0])}[:10]:print(w,n)
 | `int` | `42` `-7` `0xff` `1_000` | 64-bit; overflow is a runtime error |
 | `float` | `3.14` `1e-9` | 64-bit IEEE |
 | `bool` | `true` `false` | |
-| `str` | `"hi {name} {x:.2f}"` | UTF-8, immutable; `{expr}` interpolates, `{{` `}}` are literal braces |
+| `str` | `"hi {name} {x:.2f}"` | UTF-8, immutable; `{expr}` interpolates; a brace that cannot start an expression (`"{"`, `"{}"`, `"}"`) is literal, as are `{{` `}}` |
 | `[T]` list | `[1,2,3]` `[]` `[0]*n` | growable |
 | `{K:V}` map | `{"a":1}` `{}` | insertion-ordered |
 | `{T}` set | `set()` `set(xs)` | insertion-ordered |
@@ -73,6 +73,7 @@ non-zero" (`if xs:`, `while n:`).
 x=1                      # define or assign a local
 x+=2                     # also -= *= /= //= %=
 a,b=b,a%b                # tuple assignment
+n,w=line.split           # unpack a list (it must hold exactly that many items)
 p.x=3;xs[0]=4;m[k]+=1    # assign into a record, list or map (m[k] op= v starts from 0, "", [] ...)
 if x>0:print("pos")
 elif x<0:print("neg")
@@ -133,15 +134,17 @@ All are called as functions or methods. `xs` list, `s` string, `m` map, `st` set
 | I/O | `print(a,b,...)` (space-separated, newline), `stdin` (all of standard input), `args`, `read(path)`, `write(path,s)`, `exit(code)`, `panic(msg)` |
 | conversion | `int(x)` (parses str, truncates float), `float(x)`, `str(x)`, `ord(s)`, `chr(n)` |
 | math | `abs` `min(a,b)` `max(a,b)` `sqrt` `floor` `ceil` `round` `sin` `cos` `atan2` `exp` `log` `pi` |
-| list | `len` `push(x)` `pop` `pop(i)` `insert(i,x)` `sum` `min` `max` `sort` `rev` `range(n)` `range(a,b)` `range(a,b,step)` `enumerate` `zip(ys)` `join(sep)` `find(x)` `count(x)` `uniq` `flat` |
+| list | `len` `push(x)` `pop` `pop(i)` `insert(i,x)` `sum` `min` `max` `sort` `rev` `range(n)` `range(a,b)` `range(a,b,step)` `enumerate` `zip(ys)` `join(sep)` `find(x)` `count(x)` `uniq` `flat` `transpose` `heappush(x)` `heappop` (min-heap) |
 | with a lambda | `map{f}` `filter{f}` `fold(init){a,x->..}` `any{f}` `all{f}` `count{f}` `sum{f}` `min{f}` `max{f}` (element with the smallest/largest key) `sort{key}` `group{key}` (map key → list) `find{f}` (index or -1) |
 | counting | `freq` (map value → count, in first-seen order) |
 | string | `len` `split` (whitespace) `split(sep)` `lines` `words` (runs of letters) `trim` `upper` `lower` `replace(a,b)` `starts(p)` `ends(p)` `find(sub)` `count(sub)` `chars` `rev` `isdigit` `isalpha` `isalnum` `isspace` `isupper` `islower` |
 | map | `m[k]` `get(k,default)` `keys` `values` `items` (list of pairs) `pop(k)` `len` |
 | set | `add(x)` `remove(x)` `len`, `x in st`, iteration |
 
-`sort`, `rev`, `map`, `filter` and friends return new values; `push`, `pop`, `insert`, `add` and
-`remove` change the list, map or set they are called on, which must be a variable, field or element.
+`sort`, `rev`, `map`, `filter` and friends return new values; `push`, `pop`, `insert`, `add`,
+`remove`, `heappush` and `heappop` change the list, map or set they are called on, which must be a
+variable, field or element. A missing map entry used as a target starts empty: `m[k]+=1`,
+`m[k].push(x)` and `m[a][b]+=x` work on a new key.
 Sorting is stable. `sort{key}` sorts by `key(x)`; use a tuple key for several criteria and negate
 numbers for descending order: `sort{(-_.score,_.name)}`.
 

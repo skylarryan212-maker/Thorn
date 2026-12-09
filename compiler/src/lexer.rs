@@ -488,10 +488,15 @@ impl<'a> Lexer<'a> {
                     lit.push('}');
                     self.pos += 2;
                 }
+                // A `}` outside an interpolation, and a `{` that cannot start an expression (as in
+                // "{" or "{}"), are literal text.
                 b'}' => {
-                    return Err(self
-                        .err(self.pos, self.pos + 1, "single `}` in string")
-                        .help("write `}}` for a literal brace"))
+                    lit.push('}');
+                    self.pos += 1;
+                }
+                b'{' if !starts_interpolation(self.peek(1)) => {
+                    lit.push('{');
+                    self.pos += 1;
                 }
                 b'{' => {
                     if !lit.is_empty() {
@@ -655,6 +660,11 @@ impl<'a> Lexer<'a> {
         self.push(tok, lo);
         Ok(())
     }
+}
+
+/// Whether `{` followed by `c` opens an interpolation: an expression or whitespace must follow.
+fn starts_interpolation(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'(' | b'[' | b'-' | b'!' | b' ' | b'\t')
 }
 
 #[cfg(test)]
