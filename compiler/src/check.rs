@@ -1765,8 +1765,14 @@ impl<'p> Checker<'p> {
                 let a = self.expr(cx, a)?;
                 let b = self.expr(cx, b)?;
                 let (a, b) = self.promote(a, b, span, "both sides of `?:`")?;
+                // A diverging branch contributes no value, regardless of which side it is on.
+                let ty = if self.t.shallow(a.ty) == Ty::NEVER {
+                    b.ty
+                } else {
+                    a.ty
+                };
                 Ok(self.mk(
-                    a.ty,
+                    ty,
                     span,
                     TExprKind::Cond(Box::new(c), Box::new(a), Box::new(b)),
                 ))
@@ -2019,6 +2025,9 @@ impl<'p> Checker<'p> {
                 self.mk(cx.locals[id as usize].1, e.span, TExprKind::Local(id))
             } else if let Some(i) = cx.captures.iter().position(|(c, _)| c == &n) {
                 self.mk(cx.captures[i].1, e.span, TExprKind::Capture(i as u32))
+            } else if let Some(&g) = self.global_ids.get(&n) {
+                // Named functions read global slots; lambdas snapshot them when created.
+                self.mk(self.globals[g as usize].1, e.span, TExprKind::Global(g))
             } else {
                 continue;
             };
@@ -2153,8 +2162,8 @@ impl<'p> Checker<'p> {
                     }
                     (Mul, _, TyKind::Str | TyKind::List(_)) if self.is_intlike(xt) => {
                         self.t.default_numeric(xt);
-                        // normalise to (sequence, count)
-                        Ok(self.mk(yt, span, TExprKind::Binary(op, Box::new(y), Box::new(x))))
+                        // Preserve source operand order for side effects.
+                        Ok(bin(self, yt, x, y))
                     }
                     _ => Err(Diag::new(
                         span,

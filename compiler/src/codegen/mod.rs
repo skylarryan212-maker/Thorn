@@ -857,9 +857,7 @@ impl<'a> Gen<'a> {
         match s {
             TStmt::Expr(e) => {
                 let v = self.expr(fx, e);
-                if !v.c.is_empty() && !v.owned && !is_simple(&v.c) && has_effect(&e.kind) {
-                    fx.line(&format!("{};", v.c));
-                }
+                fx.discard(v);
             }
             TStmt::Assign(place, value) => self.assign(fx, place, value),
             TStmt::Compound(place, op, value) => self.compound(fx, place, *op, value),
@@ -1003,13 +1001,17 @@ impl<'a> Gen<'a> {
                 format!("(&({b})->f{i})")
             }
             TPlaceKind::Index(base, idx) => {
-                let i = self.expr(fx, idx);
-                let i = self.stable(fx, i, idx.ty);
                 let b = self.place_ptr(fx, base);
+                // Check an enclosing subscript before running effects in the next one. The path
+                // contains saved keys, not interior pointers that the next expression could move.
+                if indexed_place(base) && !is_pure(idx) {
+                    fx.line(&format!("(void)({b});"));
+                }
+                let i = self.owned_tmp(fx, idx);
                 let k = self.key(base.ty);
                 match self.kind(base.ty) {
-                    TyKind::Map(..) => format!("slot_{k}({b}, {})", i.c),
-                    _ => format!("at_{k}({b}, {}, {})", i.c, self.line(idx.span)),
+                    TyKind::Map(..) => format!("slot_{k}({b}, {i})"),
+                    _ => format!("at_{k}({b}, {i}, {})", self.line(idx.span)),
                 }
             }
         }
@@ -1411,24 +1413,23 @@ impl<'a> Gen<'a> {
             }
             TExprKind::Cond(c, a, b) => {
                 let cv = self.expr(fx, c);
-                if !self.managed(e.ty) && is_pure(a) && is_pure(b) {
+                let managed = self.managed(e.ty);
+                if !self.is_void(e.ty) && !managed && is_pure(a) && is_pure(b) {
                     let av = self.expr(fx, a);
                     let bv = self.expr(fx, b);
                     return Val::b(format!("({} ? {} : {})", cv.c, av.c, bv.c));
                 }
-                let r = fx.tmp(self.cty(e.ty), e.ty, self.managed(e.ty));
+                let r = (!self.is_void(e.ty)).then(|| fx.tmp(self.cty(e.ty), e.ty, managed));
                 fx.line(&format!("if ({}) {{", cv.c));
                 fx.indent += 1;
                 for (x, last) in [(a, false), (b, true)] {
                     fx.frames.push(vec![]);
                     let v = self.expr(fx, x);
-                    if x.ty == Ty::NEVER {
-                        if !v.c.is_empty() {
-                            fx.line(&format!("{};", v.c));
-                        }
-                    } else {
+                    if let Some(r) = r.as_ref().filter(|_| !self.is_void(x.ty)) {
                         let t = self.take(fx, v, e.ty);
                         fx.line(&format!("{r} = {t};"));
+                    } else {
+                        fx.discard(v);
                     }
                     self.pop_frame(fx);
                     fx.indent -= 1;
@@ -1438,8 +1439,8 @@ impl<'a> Gen<'a> {
                     }
                 }
                 Val {
-                    c: r,
-                    owned: self.managed(e.ty),
+                    c: r.unwrap_or_default(),
+                    owned: managed,
                 }
             }
             TExprKind::ToFloat(x) => {
@@ -1530,6 +1531,10 @@ impl<'a> Gen<'a> {
                 self.new_owned(fx, e.ty, &format!("{f}({}, {hl}, {l}, {hh}, {h})", b.c))
             }
             TExprKind::If(arms, els) => {
+                if self.is_void(e.ty) {
+                    self.if_stmt(fx, arms, Some(els), None);
+                    return Val::b("");
+                }
                 let managed = self.managed(e.ty);
                 let r = fx.tmp(self.cty(e.ty), e.ty, managed);
                 self.if_stmt(fx, arms, Some(els), Some((&r, e.ty)));
@@ -1539,6 +1544,10 @@ impl<'a> Gen<'a> {
                 }
             }
             TExprKind::Match(scrut, arms) => {
+                if self.is_void(e.ty) {
+                    self.match_into(fx, scrut, arms, None);
+                    return Val::b("");
+                }
                 let managed = self.managed(e.ty);
                 let r = fx.tmp(self.cty(e.ty), e.ty, managed);
                 self.match_into(fx, scrut, arms, Some((&r, e.ty)));
@@ -1553,22 +1562,29 @@ impl<'a> Gen<'a> {
     /// Evaluate operands left to right. A borrowed operand is copied to an owned temporary when a
     /// later operand mutates a container, so it cannot be freed before use.
     fn operands(&mut self, fx: &mut Fx<'a>, items: &'a [TExpr]) -> Vec<Val> {
-        let mut out = Vec::new();
-        for (i, it) in items.iter().enumerate() {
-            let v = self.expr(fx, it);
-            let later_mutates = items[i + 1..].iter().any(contains_mutation);
-            if later_mutates && !v.owned && self.managed(it.ty) {
-                let t = fx.tmp(self.cty(it.ty), it.ty, true);
-                fx.line(&format!("{t} = retain_{}({});", self.key(it.ty), v.c));
-                out.push(Val { c: t, owned: true });
-            } else if later_mutates && !is_simple(&v.c) {
-                let s = self.stable(fx, v, it.ty);
-                out.push(s);
-            } else {
-                out.push(v);
-            }
+        items
+            .iter()
+            .enumerate()
+            .map(|(i, it)| self.operand_before(fx, it, &items[i + 1..]))
+            .collect()
+    }
+
+    fn operand_before(&mut self, fx: &mut Fx<'a>, it: &'a TExpr, rest: &[TExpr]) -> Val {
+        if !self.is_void(it.ty) && rest.iter().any(contains_mutation) {
+            // Hold the value, not a reference to a slot a later expression can change.
+            return Val {
+                c: self.owned_tmp(fx, it),
+                owned: self.managed(it.ty),
+            };
         }
-        out
+        let v = self.expr(fx, it);
+        if !self.is_void(it.ty) && rest.iter().any(|e| !is_pure(e)) {
+            // A deferred C expression can trap even when it has no other side effects.
+            // Evaluate it before the next operand's calls or checks.
+            self.stable(fx, v, it.ty)
+        } else {
+            v
+        }
     }
 
     fn call_result(&mut self, fx: &mut Fx<'a>, ty: Ty, call: String) -> Val {
@@ -1614,15 +1630,9 @@ impl<'a> Gen<'a> {
         line: usize,
     ) -> Val {
         use BinOp::*;
-        let vals = self.operands(fx, std::slice::from_ref(a));
-        let x = vals.into_iter().next().unwrap();
-        let x = if contains_mutation(b) {
-            self.stable(fx, x, a.ty)
-        } else {
-            x
-        };
+        let x = self.operand_before(fx, a, std::slice::from_ref(b)).c;
         let y = self.expr(fx, b);
-        let (x, y) = (x.c, y.c);
+        let y = y.c;
         let at = self.kind(a.ty);
         let ak = self.key(a.ty);
         match op {
@@ -1655,6 +1665,16 @@ impl<'a> Gen<'a> {
             Shr => Val::b(format!("rt_shr({x}, {y}, {line})")),
             And | Or => unreachable!(),
             Add | Sub | Mul | Div | FloorDiv | Mod | Pow => match (at, self.kind(ty)) {
+                // Both orders of sequence repetition evaluate in source order; only the runtime
+                // helper's arguments are normalized.
+                (TyKind::Int, TyKind::Str) => {
+                    self.new_owned(fx, ty, &format!("str_repeat({y}, {x}, {line})"))
+                }
+                (TyKind::Int, TyKind::List(_)) => self.new_owned(
+                    fx,
+                    ty,
+                    &format!("repeat_{}({y}, {x}, {line})", self.key(ty)),
+                ),
                 (TyKind::Int, _) => Val::b(match op {
                     Add => format!("rt_add({x}, {y}, {line})"),
                     Sub => format!("rt_sub({x}, {y}, {line})"),
@@ -2463,6 +2483,13 @@ impl<'a> Gen<'a> {
         line: usize,
     ) -> Val {
         use Builtin as B;
+        let p = self.place_ptr(fx, place);
+        if indexed_place(place) && args.iter().any(|arg| !is_pure(arg)) {
+            // Resolve the receiver before its arguments (including its bounds checks), but do
+            // not keep a pointer to a container slot across a call that could move that slot.
+            // Rewalking the path after the arguments uses the same already-evaluated keys.
+            fx.line(&format!("(void)({p});"));
+        }
         let vals = self.operands(fx, args);
         let mut a = Vec::new();
         for (v, arg) in vals.into_iter().zip(args) {
@@ -2475,7 +2502,6 @@ impl<'a> Gen<'a> {
             };
             a.push(v.c);
         }
-        let p = self.place_ptr(fx, place);
         let k = self.key(place.ty);
         match b {
             B::Push => {
@@ -2508,6 +2534,14 @@ impl<'a> Gen<'a> {
 }
 
 impl Fx<'_> {
+    /// Even an unused scalar can be a deferred, checked expression (e.g. division or indexing).
+    /// Expressions already emitted as statements return an empty string or a temporary.
+    fn discard(&mut self, v: Val) {
+        if !v.c.is_empty() {
+            self.line(&format!("(void)({});", v.c));
+        }
+    }
+
     fn line(&mut self, s: &str) {
         for _ in 0..self.indent {
             self.out.push_str("    ");
@@ -2608,14 +2642,12 @@ fn c_escape(s: &str) -> String {
     out
 }
 
-fn has_effect(k: &TExprKind) -> bool {
-    matches!(
-        k,
-        TExprKind::Call(..)
-            | TExprKind::CallClosure(..)
-            | TExprKind::Builtin(..)
-            | TExprKind::BuiltinMut(..)
-    )
+fn indexed_place(p: &TPlace) -> bool {
+    match &p.kind {
+        TPlaceKind::Index(..) => true,
+        TPlaceKind::Field(base, _) => indexed_place(base),
+        TPlaceKind::Local(_) | TPlaceKind::Global(_) => false,
+    }
 }
 
 fn is_pure(e: &TExpr) -> bool {

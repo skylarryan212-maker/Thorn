@@ -52,7 +52,7 @@ From loosest to tightest:
 
 | operators | meaning |
 |---|---|
-| `c?a:b` | conditional (right-associative) |
+| `c?a:b` | conditional (right-associative); only the selected branch runs, even when neither branch returns a value |
 | `\|\|` | logical or (short-circuit) |
 | `&&` | logical and |
 | `== != < > <= >= in !in` | comparison, membership (`x in xs`, `k in m`, `"ab" in s`) |
@@ -66,6 +66,10 @@ From loosest to tightest:
 `==` compares values structurally (lists, tuples, records, enums). `<` orders numbers, strings,
 tuples and lists lexicographically. Conditions must be `bool`, or a value tested for "non-empty /
 non-zero" (`if xs:`, `while n:`).
+
+For floats, `//` and `%` use a matched quotient and remainder. For example, `1.0//0.1` gives
+`9.0`, not the floor of the separately rounded `1.0/0.1`. Checked operations still run when
+their result is unused.
 
 ## Statements
 
@@ -104,6 +108,8 @@ value (`xs=add(xs,v)`), which is done in place when the caller's copy is the onl
 **Method syntax.** `a.f(b)` means `f(a,b)`, and `a.f` means `f(a)` when `f` is not a field of `a`.
 A trailing lambda is the last argument: `xs.map{_*2}` is `map(xs,{_*2})`, `xs.fold(0){a,x->a+x}` is
 `fold(xs,0,{a,x->a+x})`. Chains read left to right: `stdin.lines.map{int(_)}.sum`.
+In a mutating method such as `rows[i()].push(value())`, the receiver indexes run once, from left
+to right, before the method arguments.
 
 **Lambdas.** `{_*2}` takes one argument named `_` (the innermost lambda's). `{a,b->a+b}` names its
 parameters. `{print(1)}` takes none. A named function can be passed directly: `xs.map(sq)`. Any

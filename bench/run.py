@@ -14,10 +14,12 @@ TASK matches by prefix (e.g. `-t 07` or `-t 07-anagrams`).
 from __future__ import annotations
 
 import argparse
+import atexit
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections import Counter
 from dataclasses import dataclass
@@ -25,7 +27,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TASKS = ROOT / "bench" / "tasks"
-WORK = ROOT / "bench" / ".work"
 PY = sys.executable
 EXE = ".exe" if os.name == "nt" else ""
 TIMEOUT_S = 180
@@ -88,19 +89,35 @@ def fmt(args: tuple[str, ...], src: Path, out: Path) -> list[str]:
     return [a.replace("{src}", str(src)).replace("{out}", str(out)) for a in args]
 
 
+_build_root: tempfile.TemporaryDirectory | None = None
+
+
 def build(lang: Lang, task: Path) -> tuple[Path | None, str]:
     src = task / lang.file
-    out = WORK / task.name / f"{lang.key}{EXE}"
     if lang.build is None:
-        return out, ""
-    # Rebuild Thorn programs after replacing the compiler, not just the source.
-    inputs = [src, Path(thorn_bin())] if lang.key == "th" else [src]
-    if out.exists() and all(p.is_file() and out.stat().st_mtime_ns >= p.stat().st_mtime_ns for p in inputs):
-        return out, ""
-    out.parent.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.run(fmt(lang.build, src, out), capture_output=True, text=True, cwd=out.parent)
+        return src, ""
+    # Never time an old binary under the current toolchain's name. Keep fresh builds
+    # in private directories so concurrent benchmark processes cannot replace them.
+    global _build_root
+    if _build_root is None:
+        _build_root = tempfile.TemporaryDirectory(prefix="thorn-bench-")
+        atexit.register(_build_root.cleanup)
+    work = Path(tempfile.mkdtemp(prefix=f"{task.name}-", dir=_build_root.name))
+    out = work / f"{lang.key}{EXE}"
+    cmd = fmt(lang.build, src, out)
+    env = None
+    if lang.key == "th":
+        # thorn build has its own C cache. A fresh per-build cache ensures that the
+        # selected C compiler actually runs, even when its command line is unchanged.
+        env = {**os.environ, "THORN_CACHE": str(work / "thorn-cache")}
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", cwd=work, env=env)
+    except OSError as e:
+        return None, f"cannot run {cmd[0]}: {e}"
     if proc.returncode != 0:
         return None, (proc.stderr or proc.stdout)[-2000:]
+    if not out.is_file():
+        return None, f"{cmd[0]} did not produce {out.name}"
     return out, ""
 
 
@@ -201,6 +218,7 @@ def cmd_consensus(args) -> int:
 
 
 def cmd_time(args) -> int:
+    failures = 0
     for task in tasks(args.task):
         test_in = task / "tests" / "3.in"
         want = test_in.with_suffix(".out")
@@ -210,19 +228,21 @@ def cmd_time(args) -> int:
                 continue
             binary, err = build(lang, task)
             if binary is None:
-                print(f"{task.name:20} {key:6} BUILD-FAIL")
+                print(f"{task.name:20} {key:6} BUILD-FAIL: {err.strip()[:400]}")
+                failures += 1
                 continue
             best = None
             for _ in range(args.repeat):
                 res = execute(lang, task, binary, test_in.read_text(encoding="utf-8"))
                 if not res.ok or (want.exists() and normalise(res.stdout) != normalise(want.read_text(encoding="utf-8"))):
                     best = None
+                    failures += 1
                     print(f"{task.name:20} {key:6} {'FAIL':>9} {res.detail[:80]}")
                     break
                 best = res.seconds if best is None else min(best, res.seconds)
             if best is not None:
                 print(f"{task.name:20} {key:6} {best:9.3f}s")
-    return 0
+    return 1 if failures else 0
 
 
 def main() -> int:

@@ -210,12 +210,34 @@ static inline double rt_fdiv(double a, double b, int line) {
     if (RT_UNLIKELY(b == 0.0)) rt_panic(line, "division by zero");
     return a / b;
 }
-static inline double rt_ffloordiv(double a, double b, int line) { return floor(rt_fdiv(a, b, line)); }
+typedef struct { double quotient, remainder; } RtFloatDivmod;
+/* Derive both results from the same truncating remainder. Directly flooring a/b can pick the
+   neighboring integer when rounded division lands on an exact integer (e.g. 1.0 / 0.1). */
+static inline RtFloatDivmod rt_float_divmod(double a, double b) {
+    double r = fmod(a, b);
+    double q = (a - r) / b;
+    if (r == 0.0) {
+        r = copysign(0.0, b);
+    } else if ((r < 0.0) != (b < 0.0)) {
+        r += b;
+        q -= 1.0;
+    }
+    if (q == 0.0) {
+        q = copysign(0.0, a / b);
+    } else {
+        /* The quotient is integral in exact arithmetic; round away the residual division error. */
+        double n = floor(q);
+        q = (q - n > 0.5) ? n + 1.0 : n;
+    }
+    return (RtFloatDivmod){q, r};
+}
+static inline double rt_ffloordiv(double a, double b, int line) {
+    if (RT_UNLIKELY(b == 0.0)) rt_panic(line, "division by zero");
+    return rt_float_divmod(a, b).quotient;
+}
 static inline double rt_fmod(double a, double b, int line) {
     if (RT_UNLIKELY(b == 0.0)) rt_panic(line, "modulo by zero");
-    double r = fmod(a, b);
-    if (r != 0.0 && ((r < 0) != (b < 0))) r += b;
-    return r;
+    return rt_float_divmod(a, b).remainder;
 }
 static inline int64_t rt_f2i(double x, int line) {
     if (RT_UNLIKELY(!(x >= -9223372036854775808.0 && x < 9223372036854775808.0)))
