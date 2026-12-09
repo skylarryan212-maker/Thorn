@@ -105,13 +105,13 @@ def config():
         local = j > 0
         x = {
             "id": "arm" + str(j),
-            "model": "synthetic-2025-01-01" if not local else "local" + str(j),
+            "model": "gpt-5.4-2026-03-05" if not local else "local" + str(j),
             "kind": "vllm" if local else "responses",
             "sampling": {"temperature": 0.4},
             "usd_per_million": {
-                "input": "0" if local else "2",
-                "cached_input": "0" if local else "0.5",
-                "output": "0" if local else "9",
+                "input": "0" if local else "2.50",
+                "cached_input": "0" if local else "0.25",
+                "output": "0" if local else "15.00",
             },
             "count_endpoint_usd": 0,
         }
@@ -151,13 +151,14 @@ def fake_transport(path, body):
     n = native(msgs)
     model = body["model"]
     if path == "/tokenize":
-        return {"count": n}
+        return {"count": n, "max_model_len": 131072}
     if path == "/responses/input_tokens":
         return {"input_tokens": n}
     if path == "/responses":
         return {
             "id": "native-a",
             "status": "completed",
+            "service_tier": "default",
             "model": model,
             "output": [
                 {"type": "message", "content": [{"type": "output_text", "text": "correct"}]}
@@ -233,6 +234,78 @@ class ProtoTests(unittest.TestCase):
             self.assertGreater(r["spec_marginal"], 0)
             self.assertEqual(len(audit), 6)
             self.assertNotIn("DO-NOT-LOG", repr(audit))
+
+    def test_responses_phases_and_legacy_pricing_are_fail_closed(self):
+        from adapters import decode
+        from experiment import retry_prompt
+
+        c = config()
+        cfg = c["models"][0]
+        p = c["params"]
+        ms = messages(TASK, "py", DOC)
+        raw = fake_transport("/responses", {"model": cfg["model"], "input": ms})
+        raw["output"][0]["phase"] = "final_answer"
+        raw["output"].insert(
+            0,
+            {
+                "type": "message",
+                "role": "assistant",
+                "phase": "commentary",
+                "content": [{"type": "output_text", "text": "thinking aloud"}],
+            },
+        )
+        ans = decode(cfg, p, raw, native(ms), 0)
+        self.assertEqual((ans["text"], ans["usage"]["output"]), ("correct", 3))
+        self.assertEqual(
+            [x.get("phase") for x in retry_prompt(ms, ans, "error")[2:4]],
+            ["commentary", "final_answer"],
+        )
+        for bad in ({"service_tier": "priority"}, {"output": [*raw["output"], raw["output"][-1]]}):
+            with self.assertRaises(InfraError):
+                decode(cfg, p, {**raw, **bad}, native(ms), 0)
+        raw["usage"]["input_tokens_details"]["cache_write_tokens"] = 1
+        with self.assertRaises(InfraError):
+            decode(cfg, p, raw, native(ms), 0)
+        for bad in (
+            {"model": "gpt-unknown-2026-11-01"},
+            {"usd_per_million": {"input": "0.01", "cached_input": "0.01", "output": "0.01"}},
+        ):
+            with self.assertRaises(ValueError):
+                validate({**c, "models": [{**cfg, **bad}, *c["models"][1:]]})
+
+    def test_jsonl_unicode_and_credentials_scope(self):
+        from experiment import jsonl
+        from judge import docker_env
+        from judge_worker import dispatch
+        import json
+
+        with tempfile.TemporaryDirectory() as t:
+            path = Path(t) / "x.jsonl"
+            obj = {"s": "code\\nline\u2028x\u0085y"}
+            path.write_bytes((json.dumps(obj, ensure_ascii=False) + "\n").encode())
+            self.assertEqual(jsonl(path), [obj])
+            path.write_bytes(b'{"x":1}')
+            with self.assertRaises(ValueError):
+                jsonl(path)
+        with patch.dict(
+            os.environ, {"OPENAI_API_KEY": "invented-only", "DOCKER_CONTEXT": "invented"}
+        ):
+            self.assertFalse(set(docker_env()) & {"OPENAI_API_KEY", "DOCKER_CONTEXT"})
+
+        class Stub:
+            image = "fake"
+
+            def job(self, doc):
+                return doc
+
+        with self.assertRaises(ValueError):
+            dispatch(
+                Stub(),
+                {
+                    "image": "fake",
+                    "job": {"language": "py", "source": "print(5)", "stdin": "", "expected": "no"},
+                },
+            )
 
     def test_missing_cache_is_null_not_zero(self):
         for raw in ({"prompt_tokens": 7, "completion_tokens": 5, "total_tokens": 12},):

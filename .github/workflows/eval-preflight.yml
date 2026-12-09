@@ -25,7 +25,11 @@ jobs:
         run: |
           python3 eval/test_eval.py
           python3 eval/test_pipeline.py
+          command -v openssl
+          python3 eval/test_transport.py
       - name: Compile the frozen compiler and check public programs in all five languages
         run: python3 eval/build_judge.py --output "$RUNNER_TEMP/verified-judge.json"
       - name: Test isolated compile, runtime, output and time limit classification
         run: python3 eval/test_oci.py "$RUNNER_TEMP/verified-judge.json"
+      - name: Verify 2x execution and compile headroom on 15 vetted public workloads
+        run: python3 eval/headroom.py --image-record "$RUNNER_TEMP/verified-judge.json" --output "$RUNNER_TEMP/headroom.json"

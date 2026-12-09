@@ -1,6 +1,10 @@
 """One fresh, offline OCI container per source/fixture. Do not run on a personal computer."""
 
 import base64
+import http.client
+import ssl
+from pathlib import Path
+from urllib.parse import urlsplit
 import json
 import os
 import re
@@ -43,16 +47,19 @@ def args(image, name):
         "--network=none",
         "--read-only",
         "--cap-drop=ALL",
+        "--cap-add=SETUID",
+        "--cap-add=SETGID",
+        "--cap-add=KILL",
         "--security-opt=no-new-privileges",
         "--pids-limit=48",
         "--cpus=1",
         "--memory=1g",
         "--memory-swap=1g",
-        "--user=65534:65534",
+        "--user=0:0",
         "--ulimit=nofile=64:64",
         "--ulimit=core=0",
-        "--tmpfs=/work:rw,exec,nosuid,nodev,size=96m,uid=65534,gid=65534,mode=0700",
-        "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=16m,uid=65534,gid=65534,mode=0700",
+        "--tmpfs=/work:rw,exec,nosuid,nodev,size=96m,uid=0,gid=0,mode=1777",
+        "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=16m,uid=0,gid=0,mode=1777",
         "--env=HOME=/work",
         "--env=THORN_CACHE=/work/cache",
         "--env=THORN_CC=gcc",
@@ -61,6 +68,25 @@ def args(image, name):
         "-i",
         image,
     ]
+
+
+_EMPTY_DOCKER_HOME = None
+
+
+def docker_env():
+    global _EMPTY_DOCKER_HOME
+    if _EMPTY_DOCKER_HOME is None:
+        _EMPTY_DOCKER_HOME = tempfile.TemporaryDirectory(prefix="thorn-empty-docker-")
+    root = _EMPTY_DOCKER_HOME.name
+    # Never pass coordinator/provider credentials, arbitrary docker configuration, plugins,
+    # proxies, credential helpers or the user's HOME to any judge child process.
+    return {
+        "PATH": "/usr/bin:/bin:/usr/local/bin",
+        "HOME": root,
+        "LANG": "C.UTF-8",
+        "DOCKER_CONFIG": str(Path(root) / "docker"),
+        "DOCKER_HOST": "unix:///var/run/docker.sock",
+    }
 
 
 def bounded(argv, data):
@@ -73,6 +99,7 @@ def bounded(argv, data):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             start_new_session=True,
+            env=docker_env(),
         )
         bufs = [bytearray(), bytearray()]
         try:
@@ -118,6 +145,7 @@ class Judge:
         ctx = subprocess.run(
             ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
             capture_output=True,
+            env=docker_env(),
             text=True,
             timeout=10,
             check=True,
@@ -143,6 +171,7 @@ class Judge:
             # A terminated Docker client need not terminate its container. Only this UUID is owned.
             subprocess.run(
                 ["docker", "rm", "-f", name],
+                env=docker_env(),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=10,
@@ -188,3 +217,54 @@ class Judge:
         if not outputs_match(actual, expected):
             return "wrong_output", f"Expected stdout {expected[:500]!r}; got {actual[:500]!r}."
         return "pass", ""
+
+
+class RemoteJudge(Judge):
+    """Production coordinator. A separate, operator-attested disposable VM hosts the judge.
+    Mutual TLS authenticates both ends. No SSH shell, Docker socket, mounts, credentials,
+    input filenames or expected outputs are exposed to the worker or model program."""
+
+    def __init__(self, image, profile):
+        if not IMAGE.fullmatch(image):
+            raise ValueError("sandbox needs immutable digest")
+        doc = json.loads(Path(profile).read_bytes())
+        if (
+            set(doc) != {"url", "ca_file", "client_cert", "client_key", "dedicated_disposable_vm"}
+            or doc["dedicated_disposable_vm"] is not True
+        ):
+            raise ValueError("explicit dedicated disposable VM profile required")
+        u = urlsplit(doc["url"])
+        if (
+            u.scheme != "https"
+            or u.path != "/v1/job"
+            or not u.hostname
+            or u.username
+            or u.password
+            or u.query
+            or u.fragment
+        ):
+            raise ValueError("judge requires direct pinned HTTPS /v1/job")
+        self.host, self.port, self.image = u.hostname, u.port or 443, image
+        self.ctx = ssl.create_default_context(cafile=doc["ca_file"])
+        self.ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        self.ctx.load_cert_chain(doc["client_cert"], doc["client_key"])
+
+    def job(self, payload):
+        raw = json.dumps({"image": self.image, "job": payload}).encode()
+        if len(raw) > MAX:
+            raise InfraError("remote judge request exceeds limit")
+        conn = http.client.HTTPSConnection(self.host, self.port, context=self.ctx, timeout=55)
+        try:
+            conn.request("POST", "/v1/job", body=raw, headers={"Content-Type": "application/json"})
+            res = conn.getresponse()
+            if res.status != 200:
+                raise InfraError("unavailable remote judge; status " + str(res.status))
+            out = res.read(MAX + 1)
+            if len(out) > MAX:
+                raise InfraError("oversize remote judge reply")
+            doc = json.loads(out)
+            if not isinstance(doc, dict):
+                raise InfraError("malformed remote judge response")
+            return doc
+        finally:
+            conn.close()

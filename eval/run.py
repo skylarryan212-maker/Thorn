@@ -21,12 +21,18 @@ from experiment import (
     sha,
     InfraError,
 )
-from judge import Judge, IMAGE
+from judge import RemoteJudge, IMAGE
 
 ROOT = Path(__file__).resolve().parents[1]
 MARK = "aec7649908d902e3725a106f0fb22806cd8220c55343adaffc9e79fafcc3ead9"
 BASE = "5e314468b35cb3e51d96510554c45de4dddf127f"
 D = decimal.Decimal
+
+# This primary protocol deliberately does not accept arbitrary paid pricing profiles.
+# GPT-5.4, global Standard, in-memory cache: no premium cache writes; max_input <272k.
+# Confirm against the official model page before each real enrollment. Newer cache-write
+# products require separate validated native categories and are not supported here.
+FRONTIER = {"gpt-5.4-2026-03-05": ("2.50", "0.25", "15.00")}
 
 
 def validate(c):
@@ -141,6 +147,12 @@ def validate(c):
             raise ValueError("uncached upper bound below cached price")
         if kind == "responses" and (D(str(rates["input"])) <= 0 or D(str(rates["output"])) <= 0):
             raise ValueError("verified paid rates required")
+        if kind == "responses" and (
+            x["model"] not in FRONTIER
+            or tuple(D(str(rates[k])) for k in ("input", "cached_input", "output"))
+            != tuple(map(D, FRONTIER[x["model"]]))
+        ):
+            raise ValueError("unknown or changed Standard price/cache policy; do not spend")
         if x.get("count_endpoint_usd") != 0:
             raise ValueError(
                 "this quote supports only preverified zero-cost native count endpoints"
@@ -212,8 +224,10 @@ def perform(args):
     corpus = Corpus(args.corpus, MARK)
     cells, q = quote(c, corpus)
     if args.command == "plan":
-        print(json.dumps(q, indent=2))
+        print(json.dumps({**q, "config_sha256": sha(canonical(c))}, indent=2))
         return
+    if args.config_sha256 != sha(canonical(c)):
+        raise ValueError("configuration differs from independently frozen enrollment digest")
     if (
         args.approved_ceiling is None
         or not args.approved_ceiling.is_finite()
@@ -261,11 +275,38 @@ def perform(args):
                 or not doc.get("template_sha256")
             ):
                 raise ValueError("incomplete local server provenance")
-    judge = Judge(c["judge_image"])
+            if (
+                not re.fullmatch(r"[0-9a-f]{64}", doc["template_sha256"])
+                or not nonneg(doc.get("max_model_len"))
+                or doc["max_model_len"] < p["max_input"] + p["max_output"]
+            ):
+                raise ValueError(
+                    "enroll a verified template and sufficient effective server context"
+                )
+            if (
+                not nonneg(doc.get("server_max_output"))
+                or doc["server_max_output"] < p["max_output"]
+            ):
+                raise ValueError("server-side output cap is below the common cap")
+    judge = RemoteJudge(c["judge_image"], args.judge_connection)
     tools = judge.preflight(rev)
+    import headroom
+
+    controls = headroom.check(judge)
+    if not (out / "headroom.json").exists():
+        with (out / "headroom.json").open("x") as f:
+            json.dump(
+                {
+                    "image": c["judge_image"],
+                    "limits_seconds": headroom.LIMITS,
+                    "records": controls,
+                },
+                f,
+            )
     header = {
         "protocol": PROTOCOL,
         "config": c,
+        "config_sha256": args.config_sha256,
         "corpus": MARK,
         "harness": git("rev-parse", "HEAD").decode().strip(),
         "language": rev,
@@ -282,17 +323,29 @@ def perform(args):
     has_config(out, header)
     (out / "cells").mkdir(exist_ok=True, mode=0o700)
     (out / "wire").mkdir(exist_ok=True, mode=0o700)
+    from report import validated_cell
+
+    ids = set()
+    valid = {cell_id(cell): cell for cell in cells}
+    existing = {f.stem for f in (out / "cells").glob("*.jsonl")}
+    if existing != {f.stem for f in (out / "wire").glob("*.jsonl")} or existing - valid.keys():
+        raise InfraError(
+            "unpaired or foreign transcript; no automatic reattempt or double billing"
+        )
+    for idx in sorted(existing):
+        old = valid[idx]
+        try:
+            validated_cell(old, local[old[2]], p, corpus, spec, out, ids, judge)
+        except Exception as ex:
+            raise InfraError(
+                "unresolved/invalid cell " + idx + "; no automatic reattempt or double billing"
+            ) from ex
     for cell in cells:
         key, lang, model, rep = cell
         idx = cell_id(cell)
         path = out / "cells" / (idx + ".jsonl")
-        if path.exists():
-            prior = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
-            if prior and prior[0].get("cell") == list(cell) and prior[-1].get("event") == "finish":
-                continue
-            raise InfraError(
-                "unresolved cell " + idx + "; no automatic reattempt or double billing"
-            )
+        if idx in existing:
+            continue
         with (
             path.open("x", encoding="utf-8", newline="\n") as f,
             (out / "wire" / (idx + ".jsonl")).open("x", encoding="utf-8", newline="\n") as wire,
@@ -328,6 +381,7 @@ def perform(args):
             except Exception as exc:
                 log("infrastructure", {"class": type(exc).__name__, "ambiguous_billing": True})
                 raise
+        validated_cell(cell, local[model], p, corpus, spec, out, ids)
         print("Completed", idx, flush=True)
 
 
@@ -342,8 +396,10 @@ def main():
         a.add_argument("--config", type=Path, required=True)
         if name == "run":
             a.add_argument("--approved-ceiling", type=D, required=True)
+            a.add_argument("--config-sha256", required=True)
             a.add_argument("--out", type=Path, required=True)
             a.add_argument("--attestations", type=Path, required=True)
+            a.add_argument("--judge-connection", type=Path, required=True)
             a.add_argument("--dev-decision", type=Path)
     args = p.parse_args()
     if args.command == "audit":

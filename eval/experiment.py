@@ -15,7 +15,7 @@ LANGS = {
     "rs": "Rust",
     "cpp": "C++17",
 }
-PROTOCOL = "thorn-agent-eval-v1"
+PROTOCOL = "thorn-agent-eval-v2"
 BASE = "Write a complete runnable, single-file program in the requested language. Use the standard library only. Read stdin and write stdout. Return only full source, not an explanation or patch. You cannot access files, tools, or hidden tests."
 
 
@@ -25,6 +25,29 @@ def sha(data):
 
 def canonical(x):
     return json.dumps(x, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def jsonl(path):
+    # U+0085 and U+2028 are ordinary characters inside JSON strings, not record boundaries.
+    parts = path.read_bytes().split(b"\n")
+    if parts.pop() != b"" or not parts or any(not line for line in parts):
+        raise ValueError("incomplete or malformed LF-delimited transcript")
+    return [json.loads(line) for line in parts]
+
+
+def retry_prompt(prompt, answer, feedback):
+    # Only assistant-visible text, never private reasoning or hidden verdicts, is replayed.
+    history = answer.get("assistant_history", [{"role": "assistant", "content": answer["text"]}])
+    return [
+        *prompt,
+        *history,
+        {
+            "role": "user",
+            "content": "Visible example feedback:\n"
+            + feedback[:1600]
+            + "\nReturn the complete corrected source only.",
+        },
+    ]
 
 
 def nonneg(v):
@@ -231,14 +254,5 @@ def exercise(*, task, lang, spec, adapter, judge, hidden, attempts, log):
             )
             return
         if a != attempts:
-            prompt = [
-                *prompt,
-                {"role": "assistant", "content": response["text"]},
-                {
-                    "role": "user",
-                    "content": "Visible example feedback:\n"
-                    + detail[:1600]
-                    + "\nReturn the complete corrected source only.",
-                },
-            ]
+            prompt = retry_prompt(prompt, response, detail)
     log("finish", {"attempt": attempts, "ok": False, "status": status, "stage": "visible"})

@@ -11,7 +11,7 @@ import sys
 import tarfile
 import tempfile
 from pathlib import Path
-from judge import Judge
+from judge import Judge, docker_env
 
 ROOT = Path(__file__).resolve().parents[1]
 PINS = {
@@ -70,7 +70,7 @@ def main():
         ]
         for k, v in PINS.items():
             argv += ["--build-arg", k + "=" + v]
-        subprocess.run([*argv, str(dest)], check=True, timeout=1200)
+        subprocess.run([*argv, str(dest)], check=True, timeout=1200, env=docker_env())
         image = (dest / "image.id").read_text().strip()
     info = Judge(image).preflight(a.revision)
     with a.output.open("x") as f:

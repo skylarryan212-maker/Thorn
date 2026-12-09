@@ -3,13 +3,31 @@
 from __future__ import annotations
 import argparse
 import collections
+import decimal
 import json
 import math
 import random
 from pathlib import Path
-from adapters import parse_usage
-from experiment import BASE, Corpus, LANGS, PROTOCOL, nonneg, schedule
+from adapters import count_request, generation_request, decode
+from experiment import (
+    BASE,
+    Corpus,
+    LANGS,
+    PROTOCOL,
+    nonneg,
+    schedule,
+    jsonl,
+    messages,
+    retry_prompt,
+    sha,
+    canonical,
+    exercise,
+    InfraError,
+    extract,
+)
+import run
 from run import cell_id, MARK, validate
+from judge import RemoteJudge
 
 
 def row_from_events(events, cell, model, max_attempts):
@@ -22,8 +40,34 @@ def row_from_events(events, cell, model, max_attempts):
         raise ValueError("incomplete or mismatched cell")
     end = events[-1]
     a = end["attempt"]
+    grades = {
+        "pass",
+        "syntax",
+        "type",
+        "compile_other",
+        "runtime",
+        "timeout",
+        "output_limit",
+        "wrong_output",
+        "format",
+        "truncated",
+        "refusal",
+    }
+    if (
+        type(a) is not int
+        or end["status"] not in grades
+        or end["stage"] not in ("visible", "hidden")
+    ):
+        raise ValueError("invalid terminal grade or stage")
     statuses = [v for v in events if v["event"] == "visible"]
     responses = [v for v in events if v["event"] == "response"]
+    if any(
+        v["status"] not in grades
+        or not isinstance(v["feedback"], str)
+        or len(v["feedback"]) > 1600
+        for v in statuses
+    ):
+        raise ValueError("invalid visible grade or feedback")
     if not 1 <= a <= max_attempts or len(statuses) != a:
         raise ValueError("attempt budget or visible result mismatch")
     if [x["event"] for x in events] != ["start"] + ["request", "response", "visible"] * a + [
@@ -95,72 +139,143 @@ def row_from_events(events, cell, model, max_attempts):
     return row
 
 
-def check_wire(wire, events, kind):
-    """Independently reconcile every generation with the provider and both native count calls."""
-    requests = [e for e in events if e["event"] == "request"]
-    answers = [e for e in events if e["event"] == "response"]
+def check_wire(wire, events, cfg, p, task, lang, spec, ids):
+    """Reconstruct canonical native count and generation bodies, not two matching logs."""
     j = 0
 
-    def pair():
+    def pair(expected):
         nonlocal j
         if j + 2 > len(wire):
             raise ValueError("missing private HTTP exchange")
         q, r = wire[j : j + 2]
         j += 2
+        cid = q.get("client_request_id")
         if (
             q["event"] != "http_request"
             or r["event"] != "http_response"
-            or q["endpoint"] != r["endpoint"]
+            or not isinstance(cid, str)
+            or len(cid) != 36
+            or cid != r.get("client_request_id")
+            or ("request", cid) in ids
+            or (q["endpoint"], q["body"]) != expected
+            or r["endpoint"] != expected[0]
+            or r.get("evidence_sha256") != sha(canonical(r["body"]))
         ):
-            raise ValueError("incomplete private HTTP exchange")
-        return q["endpoint"], q["body"], r["body"]
+            raise ValueError("native evidence differs from canonical enrollment or request")
+        ids.add(("request", cid))
+        return r["body"]
 
-    count_path = "/responses/input_tokens" if kind == "responses" else "/tokenize"
-    count_key = "input_tokens" if kind == "responses" else "count"
-    in_key = "input" if kind == "responses" else "messages"
-    for req, ans in zip(requests, answers, strict=True):
-        ep, q, r = pair()
-        ms = req["messages"]
-        if ep != count_path or q[in_key] != ms or r[count_key] != ans["native_input_count"]:
-            raise ValueError("native count/request mismatch")
-        marginal = 0
-        if ms[0]["content"] != BASE:
-            ep, q, r = pair()
-            trim = [{**ms[0], "content": BASE}, *ms[1:]]
-            if ep != count_path or q[in_key] != trim:
-                raise ValueError("spec counterfactual mismatch")
-            marginal = ans["native_input_count"] - r[count_key]
-        ep, q, r = pair()
-        native = parse_usage(r["usage"], kind)
-        if ep != ("/responses" if kind == "responses" else "/chat/completions") or q[in_key] != ms:
-            raise ValueError("generation prompt differs from log")
-        if kind == "responses":
-            out = "".join(
-                part.get("text", "")
-                for item in r.get("output", [])
-                if item.get("type") == "message"
-                for part in item.get("content", [])
-                if part.get("type") == "output_text"
-            )
-        else:
-            out = r["choices"][0]["message"].get("content") or ""
-        if (
-            native != ans["usage"]
-            or native["cached_input"] is None
-            or r["usage"] != ans["native_usage"]
-            or (r["id"], r["model"], out, marginal)
-            != (ans["response_id"], ans["model"], ans["text"], ans["spec_marginal"])
+    def count(ms):
+        raw = pair(count_request(cfg, ms))
+        n = raw.get("input_tokens" if cfg["kind"] == "responses" else "count")
+        if not nonneg(n) or n == 0:
+            raise ValueError("invalid private native count")
+        if cfg["kind"] == "vllm" and (
+            not nonneg(raw.get("max_model_len"))
+            or raw["max_model_len"] < p["max_input"] + p["max_output"]
         ):
+            raise ValueError("insufficient live serving context")
+        return n
+
+    ms = messages(task, lang, spec)
+    a = events[-1]["attempt"]
+    for i in range(a):
+        req, ans, visible = events[1 + i * 3 : 4 + i * 3]
+        if req["messages"] != ms:
+            raise ValueError(
+                "prompt differs from frozen task, example, starter, spec or retry history"
+            )
+        n = count(ms)
+        marginal = n - count([{**ms[0], "content": BASE}, *ms[1:]]) if lang == "th" else 0
+        if not 0 <= marginal <= n:
+            raise ValueError("invalid native teaching marginal")
+        raw = pair(generation_request(cfg, p, ms))
+        try:
+            real = decode(cfg, p, raw, n, marginal)
+        except InfraError as ex:
+            raise ValueError("invalid native response evidence") from ex
+        logged = {k: v for k, v in ans.items() if k not in ("event", "utc", "attempt")}
+        if real != logged:
             raise ValueError("recorded reply does not match native evidence")
+        rid = (cfg["id"], real["response_id"])
+        if rid in ids:
+            raise ValueError("a response was counted twice")
+        ids.add(rid)
+        deterministic = (
+            "truncated"
+            if real["finish"] == "length"
+            else "refusal"
+            if real["finish"] in ("refusal", "content_filter")
+            else "format"
+            if extract(real["text"]) is None
+            else None
+        )
+        if deterministic != (
+            visible["status"] if visible["status"] in ("truncated", "refusal", "format") else None
+        ):
+            raise ValueError("grade disagrees with native completion")
+        if i + 1 < a:
+            ms = retry_prompt(ms, real, visible["feedback"])
     if j != len(wire):
         raise ValueError("unaccounted private HTTP exchanges")
 
 
-def read(root, corpus):
+def validated_cell(e, model, p, corpus, spec, root, ids, judge=None):
+    cell = cell_id(e) + ".jsonl"
+    events = jsonl(root / "cells" / cell)
+    row = row_from_events(events, e, model["model"], p["attempts"])
+    task = corpus.public(e[0], e[1])
+    if (row["group"], row["category"]) != (task.group, task.category):
+        raise ValueError("trial group differs from frozen manifest")
+    check_wire(jsonl(root / "wire" / cell), events, model, p, task, e[1], spec, ids)
+    if judge is not None:
+        # No inference, no secrets are handed to the judge. Regrade every recorded source;
+        # independently regenerate retry-visible feedback and hard stop/hidden verdict.
+        answers = iter([x for x in events if x["event"] == "response"])
+
+        class Recorded:
+            def complete(self, ms):
+                try:
+                    return next(answers)
+                except StopIteration:
+                    raise ValueError("regrading disagreement changed retry count") from None
+
+        replay = []
+        exercise(
+            task=task,
+            lang=e[1],
+            spec=spec,
+            adapter=Recorded(),
+            judge=judge,
+            hidden=lambda: corpus.hidden(e[0]),
+            attempts=p["attempts"],
+            log=lambda k, v: (
+                replay.append({"event": k, **v}) if k in ("request", "visible", "finish") else None
+            ),
+        )
+        expected = [
+            {k: v for k, v in x.items() if k != "utc"}
+            for x in events
+            if x["event"] in ("request", "visible", "finish")
+        ]
+        if replay != expected:
+            raise ValueError(
+                "independent sandbox regrade disagrees with recorded verdict or retry"
+            )
+    return row
+
+
+def read(root, corpus, judge=None):
     study = json.loads((root / "study.json").read_text("utf-8"))
     if study["protocol"] != PROTOCOL or study["corpus"] != MARK:
         raise ValueError("cannot score an unknown protocol, corpus or synthetic run")
     config = study["config"]
+    if (
+        sha(canonical(config)) != study["config_sha256"]
+        or study["harness"] != run.git("rev-parse", "HEAD").decode().strip()
+        or run.git("status", "--porcelain", "--", "eval").strip()
+    ):
+        raise ValueError("enrollment digest or clean harness revision differs")
     p = validate(config)
     models = {x["id"]: x["model"] for x in config["models"]}
     expected = study["expected_cells"]
@@ -173,7 +288,18 @@ def read(root, corpus):
         != expected
     ):
         raise ValueError("header differs from frozen corpus/schedule")
-    kinds = {x["id"]: x["kind"] for x in config["models"]}
+    spec = run.git("show", config["language_revision"] + ":spec/thorn.md").decode("utf-8")
+    if sha(spec.encode()) != study.get("spec_sha256"):
+        raise ValueError("recorded teaching spec differs from frozen Git blob")
+    cells, q = run.quote(config, corpus)
+    if (
+        study.get("quote") != q
+        or study.get("judge", {}).get("language_revision") != config["language_revision"]
+    ):
+        raise ValueError("changed quote or language provenance")
+    if judge is not None and judge.preflight(config["language_revision"]) != study["judge"]:
+        raise ValueError("regrade environment differs from frozen judge")
+    model_config = {x["id"]: x for x in config["models"]}
     tasks = {cell[0] for cell in expected}
     grid = {
         (t, lang, m, r)
@@ -198,25 +324,7 @@ def read(root, corpus):
     out = []
     ids = set()
     for e in expected:
-        events = [json.loads(s) for s in files[cell_id(e)].read_text("utf-8").splitlines()]
-        row = row_from_events(events, e, models[e[2]], p["attempts"])
-        meta = corpus.rows[e[0]]
-        if (row["group"], row["category"]) != (meta["group"], meta["category"]):
-            raise ValueError("trial group differs from frozen manifest")
-        check_wire(
-            [
-                json.loads(line)
-                for line in (root / "wire" / (cell_id(e) + ".jsonl"))
-                .read_text("utf-8")
-                .splitlines()
-            ],
-            events,
-            kinds[e[2]],
-        )
-        if any((e[2], k) in ids for k in row["ids"]) or len(set(row["ids"])) != len(row["ids"]):
-            raise ValueError("a response was counted twice")
-        ids.update((e[2], k) for k in row["ids"])
-        out.append(row)
+        out.append(validated_cell(e, model_config[e[2]], p, corpus, spec, root, ids, judge))
     return study, out
 
 
@@ -386,6 +494,26 @@ def summarize(rows, nboot=2000):
     return result
 
 
+def estimated_api_charges(study, rows):
+    # Metered native token classes are observations; multiplying posted Standard rates is an
+    # estimate, never a provider receipt or a claim about tax, cash paid or local energy.
+    result = {}
+    for model in study["config"]["models"]:
+        items = [r for r in rows if r["model"] == model["id"]]
+        totals = {k: sum(r[k] for r in items) for k in ("input", "cached", "output")}
+        rate = {k: decimal.Decimal(str(v)) for k, v in model["usd_per_million"].items()}
+        totals["estimated_api_usd"] = str(
+            (
+                (totals["input"] - totals["cached"]) * rate["input"]
+                + totals["cached"] * rate["cached_input"]
+                + totals["output"] * rate["output"]
+            )
+            / 1_000_000
+        )
+        result[model["id"]] = totals
+    return result
+
+
 def markdown(study, result):
     def label(x):
         return "not estimable" if x is None else f"{x:,.2f}"
@@ -438,10 +566,41 @@ def main():
     p.add_argument("run", type=Path)
     p.add_argument("--corpus", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--config-sha256", required=True)
+    p.add_argument("--attestations", type=Path, required=True)
+    p.add_argument(
+        "--judge-connection",
+        type=Path,
+        required=True,
+        help="independent replay on a separate disposable judge; no inference calls",
+    )
     args = p.parse_args()
-    study, rows = read(args.run, Corpus(args.corpus, MARK))
+    header = json.loads((args.run / "study.json").read_bytes())
+    if sha(canonical(header["config"])) != args.config_sha256:
+        raise ValueError("run differs from independently frozen enrollment digest")
+    expected = {
+        m["id"]: sha((args.attestations / (m["id"] + ".json")).read_bytes())
+        for m in header["config"]["models"]
+        if m["kind"] == "vllm"
+    }
+    if expected != header["local_attestations"]:
+        raise ValueError("serving attestations changed")
+    judge = RemoteJudge(header["config"]["judge_image"], args.judge_connection)
+    study, rows = read(args.run, Corpus(args.corpus, MARK), judge)
     result = summarize(rows)
+    charges = estimated_api_charges(study, rows)
     args.out.mkdir(parents=True, exist_ok=False)
+    (args.out / "metering.json").write_text(
+        json.dumps(
+            {
+                "observed_native_tokens_and_estimated_standard_api_cost": charges,
+                "excludes": "host costs, electricity and tax; not a provider invoice",
+            },
+            indent=2,
+        )
+        + "\n",
+        "utf-8",
+    )
     (args.out / "summary.json").write_text(
         json.dumps(result, indent=2, allow_nan=False) + "\n", "utf-8"
     )

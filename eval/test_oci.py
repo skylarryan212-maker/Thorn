@@ -10,6 +10,13 @@ def main():
     image = json.loads(Path(sys.argv[1]).read_text("utf-8"))["image"]
     judge = Judge(image)
     checks = [
+        (
+            "py",
+            'import os\nprint(os.geteuid(), os.getegid(), int(next(x.split()[1] for x in open("/proc/self/status") if x.startswith("CapEff:")),16))\n',
+            "",
+            "65534 65534 0\n",
+            "pass",
+        ),
         ("py", "print(input()[::-1])\n", "abc\n", "cba\n", "pass"),
         ("js", "console.log(4)\n", "", "12\n", "wrong_output"),
         ("cpp", "int main( {\n", "", "", "compile"),
