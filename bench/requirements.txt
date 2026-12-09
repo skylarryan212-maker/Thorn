@@ -1,0 +1,6 @@
+# Benchmark tooling (token counting). Install into a virtualenv:
+#   python -m venv .venv && .venv/Scripts/pip install -r bench/requirements.txt   (Windows)
+#   python -m venv .venv && .venv/bin/pip install -r bench/requirements.txt       (Linux/macOS)
+tiktoken==0.14.0
+tokenizers==0.23.3
+huggingface_hub>=0.30
