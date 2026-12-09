@@ -1,6 +1,9 @@
 """Offline protocol regressions. Fixtures below are invented wiring checks, NOT evaluation data."""
 
-import copy, os, tempfile, unittest
+import copy
+import os
+import tempfile
+import unittest
 from pathlib import Path
 from unittest.mock import patch
 from adapters import Model, parse_usage

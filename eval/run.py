@@ -1,7 +1,14 @@
 """Audit, quote and conduct the preregistered Thorn study; no network without explicit run."""
 
 from __future__ import annotations
-import argparse, collections, datetime, decimal, json, os, re, subprocess
+import argparse
+import collections
+import datetime
+import decimal
+import json
+import os
+import re
+import subprocess
 from pathlib import Path
 from adapters import Model
 from experiment import (
@@ -280,7 +287,7 @@ def perform(args):
         idx = cell_id(cell)
         path = out / "cells" / (idx + ".jsonl")
         if path.exists():
-            prior = [json.loads(l) for l in path.read_text("utf-8").splitlines()]
+            prior = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
             if prior and prior[0].get("cell") == list(cell) and prior[-1].get("event") == "finish":
                 continue
             raise InfraError(

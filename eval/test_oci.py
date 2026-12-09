@@ -1,6 +1,7 @@
 """Only known, inspected public fixtures. Neither model calls nor held-out data in CI."""
 
-import json, sys
+import json
+import sys
 from pathlib import Path
 from judge import Judge
 

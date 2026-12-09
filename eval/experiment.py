@@ -1,7 +1,10 @@
 """Shared protocol. Model-facing prompts have no path to the hidden fixture objects."""
 
 from __future__ import annotations
-import hashlib, json, random, re
+import hashlib
+import json
+import random
+import re
 from dataclasses import dataclass
 from pathlib import Path
 

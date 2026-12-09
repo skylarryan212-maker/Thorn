@@ -1,7 +1,12 @@
 """No tools, agent wrapper, previous response ID, invisible retries or inferred token usage."""
 
 from __future__ import annotations
-import copy, json, os, urllib.error, urllib.request, uuid
+import copy
+import json
+import os
+import urllib.error
+import urllib.request
+import uuid
 from urllib.parse import urlsplit
 from experiment import BASE, InfraError, UncertainRequest, nonneg, canonical, sha
 

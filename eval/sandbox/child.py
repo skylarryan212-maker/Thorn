@@ -1,6 +1,13 @@
 """OCI image entrypoint only: not a security boundary by itself. No host fallback."""
 
-import base64, json, os, resource, signal, subprocess, sys, tempfile
+import base64
+import json
+import os
+import resource
+import signal
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 CAP = 65536

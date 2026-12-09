@@ -1,6 +1,16 @@
 """One fresh, offline OCI container per source/fixture. Do not run on a personal computer."""
 
-import base64, json, os, re, selectors, signal, subprocess, sys, tempfile, time, uuid
+import base64
+import json
+import os
+import re
+import selectors
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
 from experiment import InfraError, code_status, LANGS
 
 IMAGE = re.compile(r"(?:[a-z0-9./:_-]+@)?sha256:[a-f0-9]{64}\Z")

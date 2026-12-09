@@ -1,6 +1,15 @@
 """Build an immutable offline judge image from an allowlisted git export, not your worktree."""
 
-import argparse, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile
+import argparse
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
 from pathlib import Path
 from judge import Judge
 

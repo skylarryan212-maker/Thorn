@@ -1,7 +1,11 @@
 """Analyze a complete real transcript grid. No implicit failed-task exclusion or imputation."""
 
 from __future__ import annotations
-import argparse, collections, json, math, random
+import argparse
+import collections
+import json
+import math
+import random
 from pathlib import Path
 from adapters import parse_usage
 from experiment import BASE, Corpus, LANGS, PROTOCOL, nonneg, schedule
@@ -172,7 +176,11 @@ def read(root, corpus):
     kinds = {x["id"]: x["kind"] for x in config["models"]}
     tasks = {cell[0] for cell in expected}
     grid = {
-        (t, l, m, r) for t in tasks for l in LANGS for m in models for r in range(p["repeats"])
+        (t, lang, m, r)
+        for t in tasks
+        for lang in LANGS
+        for m in models
+        for r in range(p["repeats"])
     }
     if (
         len(expected) != len(grid)
@@ -197,8 +205,10 @@ def read(root, corpus):
             raise ValueError("trial group differs from frozen manifest")
         check_wire(
             [
-                json.loads(l)
-                for l in (root / "wire" / (cell_id(e) + ".jsonl")).read_text("utf-8").splitlines()
+                json.loads(line)
+                for line in (root / "wire" / (cell_id(e) + ".jsonl"))
+                .read_text("utf-8")
+                .splitlines()
             ],
             events,
             kinds[e[2]],
@@ -222,7 +232,10 @@ def metrics(rows):
     o = sum(r["output"] for r in rows)
     spec = sum(r["spec"] for r in rows)
     cached = None if any(r["cached"] is None for r in rows) else sum(r["cached"] for r in rows)
-    maybe = lambda k: None if cached is None else ratio(sum(r[k] for r in rows), i - cached + o)
+
+    def maybe(k):
+        return None if cached is None else ratio(sum(r[k] for r in rows), i - cached + o)
+
     result = {
         "pass1": ratio(sum(r["first"] for r in rows), n),
         "pass_budget": ratio(s, n),
@@ -374,7 +387,9 @@ def summarize(rows, nboot=2000):
 
 
 def markdown(study, result):
-    label = lambda x: "not estimable" if x is None else f"{x:,.2f}"
+    def label(x):
+        return "not estimable" if x is None else f"{x:,.2f}"
+
     out = [
         f"# Agent evaluation: {study['config']['split']}",
         "",

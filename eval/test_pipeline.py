@@ -1,9 +1,16 @@
 """End-to-end synthetic CLI run. Never opens the real corpus or contacts/executes any model."""
 
-import contextlib, io, itertools, json, sys, tempfile, unittest
+import contextlib
+import io
+import itertools
+import json
+import sys
+import tempfile
+import unittest
 from pathlib import Path
 from unittest.mock import patch
-import report, run
+import report
+import run
 from adapters import Model
 from experiment import PublicTask
 from test_eval import config, fake_transport
