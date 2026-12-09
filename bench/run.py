@@ -29,7 +29,6 @@ WORK = ROOT / "bench" / ".work"
 PY = sys.executable
 EXE = ".exe" if os.name == "nt" else ""
 TIMEOUT_S = 180
-JELLY_MAX_ARG = 30000  # Jelly reads input from argv; Windows caps the command line near 32k chars.
 
 
 @dataclass(frozen=True)
@@ -38,7 +37,6 @@ class Lang:
     file: str
     build: tuple[str, ...] | None  # "{src}" and "{out}" are substituted
     run: tuple[str, ...]           # "{src}" and "{out}" are substituted
-    input_as_arg: bool = False
 
 
 def thorn_bin() -> str:
@@ -65,7 +63,7 @@ LANGS: dict[str, Lang] = {
     "js": Lang("js", "sol.js", None, ("node", "{src}")),
     "rs": Lang("rs", "sol.rs", ("rustc", "--edition", "2021", "-C", "opt-level=3", "-o", "{out}", "{src}"), ("{out}",)),
     "cpp": Lang("cpp", "sol.cpp", (*cxx(), "-O2", "-std=c++17", "-o", "{out}", "{src}"), ("{out}",)),
-    "jelly": Lang("jelly", "sol.jelly", None, (PY, str(ROOT / "bench" / "jelly_utf8.py"), "fu", "{src}"), input_as_arg=True),
+    "jelly": Lang("jelly", "sol.jelly", None, (PY, str(ROOT / "bench" / "jelly_utf8.py"), "--fixture", "{src}")),
     "th": Lang("th", "sol.th", (thorn_bin(), "build", "{src}", "-o", "{out}"), ("{out}",)),
 }
 CONSENSUS_LANGS = ("py", "js", "rs", "cpp")
@@ -95,7 +93,9 @@ def build(lang: Lang, task: Path) -> tuple[Path | None, str]:
     out = WORK / task.name / f"{lang.key}{EXE}"
     if lang.build is None:
         return out, ""
-    if out.exists() and out.stat().st_mtime >= src.stat().st_mtime:
+    # Rebuild Thorn programs after replacing the compiler, not just the source.
+    inputs = [src, Path(thorn_bin())] if lang.key == "th" else [src]
+    if out.exists() and all(p.is_file() and out.stat().st_mtime_ns >= p.stat().st_mtime_ns for p in inputs):
         return out, ""
     out.parent.mkdir(parents=True, exist_ok=True)
     proc = subprocess.run(fmt(lang.build, src, out), capture_output=True, text=True, cwd=out.parent)
@@ -106,10 +106,6 @@ def build(lang: Lang, task: Path) -> tuple[Path | None, str]:
 
 def execute(lang: Lang, task: Path, binary: Path, stdin_text: str) -> Outcome:
     cmd = fmt(lang.run, task / lang.file, binary)
-    if lang.input_as_arg:
-        if len(stdin_text) > JELLY_MAX_ARG:
-            return Outcome(False, "", "input too large to pass as an argument", 0.0)
-        cmd.append(stdin_text)
     start = time.perf_counter()
     try:
         proc = subprocess.run(cmd, input=stdin_text.encode(), capture_output=True, timeout=TIMEOUT_S)
@@ -152,9 +148,6 @@ def cmd_check(args) -> int:
                 if not test_out.exists() and not args.all:
                     continue
                 res = execute(lang, task, binary, test_in.read_text(encoding="utf-8"))
-                if res.detail == "input too large to pass as an argument":
-                    print(f"skip {task.name} {key} {test_in.name}: {res.detail}")
-                    continue
                 if not test_out.exists():
                     print(f"{'ran ' if res.ok else 'CRASH'} {task.name} {key} {test_in.name} "
                           f"(no expected output yet, {res.seconds:.2f}s) {res.detail[:200]}")
