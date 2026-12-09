@@ -88,6 +88,39 @@ pub const BUILTIN_NAMES: &[&str] = &[
     "items",
 ];
 
+/// What Thorn calls the things an author who knows Python is likely to reach for.
+pub(crate) fn python_alias(name: &str) -> Option<String> {
+    let thorn = match name {
+        "append" => "`xs.push(x)`",
+        "extend" => "`xs+=ys`",
+        "sorted" => "`xs.sort` (or `xs.sort{key}`)",
+        "reversed" | "reverse" => "`xs.rev` (it returns a new list)",
+        "strip" | "lstrip" | "rstrip" => "`s.trim`",
+        "startswith" => "`s.starts(p)`",
+        "endswith" => "`s.ends(p)`",
+        "splitlines" | "readlines" => "`s.lines`",
+        "length" | "size" | "count_of" => "`len(x)` or `x.len`",
+        "index" => "`xs.find(x)` (returns -1 when absent)",
+        "discard" => "`st.remove(x)` (missing elements are ignored)",
+        "Counter" | "counter" => "`xs.freq`",
+        "defaultdict" => "a plain map: `m[k]+=1` and `m[k].push(x)` start from empty",
+        "reduce" => "`xs.fold(init){acc,x->...}`",
+        "input" => "`stdin` (all input) or `stdin.lines`",
+        "isinstance" | "type" => "match on an enum: `match v: A(x):... B:...`",
+        "format" => "interpolation: \"{x:.2f}\"",
+        "dict" => "a map literal `{}` or `{k:v}`",
+        "list" => "a list literal `[]`, or `s.chars`, `m.keys`, `range(n)`",
+        "tuple" => "a tuple literal `(a,b)`",
+        "math" => "the math functions directly: `sqrt(x)`, `floor(x)`, `pi`",
+        "heapq" | "heapify" => "`h.heappush(x)` and `h.heappop` on a list",
+        "None" | "null" | "nil" => "an enum with an empty variant: `type Opt=Some(v)|Nothing`",
+        "True" | "False" => "`true` / `false`",
+        "and" | "or" | "not" => "`&&`, `||` and `!`",
+        _ => return None,
+    };
+    Some(format!("Thorn writes this as {thorn}"))
+}
+
 impl<'p> Checker<'p> {
     /// Check a builtin call from the AST. Returns None when `name` is not a builtin.
     pub(crate) fn builtin_call(
@@ -109,6 +142,13 @@ impl<'p> Checker<'p> {
                     ))
                 }
             };
+            if !is_place_expr(target) {
+                return Err(Diag::new(
+                    target.span,
+                    format!("`{name}` changes a value in place, so it needs a variable, field or element"),
+                )
+                .help("store the value in a variable first: `xs=f();xs.push(x)`"));
+            }
             let place = self.place(cx, target)?;
             let rest = self.args(cx, rest)?;
             return self.builtin_mut(cx, name, place, rest, span).map(Some);
@@ -981,5 +1021,18 @@ impl<'p> Checker<'p> {
                 _ => "sets: `s.add(x)`, `s.remove(x)`",
             })),
         }
+    }
+}
+
+/// Whether `e` names storage that can be changed: a variable, a field or an element of one.
+fn is_place_expr(e: &Expr) -> bool {
+    use crate::ast::ExprKind;
+    match &e.kind {
+        ExprKind::Name(_) => true,
+        ExprKind::Index(base, _) => is_place_expr(base),
+        ExprKind::Method {
+            recv, args: None, ..
+        } => is_place_expr(recv),
+        _ => false,
     }
 }

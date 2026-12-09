@@ -32,11 +32,13 @@ static $L alloc_$K(int64_t cap) {
     l->rc = 1; l->len = 0; l->cap = cap;
     return l;
 }
-static inline $L retain_$K($L l) { if (l) l->rc++; return l; }
+static inline $L retain_$K($L l) { if (l) { RT_CHECK_LIVE(l->rc); l->rc++; } return l; }
 static void release_$K($L l) {
-    if (l && --l->rc == 0) {
+    if (!l) return;
+    RT_CHECK_LIVE(l->rc);
+    if (--l->rc == 0) {
         for (int64_t i = 0; i < l->len; i++) release_$EK(l->data[i]);
-        free(l);
+        rt_free(l);
     }
 }
 static inline int64_t len_$K($L l) { return l ? l->len : 0; }
@@ -229,7 +231,7 @@ static $L sort_$K($L a) {
     r->len = n;
     $E *tmp = ($E *)rt_alloc(sizeof($E) * (size_t)(n / 2 + 1));
     msort_$K(r->data, tmp, n);
-    free(tmp);
+    rt_free(tmp);
     return r;
 }
 static $E best_$K($L a, int want_max, int line) {
@@ -275,11 +277,11 @@ static $E heappop_$K($L *p, int line) {
 
 pub const LIST_FROM_STRS: &str = "\
 static $L from_strs_$K(RtStrs v) {
-    if (!v.n) { free(v.p); return NULL; }
+    if (!v.n) { rt_free(v.p); return NULL; }
     $L r = alloc_$K(v.n);
     memcpy(r->data, v.p, sizeof(Str) * (size_t)v.n);
     r->len = v.n;
-    free(v.p);
+    rt_free(v.p);
     return r;
 }
 ";
@@ -338,16 +340,17 @@ static $M alloc_$K(int64_t cap) {
     while (isz < (uint64_t)cap * 2) isz <<= 1;
     m->mask = isz - 1;
     m->e = ($M_e *)rt_alloc(sizeof($M_e) * (size_t)cap);
-    m->idx = (int32_t *)calloc((size_t)isz, sizeof(int32_t));
-    if (!m->idx) rt_oom();
+    m->idx = (int32_t *)rt_calloc((size_t)isz, sizeof(int32_t));
     return m;
 }
-static inline $M retain_$K($M m) { if (m) m->rc++; return m; }
+static inline $M retain_$K($M m) { if (m) { RT_CHECK_LIVE(m->rc); m->rc++; } return m; }
 static void release_$K($M m) {
-    if (m && --m->rc == 0) {
+    if (!m) return;
+    RT_CHECK_LIVE(m->rc);
+    if (--m->rc == 0) {
         for (int64_t i = 0; i < m->n; i++)
             if (m->e[i].live) { release_$KK(m->e[i].k); release_$VK(m->e[i].v); }
-        free(m->e); free(m->idx); free(m);
+        rt_free(m->e); rt_free(m->idx); rt_free(m);
     }
 }
 static inline int64_t len_$K($M m) { return m ? m->len : 0; }
@@ -373,9 +376,8 @@ static void rebuild_$K($M m, int64_t cap) {
     if (cap != m->cap) { m->e = ($M_e *)rt_realloc(m->e, sizeof($M_e) * (size_t)cap); m->cap = cap; }
     uint64_t isz = 8;
     while (isz < (uint64_t)cap * 2) isz <<= 1;
-    free(m->idx);
-    m->idx = (int32_t *)calloc((size_t)isz, sizeof(int32_t));
-    if (!m->idx) rt_oom();
+    rt_free(m->idx);
+    m->idx = (int32_t *)rt_calloc((size_t)isz, sizeof(int32_t));
     m->mask = isz - 1;
     for (int64_t i = 0; i < m->n; i++) place_$K(m, i);
 }

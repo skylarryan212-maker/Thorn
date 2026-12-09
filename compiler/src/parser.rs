@@ -506,6 +506,26 @@ impl<'a, 'b> Parser<'a, 'b> {
             _ => {}
         }
         let target = self.expr()?;
+        if matches!(target.kind, ExprKind::Name(_)) && self.peek() == &Tok::Colon {
+            // `xs:[int]=[]`: a variable with a written type
+            self.bump();
+            let ty = self.type_expr()?;
+            self.expect(&Tok::Assign, "`=` after the variable's type")?;
+            let (value, compound) = self.rhs()?;
+            let span = lo.to(value.span);
+            let value = self.mk(value.span, ExprKind::Annotate(Box::new(value), ty));
+            return Ok((
+                Stmt {
+                    span,
+                    kind: StmtKind::Assign {
+                        target,
+                        op: None,
+                        value,
+                    },
+                },
+                compound,
+            ));
+        }
         if self.peek() == &Tok::Comma {
             // `a,b=...`
             let mut targets = vec![self.name_of(&target)?];
@@ -712,6 +732,18 @@ impl<'a, 'b> Parser<'a, 'b> {
                 self.expect(&Tok::RParen, "`)`")?;
                 Ok(Pattern::Tuple(items, span.to(self.prev_span())))
             }
+            Tok::LBrack => {
+                self.bump();
+                let mut items = Vec::new();
+                while self.peek() != &Tok::RBrack {
+                    items.push(self.pattern()?);
+                    if !self.eat(&Tok::Comma) {
+                        break;
+                    }
+                }
+                self.expect(&Tok::RBrack, "`]`")?;
+                Ok(Pattern::List(items, span.to(self.prev_span())))
+            }
             _ => Err(self.unexpected("a pattern")),
         }
     }
@@ -801,24 +833,23 @@ impl<'a, 'b> Parser<'a, 'b> {
         loop {
             match self.peek() {
                 Tok::LParen => {
-                    let ExprKind::Name(name) = &e.kind else {
-                        return Err(Diag::new(self.span(), "only a name can be called here")
-                            .help("assign the function to a variable first: `f=...;f(x)`"));
-                    };
-                    let (name, name_span) = (name.clone(), e.span);
                     let mut args = self.args()?;
                     if self.peek() == &Tok::LBrace {
                         args.push(self.primary()?);
                     }
-                    let span = name_span.to(self.prev_span());
-                    e = self.mk(
-                        span,
-                        ExprKind::Call {
-                            name,
-                            name_span,
+                    let span = e.span.to(self.prev_span());
+                    let kind = match &e.kind {
+                        ExprKind::Name(name) => ExprKind::Call {
+                            name: name.clone(),
+                            name_span: e.span,
                             args,
                         },
-                    );
+                        _ => ExprKind::Apply {
+                            callee: Box::new(e),
+                            args,
+                        },
+                    };
+                    e = self.mk(span, kind);
                 }
                 Tok::LBrack => {
                     self.bump();
@@ -833,6 +864,10 @@ impl<'a, 'b> Parser<'a, 'b> {
                         } else {
                             Some(Box::new(self.expr()?))
                         };
+                        if self.peek() == &Tok::Colon {
+                            return Err(Diag::new(self.span(), "slices have no step")
+                                .help("reverse with `.rev`; take every k-th item with `range(lo,hi,k).map{xs[_]}`"));
+                        }
                         self.expect(&Tok::RBrack, "`]`")?;
                         let span = e.span.to(self.prev_span());
                         e = self.mk(span, ExprKind::Slice(Box::new(e), lo_idx, hi));

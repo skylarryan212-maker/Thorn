@@ -106,6 +106,8 @@ pub enum TPat {
     Bool(bool),
     Variant(u32, Vec<TPat>),
     Tuple(Vec<TPat>),
+    /// A list of exactly this many elements.
+    List(Vec<TPat>),
     Or(Vec<TPat>),
 }
 

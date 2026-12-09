@@ -77,6 +77,14 @@ pub struct ClosureDef {
     pub captures: Vec<(String, Ty)>,
 }
 
+/// What a type can do, beyond being stored and passed around.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cap {
+    Eq,
+    Hash,
+    Ord,
+}
+
 #[derive(Default)]
 pub struct TypeTable {
     kinds: Vec<TyKind>,
@@ -227,6 +235,23 @@ impl TypeTable {
         }
     }
 
+    /// Bind every unbound variable inside `t` to `int`. Used once inference is over: a type that
+    /// nothing constrains has no values (e.g. the elements of a list that stays empty), so any
+    /// choice is unobservable, and `int` supports equality, hashing and ordering.
+    pub fn default_all(&mut self, t: Ty) {
+        let t = self.shallow(t);
+        match self.kind(t).clone() {
+            TyKind::Var(v) => self.bind(v, Ty::INT),
+            TyKind::List(e) | TyKind::Set(e) => self.default_all(e),
+            TyKind::Map(k, v) => {
+                self.default_all(k);
+                self.default_all(v);
+            }
+            TyKind::Tuple(items) => items.into_iter().for_each(|i| self.default_all(i)),
+            _ => {}
+        }
+    }
+
     /// Bind every unbound numeric variable inside `t` to `int`.
     pub fn default_numeric(&mut self, t: Ty) {
         let t = self.shallow(t);
@@ -329,42 +354,56 @@ impl TypeTable {
 
     // ---------------------------------------------------------------- capabilities
 
+    /// `==` and `!=`: everything except functions (and what contains them).
     pub fn supports_eq(&self, t: Ty) -> bool {
-        let t = self.shallow(t);
-        match self.kind(t) {
-            TyKind::Closure(_) | TyKind::Var(_) => false,
-            TyKind::List(e) | TyKind::Set(e) => self.supports_eq(*e),
-            TyKind::Map(k, v) => self.supports_eq(*k) && self.supports_eq(*v),
-            TyKind::Tuple(items) => items.iter().all(|&i| self.supports_eq(i)),
-            TyKind::Record(r) => self.records[*r as usize]
-                .fields
-                .iter()
-                .all(|f| self.supports_eq(f.1)),
-            TyKind::Enum(e) => self.enums[*e as usize]
-                .variants
-                .iter()
-                .all(|v| v.fields.iter().all(|f| self.supports_eq(f.1))),
-            _ => true,
-        }
+        self.capable(t, Cap::Eq, &mut Vec::new())
     }
 
+    /// Use as a map key or set element: what supports `==`, except maps and sets.
     pub fn supports_hash(&self, t: Ty) -> bool {
-        let t = self.shallow(t);
-        match self.kind(t) {
-            TyKind::Map(..) | TyKind::Set(_) => false,
-            TyKind::List(e) => self.supports_hash(*e),
-            TyKind::Tuple(items) => items.iter().all(|&i| self.supports_hash(i)),
-            _ => self.supports_eq(t),
-        }
+        self.capable(t, Cap::Hash, &mut Vec::new())
     }
 
+    /// `<` and sorting: numbers, strings, bools, and lists and tuples of those.
     pub fn supports_ord(&self, t: Ty) -> bool {
+        self.capable(t, Cap::Ord, &mut Vec::new())
+    }
+
+    /// `seen` holds the records and enums being checked, so recursive enums terminate.
+    fn capable(&self, t: Ty, cap: Cap, seen: &mut Vec<Ty>) -> bool {
         let t = self.shallow(t);
+        let all =
+            |tys: Vec<Ty>, seen: &mut Vec<Ty>| tys.into_iter().all(|f| self.capable(f, cap, seen));
         match self.kind(t) {
+            // Not known yet: it is checked again once it is, or defaults to int, which can do all.
+            TyKind::Var(_) => true,
+            TyKind::Closure(_) => false,
             TyKind::Int | TyKind::Float | TyKind::Str | TyKind::Bool => true,
-            TyKind::List(e) => self.supports_ord(*e),
-            TyKind::Tuple(items) => items.iter().all(|&i| self.supports_ord(i)),
-            _ => false,
+            TyKind::Unit | TyKind::Never => cap != Cap::Ord,
+            TyKind::List(e) => self.capable(*e, cap, seen),
+            TyKind::Tuple(items) => all(items.clone(), seen),
+            TyKind::Set(e) => cap == Cap::Eq && self.capable(*e, cap, seen),
+            TyKind::Map(k, v) => cap == Cap::Eq && all(vec![*k, *v], seen),
+            TyKind::Record(_) | TyKind::Enum(_) if cap == Cap::Ord => false,
+            _ if seen.contains(&t) => true,
+            TyKind::Record(r) => {
+                let fields: Vec<Ty> = self.records[*r as usize]
+                    .fields
+                    .iter()
+                    .map(|f| f.1)
+                    .collect();
+                seen.push(t);
+                all(fields, seen)
+            }
+            TyKind::Enum(e) => {
+                let fields: Vec<Ty> = self.enums[*e as usize]
+                    .variants
+                    .iter()
+                    .flat_map(|v| v.fields.iter().map(|f| f.1))
+                    .collect();
+                seen.push(t);
+                all(fields, seen)
+            }
         }
     }
 

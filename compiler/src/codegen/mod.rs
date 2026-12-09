@@ -287,6 +287,12 @@ impl<'a> Gen<'a> {
         self.helpers += &retain;
         self.helpers += &release;
         if matches!(kind, TyKind::Closure(_)) {
+            // containers of functions still get a printer (list helpers refer to it)
+            writeln!(
+                self.protos,
+                "static inline void repr_{k}(Str *sb, {c} x) {{ (void)x; sb_adds(sb, \"<function>\"); }}\nstatic inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
+            )
+            .unwrap();
             return;
         }
         if self.t.supports_eq(t) {
@@ -384,10 +390,10 @@ impl<'a> Gen<'a> {
         let mut h = String::new();
         writeln!(
             h,
-            "static inline {c} retain_{k}({c} x) {{ if (x.box) x.box->rc++; return x; }}"
+            "static inline {c} retain_{k}({c} x) {{ if (x.box) {{ RT_CHECK_LIVE(x.box->rc); x.box->rc++; }} return x; }}"
         )
         .unwrap();
-        let mut rel = format!("static void release_{k}({c} x) {{\n    if (x.box && --x.box->rc == 0) {{\n        switch (x.tag) {{");
+        let mut rel = format!("static void release_{k}({c} x) {{\n    if (!x.box) return;\n    RT_CHECK_LIVE(x.box->rc);\n    if (--x.box->rc == 0) {{\n        switch (x.tag) {{");
         for (vi, v) in en.variants.iter().enumerate() {
             let parts: Vec<String> = v
                 .fields
@@ -400,7 +406,7 @@ impl<'a> Gen<'a> {
                 write!(rel, " case {vi}: {} break;", parts.join(" ")).unwrap();
             }
         }
-        rel += " default: break; }\n        free(x.box);\n    }\n}\n";
+        rel += " default: break; }\n        rt_free(x.box);\n    }\n}\n";
         h += &rel;
         writeln!(
             self.protos,
@@ -641,7 +647,7 @@ impl<'a> Gen<'a> {
         out += &self.code;
         write!(
             out,
-            "\nint main(int argc, char **argv) {{\n    rt_init(argc, argv, \"{file}\");\n    init_lits();\n    thorn_main();\n    rt_flush();\n    return 0;\n}}\n"
+            "\nint main(int argc, char **argv) {{\n    rt_init(argc, argv, \"{file}\");\n    init_lits();\n    thorn_main();\n    rt_finish();\n    return 0;\n}}\n"
         )
         .unwrap();
         out
@@ -752,6 +758,18 @@ impl<'a> Gen<'a> {
                 fx.line(&format!("{rv} = {r};"));
                 self.release_all(&mut fx);
                 fx.line(&format!("return {rv};"));
+            }
+            _ if is_main => {
+                // The process is about to exit, so freeing is wasted work; debug builds free
+                // everything anyway so the allocation count can prove nothing leaked.
+                fx.line("#ifdef THORN_DEBUG_ALLOC");
+                self.release_all(&mut fx);
+                for (i, (_, t)) in self.globals.iter().enumerate() {
+                    if self.managed(*t) {
+                        fx.line(&format!("release_{}(g{i});", self.key(*t)));
+                    }
+                }
+                fx.line("#endif");
             }
             _ => {
                 if !block_diverges(&f.body) || ret_void {
@@ -1715,6 +1733,17 @@ impl<'a> Gen<'a> {
                     .collect();
                 format!("({})", parts.join(" && "))
             }
+            TPat::List(items) => {
+                let e = self.elem(ty);
+                let mut parts = vec![format!("len_{}({path}) == {}", self.key(ty), items.len())];
+                for (i, sp) in items.iter().enumerate() {
+                    let t = self.pat_test(sp, &format!("{path}->data[{i}]"), e);
+                    if t != "1" {
+                        parts.push(t);
+                    }
+                }
+                format!("({})", parts.join(" && "))
+            }
             TPat::Variant(idx, subs) => {
                 let TyKind::Enum(eid) = self.kind(ty) else {
                     unreachable!()
@@ -1743,6 +1772,12 @@ impl<'a> Gen<'a> {
     fn pat_bind(&mut self, fx: &mut Fx<'a>, p: &TPat, path: &str, ty: Ty) {
         match p {
             TPat::Bind(l) => self.assign_local(fx, *l, path, ty),
+            TPat::List(items) => {
+                let e = self.elem(ty);
+                for (i, sp) in items.iter().enumerate() {
+                    self.pat_bind(fx, sp, &format!("{path}->data[{i}]"), e);
+                }
+            }
             TPat::Tuple(items) => {
                 let TyKind::Tuple(tys) = self.kind(ty) else {
                     unreachable!()
@@ -1976,7 +2011,7 @@ impl<'a> Gen<'a> {
                 ));
                 let res = self.new_owned(fx, ty, &format!("{n} ? alloc_{rk}({n}) : NULL"));
                 fx.line(&format!(
-                    "for (int64_t si = 0; si < {n}; si++) {{ {}->data[si] = retain_{}({}->data[{perm}[si]]); release_{kk}({keys}[si]); }} if ({n}) {}->len = {n}; free({keys}); free({perm});",
+                    "for (int64_t si = 0; si < {n}; si++) {{ {}->data[si] = retain_{}({}->data[{perm}[si]]); release_{kk}({keys}[si]); }} if ({n}) {}->len = {n}; rt_free({keys}); rt_free({perm});",
                     res.c,
                     self.key(self.elem(at(0))),
                     a[0],
@@ -2094,7 +2129,7 @@ impl<'a> Gen<'a> {
                 if self.kind(at(0)) == TyKind::Str {
                     let cs = fx.tmp_plain("RtStrs".into());
                     fx.line(&format!("{cs} = str_chars({});", a[0]));
-                    fx.line(&format!("for (int64_t ci = 0; ci < {cs}.n; ci++) {{ (*slot_{rk}(&{}, {cs}.p[ci]))++; release_str({cs}.p[ci]); }} free({cs}.p);", res.c));
+                    fx.line(&format!("for (int64_t ci = 0; ci < {cs}.n; ci++) {{ (*slot_{rk}(&{}, {cs}.p[ci]))++; release_str({cs}.p[ci]); }} rt_free({cs}.p);", res.c));
                 } else {
                     let (_, el) = self.open_loop(fx, &a[0], at(0));
                     fx.line(&format!("(*slot_{rk}(&{}, {el}))++;", res.c));
@@ -2597,7 +2632,7 @@ fn assigned_locals(f: &TFn) -> HashSet<LocalId> {
             TPat::Bind(l) => {
                 out.insert(*l);
             }
-            TPat::Tuple(items) | TPat::Variant(_, items) | TPat::Or(items) => {
+            TPat::Tuple(items) | TPat::List(items) | TPat::Variant(_, items) | TPat::Or(items) => {
                 items.iter().for_each(|i| pat(i, out))
             }
             _ => {}

@@ -100,6 +100,9 @@ pub fn parse(spec: &str) -> Result<Spec, String> {
 /// Check that `spec` makes sense for a value of the given type.
 pub fn validate(spec: &str, kind: &TyKind) -> Result<(), String> {
     let s = parse(spec)?;
+    if !s.fill.is_ascii() {
+        return Err(format!("the fill character in `{spec}` must be ASCII"));
+    }
     let ok = match kind {
         TyKind::Int => matches!(
             s.ty,
@@ -107,7 +110,8 @@ pub fn validate(spec: &str, kind: &TyKind) -> Result<(), String> {
         ),
         TyKind::Float => matches!(s.ty, '\0' | 'f' | 'F' | 'e' | 'E' | 'g' | 'G' | '%'),
         TyKind::Str | TyKind::Bool => {
-            matches!(s.ty, '\0' | 's') && s.precision.is_none() && !s.comma && s.sign == '-'
+            // a precision truncates text, as in Python: `{s:.3}`
+            matches!(s.ty, '\0' | 's') && !s.comma && s.sign == '-' && !s.zero
         }
         TyKind::List(_)
         | TyKind::Map(..)

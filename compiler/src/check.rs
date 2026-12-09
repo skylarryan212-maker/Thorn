@@ -65,6 +65,8 @@ pub(crate) struct Checker<'p> {
     global_ids: HashMap<String, GlobalId>,
     /// Top-level variable names that some function reads (these become globals).
     global_names: HashSet<String>,
+    /// Every name the program body assigns.
+    top_names: HashSet<String>,
     main: &'p ast::Block,
     depth: u32,
 }
@@ -95,6 +97,7 @@ pub fn check(prog: &ast::Program) -> Result<TProgram> {
         globals: Vec::new(),
         global_ids: HashMap::new(),
         global_names: HashSet::new(),
+        top_names: HashSet::new(),
         main: &prog.main,
         depth: 0,
     };
@@ -210,6 +213,7 @@ impl<'p> Checker<'p> {
             collect_assigned(s, &mut assigned);
         }
         self.global_names = assigned.intersection(&free).cloned().collect();
+        self.top_names = assigned;
         Ok(())
     }
 
@@ -582,7 +586,7 @@ impl<'p> Checker<'p> {
                 return Ok(None);
             }
             return Err(Diag::new(span, "cannot infer the type of this expression")
-                .help("give the empty collection or parameter a type, e.g. `xs:[int]=[]` style annotations on functions, or add an element first"));
+                .help("write the type where the value starts, e.g. `xs:[int]=[]` or `f(xs:[str])=...`"));
         }
         Ok(Some(t))
     }
@@ -598,14 +602,10 @@ impl<'p> Checker<'p> {
             cx.incomplete = true;
             return Ok(None);
         }
-        Err(Diag::new(
-            span,
-            format!(
-                "cannot fully infer the type of this value ({})",
-                self.t.display(r)
-            ),
-        )
-        .help("add an element to the empty collection first, or annotate the parameter or field"))
+        // The last pass: whatever is still unknown is unconstrained and holds no values.
+        let _ = span;
+        self.t.default_all(r);
+        Ok(Some(self.t.resolve(r)))
     }
 
     pub(crate) fn unknown(&mut self, span: Span) -> TExpr {
@@ -1143,13 +1143,17 @@ impl<'p> Checker<'p> {
                 if cx.captures.iter().any(|(c, _)| c == n) {
                     return Err(Diag::new(e.span, format!("cannot change `{n}` inside a lambda; lambdas capture values, not variables")));
                 }
-                if self.global_ids.contains_key(n.as_str()) {
+                if self.global_ids.contains_key(n.as_str())
+                    || (!cx.is_main && self.top_names.contains(n.as_str()))
+                {
                     return Err(Diag::new(
                         e.span,
                         format!("cannot change the top-level variable `{n}` inside a function"),
-                    ));
+                    )
+                    .help(format!("pass it in and return the new value: `{n}=f({n})`")));
                 }
-                Err(Diag::new(e.span, format!("unknown variable `{n}`")))
+                Err(Diag::new(e.span, format!("unknown variable `{n}`"))
+                    .help("a variable must be assigned before it is changed"))
             }
             ExprKind::Method {
                 recv,
@@ -1565,6 +1569,25 @@ impl<'p> Checker<'p> {
                 }
                 TPat::Tuple(out)
             }
+            Pattern::List(items, span) => {
+                if self.t.unbound_var(ty).is_some() && !self.t.is_numeric_var(ty) {
+                    let e = self.t.fresh_var(false);
+                    let lt = self.t.list(e);
+                    self.unify_at(ty, lt, *span, "list pattern")?;
+                }
+                let ty = self.t.shallow(ty);
+                let TyKind::List(e) = self.t.kind(ty).clone() else {
+                    return Err(Diag::new(
+                        *span,
+                        format!("list pattern used on {}", self.t.display(ty)),
+                    ));
+                };
+                let mut out = Vec::new();
+                for i in items {
+                    out.push(self.pattern(cx, i, e)?);
+                }
+                TPat::List(out)
+            }
             Pattern::Variant(name, subs, span) => {
                 let Some(&(ety, idx)) = self.variant_by_name.get(name) else {
                     return Err(Diag::new(*span, format!("unknown variant `{name}`")));
@@ -1753,6 +1776,28 @@ impl<'p> Checker<'p> {
                 name_span,
                 args,
             } => self.call(cx, name, *name_span, args, span),
+            ExprKind::Annotate(inner, te) => {
+                let ty = self.type_expr(te)?;
+                let v = self.expr(cx, inner)?;
+                self.coerce_to(ty, v, "the annotated value")
+            }
+            ExprKind::Apply { callee, args } => {
+                let c = self.expr(cx, callee)?;
+                let fty = need!(self, cx, c.ty, callee.span);
+                if !matches!(self.t.kind(fty), TyKind::Closure(_)) {
+                    return Err(Diag::new(
+                        callee.span,
+                        format!("this is a {}, not a function", self.t.display(fty)),
+                    ));
+                }
+                let targs = self.args(cx, args)?;
+                let tys = match self.arg_types(cx, &targs, span)? {
+                    Some(t) => t,
+                    None => return Ok(self.unknown(span)),
+                };
+                let (fid, ret) = self.call_closure(fty, &tys, span)?;
+                Ok(self.mk(ret, span, TExprKind::CallClosure(fid, Box::new(c), targs)))
+            }
             ExprKind::Method {
                 recv,
                 name,
@@ -1951,7 +1996,9 @@ impl<'p> Checker<'p> {
         candidates.extend(self.fns.keys().copied());
         candidates.extend(crate::check_builtins::BUILTIN_NAMES.iter().copied());
         let mut d = Diag::new(span, format!("unknown name `{n}`"));
-        if let Some(best) = closest(n, &candidates) {
+        if let Some(help) = crate::check_builtins::python_alias(n) {
+            d = d.help(help);
+        } else if let Some(best) = closest(n, &candidates) {
             d = d.help(format!("did you mean `{best}`?"));
         }
         Err(d)
@@ -2228,7 +2275,9 @@ impl<'p> Checker<'p> {
         let mut candidates: Vec<&str> = self.fns.keys().copied().collect();
         candidates.extend(crate::check_builtins::BUILTIN_NAMES.iter().copied());
         let mut d = Diag::new(name_span, format!("unknown function `{name}`"));
-        if let Some(best) = closest(name, &candidates) {
+        if let Some(help) = crate::check_builtins::python_alias(name) {
+            d = d.help(help);
+        } else if let Some(best) = closest(name, &candidates) {
             d = d.help(format!("did you mean `{best}`?"));
         }
         Err(d)
@@ -2325,6 +2374,7 @@ impl<'p> Checker<'p> {
         name_span: Span,
         span: Span,
     ) -> Result<TExpr> {
+        let recv_ty = r.ty;
         let mut all = vec![r];
         all.extend(targs.unwrap_or_default());
         if self.fns.contains_key(name) {
@@ -2333,10 +2383,35 @@ impl<'p> Checker<'p> {
         if let Some(e) = self.builtin_typed(cx, name, all, span)? {
             return Ok(e);
         }
+        let mut d = Diag::new(name_span, format!("no field or function named `{name}`"));
+        // a record's own fields are the likeliest intent
+        let rty = self.t.shallow(recv_ty);
+        let fields: Vec<String> = match self.t.kind(rty) {
+            TyKind::Record(r) => self.t.records[*r as usize]
+                .fields
+                .iter()
+                .map(|f| f.0.clone())
+                .collect(),
+            _ => Vec::new(),
+        };
+        let field_refs: Vec<&str> = fields.iter().map(|s| s.as_str()).collect();
         let mut candidates: Vec<&str> = self.fns.keys().copied().collect();
         candidates.extend(crate::check_builtins::BUILTIN_NAMES.iter().copied());
-        let mut d = Diag::new(name_span, format!("no field or function named `{name}`"));
-        if let Some(best) = closest(name, &candidates) {
+        if let Some(help) = crate::check_builtins::python_alias(name) {
+            d = d.help(help);
+        } else if let Some(best) = closest(name, &field_refs) {
+            d = d.help(format!("did you mean the field `{best}`?"));
+        } else if !fields.is_empty() {
+            d = d.help(format!(
+                "{} has the fields {}",
+                self.t.display(rty),
+                fields
+                    .iter()
+                    .map(|f| format!("`{f}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        } else if let Some(best) = closest(name, &candidates) {
             d = d.help(format!("did you mean `{best}`?"));
         }
         Err(d)
@@ -2458,26 +2533,10 @@ impl Zonk<'_> {
             return Ty::INT;
         }
         if !self.t.is_concrete(r) {
-            self.default_inner(r);
+            self.t.default_all(r);
             return self.t.resolve(r);
         }
         r
-    }
-
-    fn default_inner(&mut self, t: Ty) {
-        let t = self.t.shallow(t);
-        match self.t.kind(t).clone() {
-            TyKind::Var(_) => {
-                let _ = self.t.unify(t, Ty::INT);
-            }
-            TyKind::List(e) | TyKind::Set(e) => self.default_inner(e),
-            TyKind::Map(k, v) => {
-                self.default_inner(k);
-                self.default_inner(v);
-            }
-            TyKind::Tuple(items) => items.into_iter().for_each(|i| self.default_inner(i)),
-            _ => {}
-        }
     }
 
     fn tfn(&mut self, f: &mut TFn) {
@@ -2691,9 +2750,10 @@ fn covers(p: &Pattern, out: &mut HashSet<String>) {
 fn pattern_binds(p: &Pattern) -> bool {
     match p {
         Pattern::Bind(..) => true,
-        Pattern::Variant(_, subs, _) | Pattern::Tuple(subs, _) | Pattern::Or(subs, _) => {
-            subs.iter().any(pattern_binds)
-        }
+        Pattern::Variant(_, subs, _)
+        | Pattern::Tuple(subs, _)
+        | Pattern::List(subs, _)
+        | Pattern::Or(subs, _) => subs.iter().any(pattern_binds),
         _ => false,
     }
 }
@@ -2773,6 +2833,11 @@ fn for_each_child<'e>(e: &'e Expr, f: &mut dyn FnMut(&'e Expr)) {
         }
         ExprKind::List(items) | ExprKind::Tuple(items) => items.iter().for_each(&mut *f),
         ExprKind::Call { args, .. } => args.iter().for_each(&mut *f),
+        ExprKind::Apply { callee, args } => {
+            f(callee);
+            args.iter().for_each(&mut *f);
+        }
+        ExprKind::Annotate(x, _) => f(x),
         ExprKind::Map(entries) => {
             for (k, v) in entries {
                 f(k);
@@ -2892,9 +2957,10 @@ fn pattern_names(p: &Pattern, out: &mut HashSet<String>) {
         Pattern::Bind(n, _) => {
             out.insert(n.clone());
         }
-        Pattern::Variant(_, subs, _) | Pattern::Tuple(subs, _) | Pattern::Or(subs, _) => {
-            subs.iter().for_each(|s| pattern_names(s, out))
-        }
+        Pattern::Variant(_, subs, _)
+        | Pattern::Tuple(subs, _)
+        | Pattern::List(subs, _)
+        | Pattern::Or(subs, _) => subs.iter().for_each(|s| pattern_names(s, out)),
         _ => {}
     }
 }
@@ -2961,10 +3027,19 @@ pub(crate) fn closest<'a>(name: &str, candidates: &[&'a str]) -> Option<&'a str>
         }
         prev[b.len()]
     };
+    // a shared prefix of 3+ characters also counts (`lenght` -> `len`, `items_` -> `items`)
+    let prefix = |c: &str| {
+        let n = name
+            .chars()
+            .zip(c.chars())
+            .take_while(|(a, b)| a == b)
+            .count();
+        n >= 3 && (n == c.chars().count() || n == name.chars().count())
+    };
     candidates
         .iter()
         .filter(|c| **c != name)
-        .map(|c| (dist(name, c), *c))
+        .map(|c| (if prefix(c) { 1 } else { dist(name, c) }, *c))
         .filter(|(d, c)| *d <= 2.max(name.len() / 3) && *d < c.len())
         .min()
         .map(|(_, c)| c)

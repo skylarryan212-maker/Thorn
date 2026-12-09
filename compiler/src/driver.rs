@@ -4,6 +4,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A C compiler command, e.g. `["clang"]` or `["python", "-m", "ziglang", "cc"]`.
 #[derive(Clone, Debug)]
@@ -100,19 +101,26 @@ pub fn build_cached(c_source: &str, cc: &CCompiler, opt: &str) -> Result<PathBuf
     if exe.exists() {
         return Ok(exe);
     }
-    let c_file = dir.join(format!("t{key}.c"));
+    // Build under names unique to this attempt, then move the result into place, so concurrent
+    // builds (other processes or threads) never see a half-written file.
+    static ATTEMPT: AtomicU64 = AtomicU64::new(0);
+    let tag = format!(
+        "t{key}-{}-{}",
+        std::process::id(),
+        ATTEMPT.fetch_add(1, Ordering::Relaxed)
+    );
+    let c_file = dir.join(format!("{tag}.c"));
     std::fs::write(&c_file, c_source)
         .map_err(|e| format!("cannot write {}: {e}", c_file.display()))?;
-    // build under a temporary name so concurrent builds never see a half-written executable
-    let partial = dir.join(format!(
-        "t{key}-{}{}",
-        std::process::id(),
-        std::env::consts::EXE_SUFFIX
-    ));
+    let partial = dir.join(format!("{tag}{}", std::env::consts::EXE_SUFFIX));
+    // the C file is kept when compiling fails, for the bug report
     cc.compile(&c_file, &partial, opt)?;
-    if std::fs::rename(&partial, &exe).is_err() && !exe.exists() {
-        return Err(format!("cannot move the build into {}", exe.display()));
-    }
     let _ = std::fs::remove_file(&c_file);
+    if std::fs::rename(&partial, &exe).is_err() {
+        let _ = std::fs::remove_file(&partial);
+        if !exe.exists() {
+            return Err(format!("cannot move the build into {}", exe.display()));
+        }
+    }
     Ok(exe)
 }

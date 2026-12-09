@@ -81,17 +81,66 @@ RT_NORETURN static void rt_exit(int64_t code) {
     exit((int)code);
 }
 
+/* Memory. Debug builds (-DTHORN_DEBUG_ALLOC) count allocations and keep freed blocks, filled with
+   a poison pattern, instead of returning them; a leak, a double free or the use of a freed object
+   is then reported (exit code 102) rather than going unnoticed. */
+#ifdef THORN_DEBUG_ALLOC
+#define RT_DEAD INT64_C(0x5EADBEEF5EADBEEF)
+typedef struct { size_t size; int64_t state; } RtHdr; /* 16 bytes, keeps the block aligned */
+static int64_t rt_live, rt_forever;
+RT_NORETURN RT_COLD static void rt_debug_fail(const char *what) {
+    rt_flush();
+    fprintf(stderr, "thorn debug: %s\n", what);
+    exit(102);
+}
+#define RT_CHECK_LIVE(rc) do { if (RT_UNLIKELY((rc) == RT_DEAD)) rt_debug_fail("use of a freed object"); } while (0)
+static void *rt_debug_alloc(size_t n, bool zero) {
+    RtHdr *h = (RtHdr *)(zero ? calloc(1, sizeof(RtHdr) + n + 8) : malloc(sizeof(RtHdr) + n + 8));
+    if (!h) rt_oom();
+    h->size = n;
+    h->state = 0;
+    rt_live++;
+    return h + 1;
+}
+static inline void *rt_alloc(size_t n) { return rt_debug_alloc(n, false); }
+static inline void *rt_calloc(size_t count, size_t size) { return rt_debug_alloc(count * size, true); }
+static void *rt_realloc(void *p, size_t n) {
+    if (!p) return rt_debug_alloc(n, false);
+    RtHdr *h = (RtHdr *)p - 1;
+    if (h->state == RT_DEAD) rt_debug_fail("use of a freed block");
+    h = (RtHdr *)realloc(h, sizeof(RtHdr) + n + 8);
+    if (!h) rt_oom();
+    h->size = n;
+    return h + 1;
+}
+static void rt_free(void *p) {
+    if (!p) return;
+    RtHdr *h = (RtHdr *)p - 1;
+    if (h->state == RT_DEAD) rt_debug_fail("double free");
+    memset(p, 0xDD, h->size + 8);
+    *(int64_t *)p = RT_DEAD;
+    h->state = RT_DEAD;
+    rt_live--;
+}
+#else
+#define RT_CHECK_LIVE(rc) ((void)0)
 static inline void *rt_alloc(size_t n) {
     void *p = malloc(n);
     if (RT_UNLIKELY(!p)) rt_oom();
     return p;
 }
-
+static inline void *rt_calloc(size_t count, size_t size) {
+    void *p = calloc(count, size);
+    if (RT_UNLIKELY(!p)) rt_oom();
+    return p;
+}
 static inline void *rt_realloc(void *p, size_t n) {
     p = realloc(p, n);
     if (RT_UNLIKELY(!p)) rt_oom();
     return p;
 }
+static inline void rt_free(void *p) { free(p); }
+#endif
 
 static inline int64_t rt_grow(int64_t cap, int64_t need) {
     int64_t c = cap < 4 ? 4 : cap + cap / 2;
@@ -137,16 +186,21 @@ static inline int64_t rt_mod(int64_t a, int64_t b, int line) {
 static int64_t rt_pow(int64_t base, int64_t exp, int line) {
     if (RT_UNLIKELY(exp < 0)) rt_panic(line, "negative exponent for an int (use a float base)");
     int64_t r = 1;
+    bool over = false;
     while (exp) {
-        if (exp & 1) r = rt_mul(r, base, line);
+        if (exp & 1) over |= __builtin_mul_overflow(r, base, &r);
         exp >>= 1;
-        if (exp) base = rt_mul(base, base, line);
+        /* squaring only happens while higher bits remain, so it overflows only if the result does */
+        if (exp) over |= __builtin_mul_overflow(base, base, &base);
+        if (RT_UNLIKELY(over)) rt_panic(line, "integer overflow in **");
     }
     return r;
 }
 static inline int64_t rt_shl(int64_t a, int64_t n, int line) {
     if (RT_UNLIKELY(n < 0 || n > 63)) rt_panic(line, "shift count %lld out of range 0..63", (long long)n);
-    return (int64_t)((uint64_t)a << n);
+    int64_t r = (int64_t)((uint64_t)a << n);
+    if (RT_UNLIKELY((r >> n) != a)) rt_panic(line, "integer overflow in <<");
+    return r;
 }
 static inline int64_t rt_shr(int64_t a, int64_t n, int line) {
     if (RT_UNLIKELY(n < 0 || n > 63)) rt_panic(line, "shift count %lld out of range 0..63", (long long)n);
@@ -169,9 +223,9 @@ static inline int64_t rt_f2i(double x, int line) {
     return (int64_t)x;
 }
 static inline int64_t rt_index(int64_t i, int64_t n, int line) {
-    if (i < 0) i += n;
-    if (RT_UNLIKELY((uint64_t)i >= (uint64_t)n)) rt_panic(line, "index %lld out of range (length %lld)", (long long)i, (long long)n);
-    return i;
+    int64_t j = i < 0 ? i + n : i;
+    if (RT_UNLIKELY((uint64_t)j >= (uint64_t)n)) rt_panic(line, "index %lld out of range (length %lld)", (long long)i, (long long)n);
+    return j;
 }
 
 /* ------------------------------------------------------------------ hashing */
@@ -225,11 +279,17 @@ typedef RtStr *Str;
 static inline int64_t str_bytes(Str s) { return s ? s->len : 0; }
 static inline const char *str_ptr(Str s) { return s ? s->data : ""; }
 static inline Str retain_str(Str s) {
-    if (s && s->rc > 0) s->rc++;
+    if (s) {
+        RT_CHECK_LIVE(s->rc);
+        if (s->rc > 0) s->rc++;
+    }
     return s;
 }
 static inline void release_str(Str s) {
-    if (s && s->rc > 0 && --s->rc == 0) free(s);
+    if (s) {
+        RT_CHECK_LIVE(s->rc);
+        if (s->rc > 0 && --s->rc == 0) rt_free(s);
+    }
 }
 
 static Str str_alloc(int64_t cap) {
@@ -255,6 +315,9 @@ static Str str_new(const char *p, int64_t n) {
 static Str str_immortal(const char *p, int64_t n) {
     Str s = str_new(p, n);
     if (s) s->rc = -1;
+#ifdef THORN_DEBUG_ALLOC
+    if (s) rt_forever++;
+#endif
     return s;
 }
 
@@ -921,7 +984,9 @@ static void fmt_int_spec(Str *sb, int64_t v, const RtSpec *sp) {
 }
 
 static void fmt_text_spec(Str *sb, Str s, const RtSpec *sp) {
-    /* width counts code points */
+    /* width and precision count code points; a precision truncates */
+    Str cut = NULL;
+    if (sp->prec >= 0 && str_len(s) > sp->prec) s = cut = str_slice(s, false, 0, true, sp->prec);
     int64_t n = str_len(s);
     RtSpec p = *sp;
     p.zero = false;
@@ -931,6 +996,7 @@ static void fmt_text_spec(Str *sb, Str s, const RtSpec *sp) {
     for (int64_t i = 0; i < left; i++) sb_addc(sb, p.fill);
     sb_addstr(sb, s);
     for (int64_t i = 0; i < pad - left; i++) sb_addc(sb, p.fill);
+    release_str(cut);
 }
 
 /* ------------------------------------------------------------------ process I/O */
@@ -992,6 +1058,18 @@ static void rt_init(int argc, char **argv, const char *file) {
         rt_char_strs[c] = str_immortal(&b, 1);
         rt_char_strs[c]->ascii = c < 0x80;
     }
+}
+
+/* The program finished normally. */
+static void rt_finish(void) {
+    rt_flush();
+#ifdef THORN_DEBUG_ALLOC
+    if (rt_stdin_cache) rt_forever++;
+    if (rt_live != rt_forever) {
+        fprintf(stderr, "thorn debug: %lld allocation(s) leaked\n", (long long)(rt_live - rt_forever));
+        exit(102);
+    }
+#endif
 }
 
 /* ------------------------------------------------------------------ primitive helpers */

@@ -134,6 +134,13 @@ pub enum ExprKind {
         name_span: Span,
         args: Vec<Expr>,
     },
+    /// A value with a written type, from `x:[int]=[]`.
+    Annotate(Box<Expr>, TypeExpr),
+    /// Calling a function value that is not a plain name: `mk(2)(7)`, `fs[0](x)`, `_(x)`.
+    Apply {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
+    },
     /// `recv.name` (args = None) or `recv.name(args)`.
     Method {
         recv: Box<Expr>,
@@ -180,6 +187,8 @@ pub enum Pattern {
     Bool(bool, Span),
     Variant(String, Vec<Pattern>, Span),
     Tuple(Vec<Pattern>, Span),
+    /// `[a,b]`: a list of exactly that many elements.
+    List(Vec<Pattern>, Span),
     Or(Vec<Pattern>, Span),
 }
 
@@ -193,6 +202,7 @@ impl Pattern {
             | Pattern::Bool(_, s)
             | Pattern::Variant(_, _, s)
             | Pattern::Tuple(_, s)
+            | Pattern::List(_, s)
             | Pattern::Or(_, s) => *s,
         }
     }

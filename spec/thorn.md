@@ -36,8 +36,8 @@ for w,n in c.items.sort{(-_[1],_[0])}[:10]:print(w,n)
 | enum | `type E=A(n)\|B` → `A(3)` `B` | variants are capitalised; matched with `match` |
 | function | `{_*2}` `{a,b->a+b}` `f` | lambdas capture by value |
 
-Types are inferred everywhere. Annotations are optional (`f(n:int):int=...`, `type P(x:float)`) and only
-needed when inference has nothing to go on (for example a list that is never filled).
+Types are inferred everywhere. Annotations are optional (`f(n:int):int=...`, `type P(x:float)`,
+`xs:[int]=[]`) and only needed when inference has nothing to go on.
 
 **Values never alias.** Assignment, argument passing and storing copy the *value*; mutation through
 one name is never visible through another. Copies are O(1) (reference counted, copy on write), and a
@@ -106,7 +106,8 @@ A trailing lambda is the last argument: `xs.map{_*2}` is `map(xs,{_*2})`, `xs.fo
 `fold(xs,0,{a,x->a+x})`. Chains read left to right: `stdin.lines.map{int(_)}.sum`.
 
 **Lambdas.** `{_*2}` takes one argument named `_` (the innermost lambda's). `{a,b->a+b}` names its
-parameters. `{print(1)}` takes none. A named function can be passed directly: `xs.map(sq)`.
+parameters. `{print(1)}` takes none. A named function can be passed directly: `xs.map(sq)`. Any
+function value can be called: `mk(2)(7)`, `fs[0](x)`, `{_(10)}`.
 
 ## Types and matching
 
@@ -120,8 +121,8 @@ area(s)=match s:
 ```
 
 `match` arms are `pattern:expr` or `pattern:` followed by a block. Patterns: a variant with
-sub-patterns `Rect(w,_)`, a literal (`0`, `"add"`, `true`), alternatives `"+"|"-"`, a tuple `(a,b)`, a
-name (binds anything), or `_`. A match over an enum must cover every variant; other matches need `_`.
+sub-patterns `Rect(w,_)`, a literal (`0`, `"add"`, `true`), alternatives `"+"|"-"` (without names), a
+tuple `(a,b)`, a list of exactly that many items `["go",d]`, a name (binds anything), or `_`. A match over an enum must cover every variant; other matches need `_`.
 `match` and `if/else` blocks produce a value when used as a function's last statement or as the right
 side of an assignment.
 
@@ -139,7 +140,7 @@ All are called as functions or methods. `xs` list, `s` string, `m` map, `st` set
 | counting | `freq` (map value → count, in first-seen order) |
 | string | `len` `split` (whitespace) `split(sep)` `lines` `words` (runs of letters) `trim` `upper` `lower` `replace(a,b)` `starts(p)` `ends(p)` `find(sub)` `count(sub)` `chars` `rev` `isdigit` `isalpha` `isalnum` `isspace` `isupper` `islower` |
 | map | `m[k]` `get(k,default)` `keys` `values` `items` (list of pairs) `pop(k)` `len` |
-| set | `add(x)` `remove(x)` `len`, `x in st`, iteration |
+| set | `add(x)` `remove(x)` (a missing element is ignored) `len`, `x in st`, iteration |
 
 `sort`, `rev`, `map`, `filter` and friends return new values; `push`, `pop`, `insert`, `add`,
 `remove`, `heappush` and `heappop` change the list, map or set they are called on, which must be a
@@ -148,7 +149,7 @@ variable, field or element. A missing map entry used as a target starts empty: `
 Sorting is stable. `sort{key}` sorts by `key(x)`; use a tuple key for several criteria and negate
 numbers for descending order: `sort{(-_.score,_.name)}`.
 
-Format specs inside `{}` follow Python: `{x:.2f}` `{n:>5}` `{n:05}` `{n:x}` `{s:<10}`.
+Format specs inside `{}` follow Python: `{x:.2f}` `{n:>5}` `{n:05}` `{n:x}` `{n:,}` `{s:<10}` `{s:.3}`.
 `str()` and `print` render floats in the shortest form that round-trips (`0.1`, `2.0`), booleans as
 `true`/`false`, and lists, maps and tuples as `[1, 2]`, `{'a': 1}`, `(1, 'x')`.
 
