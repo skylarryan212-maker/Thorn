@@ -19,6 +19,22 @@ from experiment import InfraError, code_status, LANGS
 
 IMAGE = re.compile(r"(?:[a-z0-9./:_-]+@)?sha256:[a-f0-9]{64}\Z")
 MAX = 1024 * 1024
+JOB_MAX = 512 * 1024
+
+
+def encode_job(payload):
+    # Both field bounds and actual wire bytes matter (e.g. escaped control characters).
+    try:
+        data = json.dumps(
+            payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+        ).encode("utf-8")
+    except (ValueError, TypeError, UnicodeError) as exc:
+        raise InfraError("non-encodable judge transport payload") from exc
+    if len(data) > JOB_MAX:
+        raise InfraError(
+            "encoded judge request exceeds the full wire limit; no fixture dispatched"
+        )
+    return data
 
 
 def normalize(data):
@@ -155,9 +171,10 @@ class Judge:
         self.image = image
 
     def job(self, payload):
+        data = encode_job(payload)
         name = "thorn-eval-" + uuid.uuid4().hex
         try:
-            rc, out, _ = bounded(args(self.image, name), json.dumps(payload).encode())
+            rc, out, _ = bounded(args(self.image, name), data)
             if rc:
                 raise InfraError(f"sandbox infrastructure exited {rc}; do not score this cell")
             try:
@@ -250,7 +267,13 @@ class RemoteJudge(Judge):
         self.ctx.load_cert_chain(doc["client_cert"], doc["client_key"])
 
     def job(self, payload):
-        raw = json.dumps({"image": self.image, "job": payload}).encode()
+        raw = (
+            b'{"image":'
+            + json.dumps(self.image).encode()
+            + b',"job":'
+            + encode_job(payload)
+            + b"}"
+        )
         if len(raw) > MAX:
             raise InfraError("remote judge request exceeds limit")
         conn = http.client.HTTPSConnection(self.host, self.port, context=self.ctx, timeout=55)

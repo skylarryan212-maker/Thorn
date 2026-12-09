@@ -214,6 +214,27 @@ class UncertainRequest(InfraError):
     pass
 
 
+def visible_feedback(status, index):
+    feedback = {
+        "pass": "",
+        "truncated": "The reply reached its output limit.",
+        "refusal": "No usable program was returned.",
+        "format": "Return one complete source file without prose.",
+        "syntax": "The source has a syntax error.",
+        "type": "Compilation or checking reported a type/name error.",
+        "compile_other": "Compilation failed.",
+        "runtime": "The program exited unsuccessfully.",
+        "timeout": "The time limit was reached.",
+        "output_limit": "Output exceeded its byte limit.",
+        "wrong_output": "The output did not match the expected stdout.",
+    }
+    if status == "pass" or status in ("truncated", "refusal", "format"):
+        return feedback[status]
+    if not isinstance(index, int) or index < 1:
+        raise ValueError("missing visible example index")
+    return f"Visible example {index}: " + feedback[status]
+
+
 def exercise(*, task, lang, spec, adapter, judge, hidden, attempts, log):
     if not 1 <= attempts <= 8:
         raise ValueError("attempt budget out of range")
@@ -223,6 +244,7 @@ def exercise(*, task, lang, spec, adapter, judge, hidden, attempts, log):
         response = adapter.complete(prompt)
         log("response", {"attempt": a, **response})
         src = extract(response["text"])
+        index = None
         if response.get("finish") == "length":
             status, detail = (
                 "truncated",
@@ -237,11 +259,23 @@ def exercise(*, task, lang, spec, adapter, judge, hidden, attempts, log):
             status, detail = "format", "Return one complete source file without prose."
         else:
             status, detail = "pass", ""
-            for inp, want in task.examples:
+            for index, (inp, want) in enumerate(task.examples, 1):
                 status, detail = judge.check(lang, src, inp, want)
                 if status != "pass":
                     break
-        log("visible", {"attempt": a, "status": status, "feedback": detail[:1600]})
+        # Raw diagnostics may vary between honest runs. Record them for inspection, but do
+        # not let arbitrary candidate stdout become model instructions on a retry.
+        feedback = visible_feedback(status, index)
+        log(
+            "visible",
+            {
+                "attempt": a,
+                "status": status,
+                "example": index,
+                "feedback": feedback,
+                "diagnostic": detail[:1600],
+            },
+        )
         if status == "pass":
             # No private verdict, count, output, input or diagnostic ever goes back to the model.
             for inp, want in hidden():
@@ -254,5 +288,5 @@ def exercise(*, task, lang, spec, adapter, judge, hidden, attempts, log):
             )
             return
         if a != attempts:
-            prompt = retry_prompt(prompt, response, detail)
+            prompt = retry_prompt(prompt, response, feedback)
     log("finish", {"attempt": attempts, "ok": False, "status": status, "stage": "visible"})

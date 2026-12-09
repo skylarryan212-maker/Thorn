@@ -24,6 +24,7 @@ from experiment import (
     exercise,
     InfraError,
     extract,
+    visible_feedback,
 )
 import run
 from run import cell_id, MARK, validate
@@ -214,10 +215,46 @@ def check_wire(wire, events, cfg, p, task, lang, spec, ids):
             visible["status"] if visible["status"] in ("truncated", "refusal", "format") else None
         ):
             raise ValueError("grade disagrees with native completion")
+        idx = visible.get("example")
+        if (
+            (idx is not None and (type(idx) is not int or not 1 <= idx <= len(task.examples)))
+            or not isinstance(visible.get("diagnostic"), str)
+            or len(visible["diagnostic"]) > 1600
+            or visible["feedback"] != visible_feedback(visible["status"], idx)
+        ):
+            raise ValueError("unexpected or arbitrary visible feedback")
         if i + 1 < a:
             ms = retry_prompt(ms, real, visible["feedback"])
     if j != len(wire):
         raise ValueError("unaccounted private HTTP exchanges")
+
+
+def compare_regrade(expected, replay):
+    variance = []
+    if len(expected) != len(replay):
+        raise ValueError("independent sandbox regrade disagrees with recorded stop")
+    for rec, obs in zip(expected, replay, strict=True):
+        if (
+            rec.get("event") == "visible"
+            and obs.get("event") == "visible"
+            and rec["status"] == obs["status"]
+            and rec["status"] != "pass"
+            and rec["diagnostic"] != obs["diagnostic"]
+        ):
+            variance.append(
+                {
+                    "attempt": rec["attempt"],
+                    "status": rec["status"],
+                    "recorded_sha256": sha(rec["diagnostic"].encode()),
+                    "regraded_sha256": sha(obs["diagnostic"].encode()),
+                }
+            )
+            rec = {**rec, "diagnostic": obs["diagnostic"]}
+        if rec != obs:
+            raise ValueError(
+                "independent sandbox regrade disagrees with recorded verdict or retry"
+            )
+    return variance
 
 
 def validated_cell(e, model, p, corpus, spec, root, ids, judge=None):
@@ -228,6 +265,7 @@ def validated_cell(e, model, p, corpus, spec, root, ids, judge=None):
     if (row["group"], row["category"]) != (task.group, task.category):
         raise ValueError("trial group differs from frozen manifest")
     check_wire(jsonl(root / "wire" / cell), events, model, p, task, e[1], spec, ids)
+    row["diagnostic_variance"] = []
     if judge is not None:
         # No inference, no secrets are handed to the judge. Regrade every recorded source;
         # independently regenerate retry-visible feedback and hard stop/hidden verdict.
@@ -258,10 +296,7 @@ def validated_cell(e, model, p, corpus, spec, root, ids, judge=None):
             for x in events
             if x["event"] in ("request", "visible", "finish")
         ]
-        if replay != expected:
-            raise ValueError(
-                "independent sandbox regrade disagrees with recorded verdict or retry"
-            )
+        row["diagnostic_variance"] = compare_regrade(expected, replay)
     return row
 
 
@@ -465,6 +500,9 @@ def summarize(rows, nboot=2000):
                     "successes": sum(r["ok"] for r in group),
                     "total_input": sum(r["input"] for r in group),
                     "total_output": sum(r["output"] for r in group),
+                    "same_grade_changed_diagnostics": sum(
+                        len(r.get("diagnostic_variance", [])) for r in group
+                    ),
                     "failed_attempt_classes": dict(
                         collections.Counter(x for r in group for x in r["failures"])
                     ),
@@ -589,7 +627,13 @@ def main():
     study, rows = read(args.run, Corpus(args.corpus, MARK), judge)
     result = summarize(rows)
     charges = estimated_api_charges(study, rows)
+    changes = [
+        {k: r[k] for k in ("task", "lang", "model", "rep", "diagnostic_variance")}
+        for r in rows
+        if r["diagnostic_variance"]
+    ]
     args.out.mkdir(parents=True, exist_ok=False)
+    (args.out / "regrade-variance.json").write_text(json.dumps(changes, indent=2) + "\n", "utf-8")
     (args.out / "metering.json").write_text(
         json.dumps(
             {

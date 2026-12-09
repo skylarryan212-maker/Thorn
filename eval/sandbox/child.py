@@ -82,7 +82,10 @@ def launch(argv, data, compile=False):
 def main():
     if os.getuid() != 0 or os.getcwd() != "/work" or not Path("/opt/THORN_REVISION").exists():
         raise SystemExit("use the disposable OCI runner")
-    doc = json.loads(sys.stdin.buffer.read(512 * 1024))
+    raw = sys.stdin.buffer.read(512 * 1024 + 1)
+    if len(raw) > 512 * 1024:
+        raise SystemExit("overlong job framing")
+    doc = json.loads(raw)
     if doc == {"probe": True}:
         tools = {
             "py": ["python3", "--version"],

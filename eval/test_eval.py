@@ -197,7 +197,8 @@ class ProtoTests(unittest.TestCase):
             [r[k] for k in ("input", "output", "cached", "n", "first", "ok")],
             [30, 14, 8, 2, False, True],
         )
-        self.assertIn("syntax diagnostic", model.messages[1][-1]["content"])
+        self.assertIn("syntax error", model.messages[1][-1]["content"])
+        self.assertNotIn("fake", model.messages[1][-1]["content"])
         self.assertNotIn(SECRET, repr(es))
         self.assertEqual(judge.inputs, ["visible\n", "visible\n", SECRET])
 
@@ -306,6 +307,47 @@ class ProtoTests(unittest.TestCase):
                     "job": {"language": "py", "source": "print(5)", "stdin": "", "expected": "no"},
                 },
             )
+
+    def test_encoded_job_bounds_and_model_sampling(self):
+        from judge import encode_job
+        from run import validate
+        import json
+
+        p = {"language": "py", "source": "é" * 65536, "stdin": "é" * 65536}
+        self.assertEqual(json.loads(encode_job(p)), p)
+        with self.assertRaisesRegex(InfraError, "full wire limit"):
+            encode_job({"language": "py", "source": "\x01" * 131072, "stdin": "\x01" * 131072})
+        for s in [
+            {"reasoning": {"effort": "low"}, "temperature": 0.4},
+            {"reasoning": {"effort": "minimal"}},
+        ]:
+            c = config()
+            c["models"][0]["sampling"] = s
+            with self.assertRaisesRegex(ValueError, "sampling controls"):
+                validate(c)
+        c = config()
+        c["models"][0]["sampling"] = {"reasoning": {"effort": "low"}}
+        validate(c)
+
+    def test_nondeterministic_wrong_output_is_reported_not_reprompted(self):
+        from experiment import visible_feedback
+        from report import compare_regrade
+
+        recorded = {
+            "event": "visible",
+            "attempt": 1,
+            "status": "wrong_output",
+            "example": 1,
+            "feedback": visible_feedback("wrong_output", 1),
+            "diagnostic": "got clock sample A",
+        }
+        replay = {**recorded, "diagnostic": "got clock sample B"}
+        flags = compare_regrade([recorded], [replay])
+        self.assertEqual(len(flags), 1)
+        self.assertNotEqual(flags[0]["recorded_sha256"], flags[0]["regraded_sha256"])
+        for invalid in ({**replay, "status": "pass"}, {**replay, "feedback": "arbitrary text"}):
+            with self.assertRaisesRegex(ValueError, "regrade disagrees"):
+                compare_regrade([recorded], [invalid])
 
     def test_missing_cache_is_null_not_zero(self):
         for raw in ({"prompt_tokens": 7, "completion_tokens": 5, "total_tokens": 12},):

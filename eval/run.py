@@ -124,6 +124,11 @@ def validate(c):
             elif type(v) not in (int, float) or not 0 <= v <= (1 if k == "top_p" else 2):
                 raise ValueError("invalid sampler")
         if kind == "responses":
+            effort = s.get("reasoning", {}).get("effort", "none")
+            if effort == "minimal" or (effort != "none" and ({"temperature", "top_p"} & s.keys())):
+                raise ValueError(
+                    "GPT-5.4 sampling controls require reasoning effort none; minimal is unsupported"
+                )
             if not re.search(r"-\d{4}-\d{2}-\d{2}$", x["model"]):
                 raise ValueError("use a dated immutable API snapshot, not a floating alias")
         else:
