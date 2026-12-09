@@ -65,6 +65,16 @@ struct Gen<'a> {
     spec_count: usize,
 }
 
+/// What a list-consuming builtin walks: a list value (C expression and type) or a range of ints.
+enum Seq {
+    List(String, Ty),
+    Range {
+        lo: String,
+        hi: String,
+        step: String,
+    },
+}
+
 /// A C expression and whether it carries an owned (+1) reference held in a temporary.
 #[derive(Clone)]
 struct Val {
@@ -1812,16 +1822,92 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// Emit `for (i...) {` over a list value; returns (index var, element expression).
-    fn open_loop(&mut self, fx: &mut Fx<'a>, list: &str, lty: Ty) -> (String, String) {
+    /// The number of items in a sequence, as a C expression.
+    fn seq_len(&self, seq: &Seq) -> String {
+        match seq {
+            Seq::List(c, ty) => format!("len_{}({c})", self.key(*ty)),
+            Seq::Range { lo, hi, step } => format!("rt_range_len({lo}, {hi}, {step})"),
+        }
+    }
+
+    /// Emit `for (...) {` over a sequence; returns (index var, element expression).
+    fn open_seq(&mut self, fx: &mut Fx<'a>, seq: &Seq) -> (String, String) {
         let i = fx.tmp_plain("int64_t".into());
-        fx.line(&format!(
-            "for ({i} = 0; {i} < len_{}({list}); {i}++) {{",
-            self.key(lty)
-        ));
+        let el = match seq {
+            Seq::List(c, ty) => {
+                fx.line(&format!(
+                    "for ({i} = 0; {i} < len_{}({c}); {i}++) {{",
+                    self.key(*ty)
+                ));
+                format!("{c}->data[{i}]")
+            }
+            Seq::Range { lo, hi, step } => {
+                let v = fx.tmp_plain("int64_t".into());
+                let more = match step.parse::<i64>() {
+                    Ok(s) if s > 0 => format!("{v} < {hi}"),
+                    Ok(_) => format!("{v} > {hi}"),
+                    Err(_) => format!("({step} > 0 ? {v} < {hi} : {v} > {hi})"),
+                };
+                fx.line(&format!(
+                    "for ({i} = 0, {v} = {lo}; {more}; {i}++, rt_range_next(&{v}, {step}, {hi})) {{"
+                ));
+                v
+            }
+        };
         fx.indent += 1;
         fx.frames.push(vec![]);
-        (i.clone(), format!("{list}->data[{i}]"))
+        (i, el)
+    }
+
+    /// The sequence a list-consuming builtin iterates. `range(...)` is not built when the builtin
+    /// only walks it once in order (`range(n).map{...}` allocates nothing but the result).
+    fn seq_arg(&mut self, fx: &mut Fx<'a>, b: Builtin, arg: &'a TExpr, line: usize) -> Option<Seq> {
+        use Builtin as B;
+        let walks_once = matches!(
+            b,
+            B::Sum
+                | B::SumBy(_)
+                | B::MinBy(_)
+                | B::MaxBy(_)
+                | B::MapF(_)
+                | B::Filter(_)
+                | B::Fold(_)
+                | B::Any(_)
+                | B::All(_)
+                | B::CountBy(_)
+                | B::FindBy(_)
+                | B::GroupBy(_)
+                | B::Freq
+                | B::Uniq
+                | B::Enumerate
+                | B::Join
+                | B::SetFrom
+        );
+        let TExprKind::Builtin(B::Range, rargs) = &arg.kind else {
+            return None;
+        };
+        if !walks_once {
+            return None;
+        }
+        let vals: Vec<String> = rargs
+            .iter()
+            .map(|r| {
+                let v = self.expr(fx, r);
+                self.stable(fx, v, Ty::INT).c
+            })
+            .collect();
+        let (lo, hi, step) = match vals.as_slice() {
+            [hi] => ("0".to_string(), hi.clone(), "1".to_string()),
+            [lo, hi] => (lo.clone(), hi.clone(), "1".to_string()),
+            [lo, hi, step] => (lo.clone(), hi.clone(), step.clone()),
+            _ => unreachable!("checked: range takes 1 to 3 arguments"),
+        };
+        if !matches!(step.parse::<i64>(), Ok(s) if s != 0) {
+            fx.line(&format!(
+                "if ({step} == 0) rt_panic({line}, \"range step cannot be zero\");"
+            ));
+        }
+        Some(Seq::Range { lo, hi, step })
     }
 
     fn close_loop(&mut self, fx: &mut Fx<'a>) {
@@ -1855,10 +1941,15 @@ impl<'a> Gen<'a> {
         line: usize,
     ) -> Val {
         use Builtin as B;
-        let vals: Vec<Val> = self
-            .operands(fx, args)
+        let fused = match args.first() {
+            Some(first) => self.seq_arg(fx, b, first, line),
+            None => None,
+        };
+        let rest = if fused.is_some() { &args[1..] } else { args };
+        let mut vals: Vec<Val> = self
+            .operands(fx, rest)
             .into_iter()
-            .zip(args)
+            .zip(rest)
             .map(|(v, arg)| {
                 if v.c.is_empty() {
                     v
@@ -1867,7 +1958,17 @@ impl<'a> Gen<'a> {
                 }
             })
             .collect();
+        if fused.is_some() {
+            vals.insert(0, Val::b("/* range, not built */"));
+        }
         let a: Vec<String> = vals.iter().map(|v| v.c.clone()).collect();
+        let seq = match fused {
+            Some(r) => r,
+            None => Seq::List(
+                a.first().cloned().unwrap_or_default(),
+                args.first().map_or(Ty::UNIT, |x| x.ty),
+            ),
+        };
         let at = |i: usize| args[i].ty;
         let k0 = if args.is_empty() {
             String::new()
@@ -1920,7 +2021,7 @@ impl<'a> Gen<'a> {
                 let acc = fx.tmp_plain(self.cty(ty));
                 let is_int = self.kind(ty) == TyKind::Int;
                 fx.line(&format!("{acc} = 0;"));
-                let (_, el) = self.open_loop(fx, &a[0], at(0));
+                let (_, el) = self.open_seq(fx, &seq);
                 fx.line(&if is_int {
                     format!("{acc} = rt_add({acc}, {el}, {line});")
                 } else {
@@ -1934,7 +2035,7 @@ impl<'a> Gen<'a> {
                 let is_int = self.kind(ty) == TyKind::Int;
                 fx.line(&format!("{acc} = 0;"));
                 let clo = self.addressable(fx, vals[1].clone(), at(1));
-                let (_, el) = self.open_loop(fx, &a[0], at(0));
+                let (_, el) = self.open_seq(fx, &seq);
                 let r = self.lambda_call(fx, f, &clo, &[el]);
                 fx.line(&if is_int {
                     format!("{acc} = rt_add({acc}, {}, {line});", r.c)
@@ -1970,7 +2071,7 @@ impl<'a> Gen<'a> {
                 let bk = fx.tmp(kc.clone(), kty, true);
                 fx.line(&format!("{best} = -1;"));
                 let clo = self.addressable(fx, vals[1].clone(), at(1));
-                let (i, el) = self.open_loop(fx, &a[0], at(0));
+                let (i, el) = self.open_seq(fx, &seq);
                 let r = self.lambda_call(fx, f, &clo, &[el]);
                 let rv = self.take(fx, r, kty);
                 let cmp = match self.kind(kty) {
@@ -1988,7 +2089,10 @@ impl<'a> Gen<'a> {
                     "if ({best} < 0) rt_panic({line}, \"{} of an empty list\");",
                     if want_max { "max" } else { "min" }
                 ));
-                Val::b(format!("{}->data[{best}]", a[0]))
+                match &seq {
+                    Seq::Range { lo, step, .. } => Val::b(format!("({lo} + {best} * {step})")),
+                    Seq::List(c, _) => Val::b(format!("{c}->data[{best}]")),
+                }
             }
             B::Sort => owned!(format!("sort_{k0}({})", a[0])),
             B::SortBy(f) => {
@@ -1996,12 +2100,12 @@ impl<'a> Gen<'a> {
                 self.ensure_sortperm(kty);
                 let (kc, kk) = (self.cty(kty), self.key(kty));
                 let n = fx.tmp_plain("int64_t".into());
-                fx.line(&format!("{n} = len_{k0}({});", a[0]));
+                fx.line(&format!("{n} = {};", self.seq_len(&seq)));
                 let keys = fx.tmp_plain(format!("{kc} *"));
                 let perm = fx.tmp_plain("int64_t *".into());
                 fx.line(&format!("{keys} = ({kc} *)rt_alloc(sizeof({kc}) * (size_t)({n} + 1)); {perm} = (int64_t *)rt_alloc(sizeof(int64_t) * (size_t)({n} * 2 + 1));"));
                 let clo = self.addressable(fx, vals[1].clone(), at(1));
-                let (i, el) = self.open_loop(fx, &a[0], at(0));
+                let (i, el) = self.open_seq(fx, &seq);
                 let r = self.lambda_call(fx, f, &clo, &[el]);
                 let rv = self.take(fx, r, kty);
                 fx.line(&format!("{keys}[{i}] = {rv}; {perm}[{i}] = {i};"));
@@ -2025,10 +2129,10 @@ impl<'a> Gen<'a> {
             },
             B::MapF(f) => {
                 let n = fx.tmp_plain("int64_t".into());
-                fx.line(&format!("{n} = len_{k0}({});", a[0]));
+                fx.line(&format!("{n} = {};", self.seq_len(&seq)));
                 let res = self.new_owned(fx, ty, &format!("{n} ? alloc_{rk}({n}) : NULL"));
                 let clo = self.addressable(fx, vals[1].clone(), at(1));
-                let (_, el) = self.open_loop(fx, &a[0], at(0));
+                let (_, el) = self.open_seq(fx, &seq);
                 let r = self.lambda_call(fx, f, &clo, &[el]);
                 let rv = self.take(fx, r, self.elem(ty));
                 fx.line(&format!("{}->data[{}->len++] = {rv};", res.c, res.c));
@@ -2038,7 +2142,7 @@ impl<'a> Gen<'a> {
             B::Filter(f) => {
                 let res = self.new_owned(fx, ty, &format!("(({})NULL)", self.cty(ty)));
                 let clo = self.addressable(fx, vals[1].clone(), at(1));
-                let (_, el) = self.open_loop(fx, &a[0], at(0));
+                let (_, el) = self.open_seq(fx, &seq);
                 let rt = self.fns[f as usize].ret;
                 let r = self.lambda_call(fx, f, &clo, std::slice::from_ref(&el));
                 let c = self.cond_of(&r, rt);
@@ -2055,7 +2159,7 @@ impl<'a> Gen<'a> {
                 let init = self.take(fx, vals[1].clone(), ty);
                 fx.line(&format!("{acc} = {init};"));
                 let clo = self.addressable(fx, vals[2].clone(), at(2));
-                let (_, el) = self.open_loop(fx, &a[0], at(0));
+                let (_, el) = self.open_seq(fx, &seq);
                 let r = self.lambda_call(fx, f, &clo, &[acc.clone(), el]);
                 let rv = self.take(fx, r, ty);
                 if self.managed(ty) {
@@ -2083,7 +2187,7 @@ impl<'a> Gen<'a> {
                 };
                 fx.line(&format!("{r0} = {init};"));
                 let clo = self.addressable(fx, vals[1].clone(), at(1));
-                let (i, el) = self.open_loop(fx, &a[0], at(0));
+                let (i, el) = self.open_seq(fx, &seq);
                 let rt = self.fns[f as usize].ret;
                 let r = self.lambda_call(fx, f, &clo, &[el]);
                 let c = self.cond_of(&r, rt);
@@ -2107,7 +2211,7 @@ impl<'a> Gen<'a> {
                     unreachable!()
                 };
                 let clo = self.addressable(fx, vals[1].clone(), at(1));
-                let (_, el) = self.open_loop(fx, &a[0], at(0));
+                let (_, el) = self.open_seq(fx, &seq);
                 let r = self.lambda_call(fx, f, &clo, std::slice::from_ref(&el));
                 let kv = self.stable(fx, r, kty);
                 fx.line(&format!(
@@ -2131,7 +2235,7 @@ impl<'a> Gen<'a> {
                     fx.line(&format!("{cs} = str_chars({});", a[0]));
                     fx.line(&format!("for (int64_t ci = 0; ci < {cs}.n; ci++) {{ (*slot_{rk}(&{}, {cs}.p[ci]))++; release_str({cs}.p[ci]); }} rt_free({cs}.p);", res.c));
                 } else {
-                    let (_, el) = self.open_loop(fx, &a[0], at(0));
+                    let (_, el) = self.open_seq(fx, &seq);
                     fx.line(&format!("(*slot_{rk}(&{}, {el}))++;", res.c));
                     self.close_loop(fx);
                 }
@@ -2145,7 +2249,7 @@ impl<'a> Gen<'a> {
                 let seen = fx.tmp(self.cty(set_ty), set_ty, true);
                 fx.line(&format!("{seen} = NULL;"));
                 let res = self.new_owned(fx, ty, &format!("(({})NULL)", self.cty(ty)));
-                let (_, el) = self.open_loop(fx, &a[0], at(0));
+                let (_, el) = self.open_seq(fx, &seq);
                 fx.line(&format!(
                     "if (!has_{sk}({seen}, {el})) {{ *slot_{sk}(&{seen}, {el}) = 1; push_{rk}(&{}, retain_{}({el})); }}",
                     res.c,
@@ -2156,17 +2260,17 @@ impl<'a> Gen<'a> {
             }
             B::Flat => {
                 let res = self.new_owned(fx, ty, &format!("(({})NULL)", self.cty(ty)));
-                let (_, el) = self.open_loop(fx, &a[0], at(0));
+                let (_, el) = self.open_seq(fx, &seq);
                 fx.line(&format!("extend_{rk}(&{}, {el});", res.c));
                 self.close_loop(fx);
                 res
             }
             B::Enumerate => {
                 let n = fx.tmp_plain("int64_t".into());
-                fx.line(&format!("{n} = len_{k0}({});", a[0]));
+                fx.line(&format!("{n} = {};", self.seq_len(&seq)));
                 let res = self.new_owned(fx, ty, &format!("{n} ? alloc_{rk}({n}) : NULL"));
                 let tup = self.elem(ty);
-                let (i, el) = self.open_loop(fx, &a[0], at(0));
+                let (i, el) = self.open_seq(fx, &seq);
                 fx.line(&format!(
                     "{}->data[{}->len++] = (({}){{{i}, retain_{}({el})}});",
                     res.c,
@@ -2201,7 +2305,7 @@ impl<'a> Gen<'a> {
             B::Join => {
                 let sb = self.new_owned(fx, Ty::STR, "NULL");
                 let ek = self.key(self.elem(at(0)));
-                let (i, el) = self.open_loop(fx, &a[0], at(0));
+                let (i, el) = self.open_seq(fx, &seq);
                 if args.len() == 2 {
                     fx.line(&format!("if ({i}) sb_addstr(&{}, {});", sb.c, a[1]));
                 }
@@ -2217,7 +2321,7 @@ impl<'a> Gen<'a> {
                 };
                 let res = self.new_owned(fx, ty, &format!("(({})NULL)", self.cty(ty)));
                 fx.line(&format!(
-                    "{{ int64_t rs = {st}; if (rs == 0) rt_panic({line}, \"range step cannot be zero\"); for (int64_t ri = {lo}; rs > 0 ? ri < {hi} : ri > {hi}; ri += rs) push_{rk}(&{}, ri); }}",
+                    "{{ int64_t rs = {st}; if (rs == 0) rt_panic({line}, \"range step cannot be zero\"); for (int64_t ri = {lo}; rs > 0 ? ri < {hi} : ri > {hi}; rt_range_next(&ri, rs, {hi})) push_{rk}(&{}, ri); }}",
                     res.c
                 ));
                 res
@@ -2225,7 +2329,7 @@ impl<'a> Gen<'a> {
             B::SetNew => Val::b(format!("(({})NULL)", self.cty(ty))),
             B::SetFrom => {
                 let res = self.new_owned(fx, ty, &format!("(({})NULL)", self.cty(ty)));
-                let (_, el) = self.open_loop(fx, &a[0], at(0));
+                let (_, el) = self.open_seq(fx, &seq);
                 fx.line(&format!("*slot_{rk}(&{}, {el}) = 1;", res.c));
                 self.close_loop(fx);
                 res

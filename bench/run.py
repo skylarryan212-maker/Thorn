@@ -65,7 +65,7 @@ LANGS: dict[str, Lang] = {
     "js": Lang("js", "sol.js", None, ("node", "{src}")),
     "rs": Lang("rs", "sol.rs", ("rustc", "--edition", "2021", "-C", "opt-level=3", "-o", "{out}", "{src}"), ("{out}",)),
     "cpp": Lang("cpp", "sol.cpp", (*cxx(), "-O2", "-std=c++17", "-o", "{out}", "{src}"), ("{out}",)),
-    "jelly": Lang("jelly", "sol.jelly", None, (PY, "-m", "jelly", "fu", "{src}"), input_as_arg=True),
+    "jelly": Lang("jelly", "sol.jelly", None, (PY, str(ROOT / "bench" / "jelly_utf8.py"), "fu", "{src}"), input_as_arg=True),
     "th": Lang("th", "sol.th", (thorn_bin(), "build", "{src}", "-o", "{out}"), ("{out}",)),
 }
 CONSENSUS_LANGS = ("py", "js", "rs", "cpp")

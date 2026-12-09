@@ -64,7 +64,9 @@ static $L unique_$K($L *p, int64_t need) {
 }
 static inline $E *at_$K($L *p, int64_t i, int line) {
     i = rt_index(i, len_$K(*p), line);
-    return &unique_$K(p, 0)->data[i];
+    $L l = *p; /* not NULL: the index check passed */
+    if (RT_UNLIKELY(l->rc != 1)) l = unique_$K(p, 0);
+    return &l->data[i];
 }
 static inline void push_$K($L *p, $E v) {
     $L l = *p;

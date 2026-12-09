@@ -228,6 +228,18 @@ static inline int64_t rt_index(int64_t i, int64_t n, int line) {
     return j;
 }
 
+/* Ranges that are iterated without being built (`range(a,b,s).map{...}`). */
+static inline int64_t rt_range_len(int64_t lo, int64_t hi, int64_t step) {
+    if (step > 0 ? lo >= hi : lo <= hi) return 0;
+    uint64_t span = step > 0 ? (uint64_t)hi - (uint64_t)lo : (uint64_t)lo - (uint64_t)hi;
+    uint64_t s = step > 0 ? (uint64_t)step : 0 - (uint64_t)step;
+    return (int64_t)((span - 1) / s + 1);
+}
+/* Advance to the next value; past the end (even by overflowing) it becomes `hi`. */
+static inline void rt_range_next(int64_t *v, int64_t step, int64_t hi) {
+    if (__builtin_add_overflow(*v, step, v)) *v = hi;
+}
+
 /* ------------------------------------------------------------------ hashing */
 
 static inline uint64_t rt_mix(uint64_t x) {
