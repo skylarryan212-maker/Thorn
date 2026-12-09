@@ -45,6 +45,11 @@ def thorn_bin() -> str:
     return str(ROOT / "target" / "release" / f"thorn{EXE}")
 
 
+# `thorn build` looks for a C compiler on PATH and falls back to `python -m ziglang cc`; put this
+# interpreter first on PATH so the fallback finds the ziglang installed next to it.
+os.environ["PATH"] = os.path.dirname(PY) + os.pathsep + os.environ.get("PATH", "")
+
+
 def cxx() -> tuple[str, ...]:
     """C++ compiler: $CXX, else clang++/g++ on PATH, else Zig's bundled clang (pip install ziglang)."""
     if os.environ.get("CXX"):
