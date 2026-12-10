@@ -51,8 +51,10 @@ outside these topics.
   UndefinedBehaviorSanitizer, with the expected output and exit code. The golden part of that check
   is one command ([AGENTS.md](../../AGENTS.md#commands)), and the golden suite also runs every
   program under the debug allocator. A script outside the repository ran the large inputs and the
-  feature pairs, at `6e9c750`. The later commits leave the generated C of 174 of those 176 programs
-  unchanged; the other two are golden tests that gained lines, and they ran clean at the head.
+  feature pairs, at `6e9c750`. From the same sources, the head emits the same C as `6e9c750` for 171
+  of those 176 programs, and for two more the same C with its types numbered differently. The other
+  three are golden tests with new lines that `6e9c750` refuses; at the head the golden suite, 183
+  builds, ran clean under both sanitizers.
 - **Learnability.** [phase3-pilot.md](../../bench/report/phase3-pilot.md): Claude Haiku 5.5 and
   Sonnet 5.5 wrote programs for seven tasks with each spec, from the spec alone. Sonnet passed all
   of them on the first try; Haiku passed 6 of 7 on the first try with each spec. No failure came

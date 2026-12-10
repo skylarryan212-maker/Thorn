@@ -14,7 +14,9 @@ cost at run time compared with the v0 code they replace? Both are answered by
   rounds, each round in a fresh random order, after a warmup run.
 - **Compilers.** `base` is main at `9be90f7`; `v0` and `v1` are this branch at `c14f564`, without and
   with `--v1`. The JSON marks that commit `-dirty` because documents were being edited in the
-  working tree; the compiler's sources were committed.
+  working tree; the compiler's sources were committed. The compiler at `af913e3`, after the
+  reviewers' checks of the fixes, emits the same C for all 44 benchmark builds and all 18
+  feature-pair programs, so these timings hold for it.
 - **Inputs.** The task inputs are the large inputs that `bench/gen_inputs.py` generates, made in
   memory by `compare.py`; the released fixtures and their expected outputs were not downloaded, so a
   task's output was checked only for agreement between the builds. Each feature pair's output was
