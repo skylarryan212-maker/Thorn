@@ -3594,198 +3594,43 @@ fn is_pure(e: &TExpr) -> bool {
     }
 }
 
+/// Whether evaluating `e` can change a variable: through a mutating builtin, an `&` argument, or
+/// the statements in the blocks of an `if`, `match` or `??`.
 fn contains_mutation(e: &TExpr) -> bool {
     let mut found = false;
-    walk_expr(e, &mut |x| {
-        if matches!(
-            x.kind,
-            TExprKind::BuiltinMut(..)
-                | TExprKind::If(..)
-                | TExprKind::Match(..)
-                | TExprKind::OrElse(..)
-                | TExprKind::Ref(..)
-        ) {
-            found = true;
+    visit_expr(e, &mut |n| {
+        if let Node::Expr(x) = n {
+            found |= matches!(
+                x.kind,
+                TExprKind::BuiltinMut(..)
+                    | TExprKind::If(..)
+                    | TExprKind::Match(..)
+                    | TExprKind::OrElse(..)
+                    | TExprKind::Ref(..)
+            );
         }
     });
     found
 }
 
-fn walk_expr(e: &TExpr, f: &mut dyn FnMut(&TExpr)) {
-    f(e);
-    match &e.kind {
-        TExprKind::Interp(parts) => parts.iter().for_each(|p| {
-            if let TInterp::Val(v, _) = p {
-                walk_expr(v, f)
-            }
-        }),
-        TExprKind::List(items)
-        | TExprKind::Tuple(items)
-        | TExprKind::Record(items)
-        | TExprKind::Variant(_, items)
-        | TExprKind::Call(_, items)
-        | TExprKind::MakeClosure(items)
-        | TExprKind::Builtin(_, items)
-        | TExprKind::BuiltinMut(_, _, items) => items.iter().for_each(|i| walk_expr(i, f)),
-        TExprKind::Map(entries) => entries.iter().for_each(|(k, v)| {
-            walk_expr(k, f);
-            walk_expr(v, f)
-        }),
-        TExprKind::Field(x, _)
-        | TExprKind::TupleGet(x, _)
-        | TExprKind::Unary(_, x)
-        | TExprKind::ToFloat(x)
-        | TExprKind::Convert(x, None)
-        | TExprKind::Truthy(x) => walk_expr(x, f),
-        TExprKind::Convert(x, Some(b)) => {
-            walk_expr(x, f);
-            walk_expr(b, f);
+/// The locals a pattern binds.
+fn pat_binds(p: &TPat, out: &mut HashSet<LocalId>) {
+    match p {
+        TPat::Bind(l) => {
+            out.insert(*l);
         }
-        TExprKind::Binary(_, a, b)
-        | TExprKind::And(a, b)
-        | TExprKind::Or(a, b)
-        | TExprKind::Index(a, b) => {
-            walk_expr(a, f);
-            walk_expr(b, f)
+        TPat::Tuple(items) | TPat::List(items) | TPat::Variant(_, items) | TPat::Or(items) => {
+            items.iter().for_each(|i| pat_binds(i, out))
         }
-        TExprKind::Cond(c, a, b) => {
-            walk_expr(c, f);
-            walk_expr(a, f);
-            walk_expr(b, f)
-        }
-        TExprKind::CallClosure(_, c, args) | TExprKind::CallFn(c, args) => {
-            walk_expr(c, f);
-            args.iter().for_each(|i| walk_expr(i, f))
-        }
-        TExprKind::MakeFn(_, x) => walk_expr(x, f),
-        TExprKind::Slice(b, lo, hi) => {
-            walk_expr(b, f);
-            lo.iter().for_each(|x| walk_expr(x, f));
-            hi.iter().for_each(|x| walk_expr(x, f))
-        }
-        TExprKind::MakeOk(x)
-        | TExprKind::MakeErr(x)
-        | TExprKind::Recover(x)
-        | TExprKind::Try(x)
-        | TExprKind::OrElse(x, _) => walk_expr(x, f),
-        // If/Match/OrElse hold statement blocks; callers that need them walk the blocks themselves.
-        _ => {}
+        TPat::Ok(x) | TPat::Err(x) => pat_binds(x, out),
+        TPat::Wild | TPat::Int(_) | TPat::Str(_) | TPat::Bool(_) => {}
     }
 }
 
-/// Locals that are assigned or mutated anywhere in the function.
+/// Locals that are assigned or mutated anywhere in the function: every place is the target of an
+/// assignment, a mutating builtin or an `&` argument, wherever it stands (in an index, a loop
+/// header, or a block nested in an expression); loops and patterns assign their variables.
 fn assigned_locals(f: &TFn) -> HashSet<LocalId> {
-    let mut out = HashSet::new();
-    fn root(p: &TPlace) -> Option<LocalId> {
-        match &p.kind {
-            TPlaceKind::Local(l) => Some(*l),
-            TPlaceKind::Global(_) => None,
-            TPlaceKind::Field(b, _) | TPlaceKind::Index(b, _) => root(b),
-        }
-    }
-    fn expr(e: &TExpr, out: &mut HashSet<LocalId>) {
-        walk_expr(e, &mut |x| {
-            let p = match &x.kind {
-                TExprKind::BuiltinMut(_, p, _) => p,
-                TExprKind::Ref(p) => &**p,
-                _ => return,
-            };
-            if let Some(l) = root(p) {
-                out.insert(l);
-            }
-        });
-        match &e.kind {
-            TExprKind::If(arms, els) => {
-                for (c, b) in arms {
-                    expr(c, out);
-                    block(b, out);
-                }
-                block(els, out);
-            }
-            TExprKind::Match(s, arms) => {
-                expr(s, out);
-                for a in arms {
-                    pat(&a.pat, out);
-                    block(&a.body, out);
-                }
-            }
-            TExprKind::OrElse(x, b) => {
-                expr(x, out);
-                block(b, out);
-            }
-            _ => {}
-        }
-    }
-    fn pat(p: &TPat, out: &mut HashSet<LocalId>) {
-        match p {
-            TPat::Bind(l) => {
-                out.insert(*l);
-            }
-            TPat::Tuple(items) | TPat::List(items) | TPat::Variant(_, items) | TPat::Or(items) => {
-                items.iter().for_each(|i| pat(i, out))
-            }
-            TPat::Ok(x) | TPat::Err(x) => pat(x, out),
-            _ => {}
-        }
-    }
-    fn block(b: &TBlock, out: &mut HashSet<LocalId>) {
-        for s in &b.stmts {
-            match s {
-                TStmt::Expr(e) => expr(e, out),
-                TStmt::Assign(p, e) | TStmt::Compound(p, _, e) => {
-                    if let Some(l) = root(p) {
-                        out.insert(l);
-                    }
-                    expr(e, out);
-                }
-                TStmt::If(arms, els) => {
-                    for (c, b) in arms {
-                        expr(c, out);
-                        block(b, out);
-                    }
-                    if let Some(b) = els {
-                        block(b, out);
-                    }
-                }
-                TStmt::While(c, b) => {
-                    expr(c, out);
-                    block(b, out);
-                }
-                TStmt::For(h, b) => {
-                    match h {
-                        TFor::Range { var, .. }
-                        | TFor::Str { var, .. }
-                        | TFor::Keys { var, .. }
-                        | TFor::Set { var, .. } => {
-                            out.insert(*var);
-                        }
-                        TFor::List { vars, .. } => vars_of(vars, out),
-                        TFor::Enumerate { index, vars, .. } => {
-                            out.insert(*index);
-                            vars_of(vars, out);
-                        }
-                        TFor::Items { key, value, .. } => {
-                            out.insert(*key);
-                            out.insert(*value);
-                        }
-                    }
-                    block(b, out);
-                }
-                TStmt::Match(e, arms) => {
-                    expr(e, out);
-                    for a in arms {
-                        pat(&a.pat, out);
-                        block(&a.body, out);
-                    }
-                }
-                TStmt::Return(Some(e)) => expr(e, out),
-                _ => {}
-            }
-        }
-        if let Some(v) = &b.value {
-            expr(v, out);
-        }
-    }
     fn vars_of(v: &ForVars, out: &mut HashSet<LocalId>) {
         match v {
             ForVars::One(l) => {
@@ -3794,109 +3639,52 @@ fn assigned_locals(f: &TFn) -> HashSet<LocalId> {
             ForVars::Tuple(ls) => out.extend(ls.iter().copied()),
         }
     }
-    block(&f.body, &mut out);
+    let mut out = HashSet::new();
+    visit_block(&f.body, &mut |n| match n {
+        Node::Place(p) => {
+            if let Root::Local(l) = p.root() {
+                out.insert(l);
+            }
+        }
+        Node::Stmt(TStmt::For(h, _)) => match h {
+            TFor::Range { var, .. }
+            | TFor::Str { var, .. }
+            | TFor::Keys { var, .. }
+            | TFor::Set { var, .. } => {
+                out.insert(*var);
+            }
+            TFor::List { vars, .. } => vars_of(vars, &mut out),
+            TFor::Enumerate { index, vars, .. } => {
+                out.insert(*index);
+                vars_of(vars, &mut out);
+            }
+            TFor::Items { key, value, .. } => {
+                out.insert(*key);
+                out.insert(*value);
+            }
+        },
+        Node::Stmt(TStmt::Match(_, arms))
+        | Node::Expr(TExpr {
+            kind: TExprKind::Match(_, arms),
+            ..
+        }) => arms.iter().for_each(|a| pat_binds(&a.pat, &mut out)),
+        Node::Stmt(_) | Node::Expr(_) => {}
+    });
     out
 }
 
-/// Every type that appears in a function.
+/// Every type that appears in a function, wherever it stands.
 fn collect_fn_types(f: &TFn, out: &mut Vec<Ty>) {
     out.push(f.ret);
     if let Some(e) = f.env {
         out.push(e);
     }
     out.extend(f.locals.iter().map(|l| l.1));
-    fn place(p: &TPlace, out: &mut Vec<Ty>) {
-        out.push(p.ty);
-        match &p.kind {
-            TPlaceKind::Field(b, _) => place(b, out),
-            TPlaceKind::Index(b, i) => {
-                place(b, out);
-                expr(i, out);
-            }
-            _ => {}
-        }
-    }
-    fn expr(e: &TExpr, out: &mut Vec<Ty>) {
-        walk_expr(e, &mut |x| {
-            out.push(x.ty);
-            match &x.kind {
-                TExprKind::BuiltinMut(_, p, _) => place(p, out),
-                TExprKind::Ref(p) => place(p, out),
-                _ => {}
-            }
-        });
-        match &e.kind {
-            TExprKind::If(arms, els) => {
-                for (c, b) in arms {
-                    expr(c, out);
-                    block(b, out);
-                }
-                block(els, out);
-            }
-            TExprKind::Match(s, arms) => {
-                expr(s, out);
-                arms.iter().for_each(|a| block(&a.body, out));
-            }
-            TExprKind::OrElse(x, b) => {
-                expr(x, out);
-                block(b, out);
-            }
-            _ => {}
-        }
-    }
-    fn block(b: &TBlock, out: &mut Vec<Ty>) {
-        for s in &b.stmts {
-            match s {
-                TStmt::Expr(e) | TStmt::Return(Some(e)) => expr(e, out),
-                TStmt::Assign(p, e) | TStmt::Compound(p, _, e) => {
-                    place(p, out);
-                    expr(e, out);
-                }
-                TStmt::If(arms, els) => {
-                    for (c, b) in arms {
-                        expr(c, out);
-                        block(b, out);
-                    }
-                    if let Some(b) = els {
-                        block(b, out);
-                    }
-                }
-                TStmt::While(c, b) => {
-                    expr(c, out);
-                    block(b, out);
-                }
-                TStmt::For(h, b) => {
-                    match h {
-                        TFor::Range {
-                            start, end, step, ..
-                        } => {
-                            expr(start, out);
-                            expr(end, out);
-                            if let Some(s) = step {
-                                expr(s, out);
-                            }
-                        }
-                        TFor::List { list: e, .. }
-                        | TFor::Enumerate { list: e, .. }
-                        | TFor::Str { s: e, .. }
-                        | TFor::Keys { map: e, .. }
-                        | TFor::Items { map: e, .. }
-                        | TFor::Set { set: e, .. } => expr(e, out),
-                    }
-                    block(b, out);
-                }
-                TStmt::Match(e, arms) => {
-                    expr(e, out);
-                    arms.iter().for_each(|a| block(&a.body, out));
-                }
-                _ => {}
-            }
-        }
-        if let Some(v) = &b.value {
-            expr(v, out);
-        }
-    }
-    block(&f.body, out);
+    visit_block(&f.body, &mut |n| match n {
+        Node::Expr(e) => out.push(e.ty),
+        Node::Place(p) => out.push(p.ty),
+        Node::Stmt(_) => {}
+    });
 }
 
 #[allow(dead_code)]
