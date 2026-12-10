@@ -211,7 +211,8 @@ match port(s):
 
 `?`, `??` and `match` also catch these failures, as `Err(str)`: the conversions `int` `float` `u8`...,
 `xs[i]` `s[i]` `m[k]` out of range or missing, and `read` `write`. Each catches only the operation it
-follows: `(m[k]??[])[i]??0`. A result, or a list of them, cannot be ignored (write `f(x)?`).
+follows (`(m[k]??[])[i]??0`), or the error of a stored result (`rs[i]??0`). A result, or a list of
+them, cannot be ignored (write `f(x)?`).
 `?` in top-level code stops the program with exit code 1. Write `f(s):int!str=...` when inference
 cannot tell, and `()!str` when there is no value.
 

@@ -69,3 +69,5 @@ print(quiet("/nonexistent/dir/f")==Ok(()),[1,2][5]??0,{"a":1}["b"]??-1,"ab"[7]??
 m={"a":[1]}
 k="b"
 print((m[k]??[])[0]??0,(m["a"]??[])[0]??0)
+rs=[port("x"),port("80")]
+print(rs[0]??0,rs[1]??0)

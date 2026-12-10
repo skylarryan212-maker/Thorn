@@ -2743,18 +2743,23 @@ impl<'p> Checker<'p> {
     /// works for every type a generic function is called with.
     fn fallible_value(&mut self, cx: &mut Cx, e: &'p Expr, op: &str) -> Result<TExpr> {
         let v = self.expr(cx, e)?;
-        let recoverable = matches!(
-            &v.kind,
-            TExprKind::Builtin(
-                Builtin::ToInt
-                    | Builtin::ParseIntBase
-                    | Builtin::ToFloatB
-                    | Builtin::ReadFile
-                    | Builtin::WriteFile,
-                _,
-            ) | TExprKind::Index(..)
-                | TExprKind::Convert(..)
-        );
+        // A value that is already a result is what `?`, `??` and `match` act on, even when the
+        // operation that produced it can fail too (`rs[i]` on a list of results): that operation
+        // then panics, as it does without them. An element type not known yet (`xs=[]`) keeps the
+        // operation catchable, so a fallback can still decide the type.
+        let recoverable = self.t.result_parts(v.ty).is_none()
+            && matches!(
+                &v.kind,
+                TExprKind::Builtin(
+                    Builtin::ToInt
+                        | Builtin::ParseIntBase
+                        | Builtin::ToFloatB
+                        | Builtin::ReadFile
+                        | Builtin::WriteFile,
+                    _,
+                ) | TExprKind::Index(..)
+                    | TExprKind::Convert(..)
+            );
         if recoverable {
             let rty = self.t.result(v.ty, Ty::STR);
             let span = v.span;
