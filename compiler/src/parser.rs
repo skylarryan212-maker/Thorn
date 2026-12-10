@@ -166,8 +166,19 @@ impl<'a, 'b> Parser<'a, 'b> {
         let prev2 = &self.toks[self.pos.saturating_sub(2)].tok;
         let no_try = "Thorn has no `try` or `catch`: write `f(x)?` to pass an error up, `f(x)??d` to fall back to `d`, or `match f(x):` with `Ok(v)` and `Err(e)` arms";
         let no_optional = "Thorn has no optional types: a value that can be missing is a result, `int!str`, and `x??d` gives a default";
-        if matches!(prev, Tok::Colon) && word(prev2, "try") || words(prev, &["catch", "except"]) {
+        if matches!(prev, Tok::Colon) && word(prev2, "try")
+            || words(prev, &["catch", "except"])
+            || words(here, &["catch", "except"])
+        {
             Some(no_try)
+        } else if matches!(here, Tok::Ident(_))
+            && words(prev, &["def", "fn", "fun", "func", "function"])
+        {
+            Some("Thorn defines a function as `f(x)=x*2`, or with its body on the indented lines after `f(x)=`")
+        } else if matches!(here, Tok::Ident(_))
+            && words(prev, &["let", "var", "val", "const", "auto"])
+        {
+            Some("Thorn needs no `let`, `var` or `const`: a variable starts when it is first set, `x=1`")
         } else if matches!(here, Tok::Question)
             && matches!(prev, Tok::Ident(_) | Tok::RBrack | Tok::RParen)
             || matches!(here, Tok::Pipe) && words(self.peek_at(1), &["None", "null", "nil"])

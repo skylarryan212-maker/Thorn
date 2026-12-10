@@ -296,9 +296,11 @@ impl<'p> Checker<'p> {
                 }
                 _ => *self.type_by_name.get(n).ok_or_else(|| {
                     Diag::new(*span, format!("unknown type `{n}`")).help(if self.v1 {
-                        "types are int, float, i8 to i64, u8 to u64, f32, f64, bool, str, [T], {K:V}, {T}, (A,B), T!E or a defined type"
+                        self.module_name_hint(n, *span).unwrap_or_else(|| {
+                            "types are int, float, i8 to i64, u8 to u64, f32, f64, bool, str, [T], {K:V}, {T}, (A,B), T!E or a defined type".to_string()
+                        })
                     } else {
-                        "types are int, float, bool, str, [T], {K:V}, {T}, (A,B) or a defined type"
+                        "types are int, float, bool, str, [T], {K:V}, {T}, (A,B) or a defined type".to_string()
                     })
                 })?,
             },
@@ -2430,10 +2432,11 @@ impl<'p> Checker<'p> {
                 };
                 let Some((ety, idx)) = own.or_else(|| self.variant_by_name.get(name).copied())
                 else {
-                    return Err(Diag::new(
-                        *span,
-                        format!("unknown variant `{}`", short_name(name)),
-                    ));
+                    let d = Diag::new(*span, format!("unknown variant `{}`", short_name(name)));
+                    return Err(match self.module_name_hint(name, *span) {
+                        Some(help) => d.help(help),
+                        None => d,
+                    });
                 };
                 self.unify_at(ty, ety, *span, &format!("variant `{name}`"))?;
                 let TyKind::Enum(eid) = *self.t.kind(ety) else {
@@ -3940,7 +3943,8 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// For an unknown bare name that a module defines: `area` after `use geo` is `geo.area`.
+    /// For an unknown bare name that a module defines: `area` after `use geo` is `geo.area`,
+    /// and so for its values, types and variants (`geo.Circle`).
     fn module_name_hint(&self, full: &str, at: Span) -> Option<String> {
         let (site, short) = (module_of(full), short_name(full));
         if short.starts_with('_') {
@@ -3951,6 +3955,8 @@ impl<'p> Checker<'p> {
             .keys()
             .copied()
             .chain(self.top_names.iter().map(String::as_str))
+            .chain(self.type_by_name.keys().map(String::as_str))
+            .chain(self.variant_by_name.keys().map(String::as_str))
             .filter(|k| short_name(k) == short && !module_of(k).is_empty() && module_of(k) != site)
             .min()?;
         let path = module_of(found);
