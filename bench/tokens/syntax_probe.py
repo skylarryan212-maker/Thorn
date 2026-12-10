@@ -216,6 +216,7 @@ EXPERIMENTS: list[tuple[str, str, list[tuple[str, str]]]] = [
     ]),
     ("p3-skip", "Phase 3: skip lines that do not parse", [
         ("elvis continue", "for l in ls:\n n=int(l)?:continue\n t+=n\n"),
+        ("coalesce continue (v1)", "for l in ls:\n n=int(l)??continue\n t+=n\n"),
         ("zig catch continue", "for l in ls:\n n=int(l) catch continue\n t+=n\n"),
         ("rust let-else", "for l in ls {\n    let Ok(n) = l.parse::<i64>() else { continue };\n    t += n;\n}\n"),
         ("python try/except", "for l in ls:\n    try:\n        n = int(l)\n    except ValueError:\n        continue\n    t += n\n"),
@@ -230,6 +231,7 @@ EXPERIMENTS: list[tuple[str, str, list[tuple[str, str]]]] = [
     ]),
     ("p3-context", "Phase 3: replace a failure with a message that names the input", [
         ("elvis return Err", "n=int(s)?:return Err(\"bad number {s}\")\n"),
+        ("coalesce return Err (v1)", "n=int(s)??return Err(\"bad number {s}\")\n"),
         ("elvis Err(..)?", "n=int(s)?:Err(\"bad number {s}\")?\n"),
         ("rust map_err", "let n: i64 = s.parse().map_err(|_| format!(\"bad number {s}\"))?;\n"),
         ("rust anyhow context", "let n: i64 = s.parse().with_context(|| format!(\"bad number {s}\"))?;\n"),
@@ -282,6 +284,28 @@ EXPERIMENTS: list[tuple[str, str, list[tuple[str, str]]]] = [
         ("python from-import", "from geo import dist\nd = dist(a, b)\n"),
         ("rust use", "use geo::dist;\nlet d = dist(a, b);\n"),
         ("go import", "import \"geo\"\nd := geo.Dist(a, b)\n"),
+    ]),
+    ("p3-fntype", "Phase 3: annotate an empty list of int-to-int functions", [
+        ("int->int", "fs:[int->int]=[]\n"),
+        ("(int)->int", "fs:[(int)->int]=[]\n"),
+        ("fn(int)->int", "fs:[fn(int)->int]=[]\n"),
+        ("fn(int):int", "fs:[fn(int):int]=[]\n"),
+        ("python Callable", "fs: list[Callable[[int], int]] = []\n"),
+        ("typescript", "const fs: ((x: number) => number)[] = [];\n"),
+        ("rust Box<dyn Fn>", "let mut fs: Vec<Box<dyn Fn(i64) -> i64>> = Vec::new();\n"),
+    ]),
+    ("p3-dispatch", "Phase 3: pick an operation by name and apply it", [
+        ("v1 map of lambdas", "ops={\"+\":{a,b->a+b},\"-\":{a,b->a-b},\"*\":{a,b->a*b}}\nr=ops[o](a,b)\n"),
+        ("v0 match on the name", "ap(o,a,b)=match o:\n \"+\":a+b\n \"-\":a-b\n \"*\":a*b\nr=ap(o,a,b)\n"),
+        ("python dict of lambdas", "ops = {\"+\": lambda a, b: a + b, \"-\": lambda a, b: a - b, \"*\": lambda a, b: a * b}\nr = ops[o](a, b)\n"),
+        ("python operator module", "ops = {\"+\": operator.add, \"-\": operator.sub, \"*\": operator.mul}\nr = ops[o](a, b)\n"),
+        ("rust match", "let r = match o {\n    \"+\" => a + b,\n    \"-\" => a - b,\n    \"*\" => a * b,\n    _ => unreachable!(),\n};\n"),
+    ]),
+    ("p3-callback", "Phase 3: a record that holds a callback, and calling it", [
+        ("field call b.on(x)", "type Btn(label,on:str->())\nb.on(b.label)\n"),
+        ("parenthesized (b.on)(x)", "type Btn(label,on:str->())\n(b.on)(b.label)\n"),
+        ("python dataclass", "@dataclass\nclass Btn:\n    label: str\n    on: Callable[[str], None]\nb.on(b.label)\n"),
+        ("rust struct", "struct Btn {\n    label: String,\n    on: Box<dyn Fn(&str)>,\n}\n(b.on)(&b.label);\n"),
     ]),
     ("p3-private", "Phase 3: a helper that other files cannot use", [
         ("_ prefix", "_nm(v)=v/v.len\n"),
