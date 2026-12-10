@@ -14,7 +14,8 @@ Results: [bench/report/phase3-pilot.md](../../bench/report/phase3-pilot.md).
   32-bit masks and errors (04 IPv4), function values (05 events), modules (06 statistics), a parser
   with a shared cursor and errors through recursion (07 expressions). Test 1 is the example shown in
   `task.md`; test 2 is hidden from the model. The tasks were committed before any Thorn solution or
-  model trial (see the git history of this folder).
+  model trial (see the git history of this folder). They are not held out in the Phase 2 sense: the
+  author of the v1 features wrote them while designing those features, to exercise them.
 - **Expected outputs** come from `ref.py`. A Thorn v1 reference, `ref.th`, written after the freeze,
   must produce the same bytes on every test. Both are by the same author: two implementations, not two
   reviewers.
@@ -84,6 +85,21 @@ python eval/phase3/collect.py b eval/phase3 TRANSCRIPTS/agent-*.jsonl
 .venv/bin/python eval/phase3/summarize.py                      # the tables in the report
 ```
 
+## Regrading
+
+With the compiler at `cd3ac38`, `grade.py` reproduces both `results/grades-*.json` files exactly:
+every verdict, failure message and token count. The failure messages stored there are the ones the
+models saw. To check, build that commit in a worktree and run `grade.py` with its binary.
+
+Later compilers change two things, checked with the compiler at `c14f564`:
+- Parse errors for Python spellings end with help that names the Thorn form, so four stored messages
+  gain a `help:` line (three in Run B, one in Run A).
+- One verdict changes. Haiku's first v1 answer to 02-rpn in Run A swapped two list elements with
+  `st[-1],st[-2]=st[-2],st[-1]`. That failed to compile then and passes now, because one of the
+  design review's fixes lets tuple assignment take places (`eca23aa`).
+
+The reports use the verdicts as graded.
+
 ## Files
 
 - `tasks/`: the seven tasks, their tests, `ref.py` and `ref.th`.
@@ -96,4 +112,6 @@ python eval/phase3/collect.py b eval/phase3 TRANSCRIPTS/agent-*.jsonl
 Seven tasks and one sample per cell cannot separate small differences. Subagents run inside Claude
 Code with its own system prompt, not as bare API calls. The same author wrote the language, the
 tasks and the references, so the tasks may suit Thorn's builtins; they were written to need the v1
-features, not to favour either spec. Only Claude models were tested.
+features, not to favour either spec, and they are not held out from the design. Only Claude models
+were tested. The spec the trials read is `specs/v1.md`; the spec in the repository has since changed
+with the review's fixes.

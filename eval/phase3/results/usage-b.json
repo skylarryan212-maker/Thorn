@@ -2,7 +2,6 @@
  {
   "trial": "haiku-v0-04-ipv4",
   "model_id": "claude-haiku-5-5",
-  "transcript": "agent-a06e177a149fac4f5.jsonl",
   "tries": [
    {
     "tools": [
@@ -38,7 +37,6 @@
  {
   "trial": "sonnet-v0-03-checksums",
   "model_id": "claude-sonnet-5-5",
-  "transcript": "agent-a0e6e872022f3f2dc.jsonl",
   "tries": [
    {
     "tools": [
@@ -62,7 +60,6 @@
  {
   "trial": "sonnet-v0-06-stats-module",
   "model_id": "claude-sonnet-5-5",
-  "transcript": "agent-a1548e25268947df1.jsonl",
   "tries": [
    {
     "tools": [
@@ -86,7 +83,6 @@
  {
   "trial": "haiku-v0-02-rpn",
   "model_id": "claude-haiku-5-5",
-  "transcript": "agent-a1cc610e7ee5a6d59.jsonl",
   "tries": [
    {
     "tools": [
@@ -110,7 +106,6 @@
  {
   "trial": "haiku-v1-05-events",
   "model_id": "claude-haiku-5-5",
-  "transcript": "agent-a1ded3e494db58851.jsonl",
   "tries": [
    {
     "tools": [
@@ -134,7 +129,6 @@
  {
   "trial": "sonnet-v0-05-events",
   "model_id": "claude-sonnet-5-5",
-  "transcript": "agent-a277c07e5625d03a5.jsonl",
   "tries": [
    {
     "tools": [
@@ -158,7 +152,6 @@
  {
   "trial": "haiku-v1-03-checksums",
   "model_id": "claude-haiku-5-5",
-  "transcript": "agent-a3398e4516da15d2c.jsonl",
   "tries": [
    {
     "tools": [
@@ -182,7 +175,6 @@
  {
   "trial": "sonnet-v0-04-ipv4",
   "model_id": "claude-sonnet-5-5",
-  "transcript": "agent-a33cf72d399d3d4d5.jsonl",
   "tries": [
    {
     "tools": [
@@ -206,7 +198,6 @@
  {
   "trial": "haiku-v1-02-rpn",
   "model_id": "claude-haiku-5-5",
-  "transcript": "agent-a3e9d9d45a3e7978f.jsonl",
   "tries": [
    {
     "tools": [
@@ -242,7 +233,6 @@
  {
   "trial": "sonnet-v1-01-ledger",
   "model_id": "claude-sonnet-5-5",
-  "transcript": "agent-a536b49d15147b8a6.jsonl",
   "tries": [
    {
     "tools": [
@@ -266,7 +256,6 @@
  {
   "trial": "haiku-v0-07-expressions",
   "model_id": "claude-haiku-5-5",
-  "transcript": "agent-a54cd15e0bf10dedd.jsonl",
   "tries": [
    {
     "tools": [
@@ -290,7 +279,6 @@
  {
   "trial": "sonnet-v0-01-ledger",
   "model_id": "claude-sonnet-5-5",
-  "transcript": "agent-a5aa348be59f2c31e.jsonl",
   "tries": [
    {
     "tools": [
@@ -314,7 +302,6 @@
  {
   "trial": "sonnet-v0-07-expressions",
   "model_id": "claude-sonnet-5-5",
-  "transcript": "agent-a5bf7d527fb1fb3b3.jsonl",
   "tries": [
    {
     "tools": [
@@ -338,7 +325,6 @@
  {
   "trial": "sonnet-v1-06-stats-module",
   "model_id": "claude-sonnet-5-5",
-  "transcript": "agent-a628979e0460d2290.jsonl",
   "tries": [
    {
     "tools": [
@@ -363,7 +349,6 @@
  {
   "trial": "sonnet-v1-07-expressions",
   "model_id": "claude-sonnet-5-5",
-  "transcript": "agent-a6d8387af85ae13fd.jsonl",
   "tries": [
    {
     "tools": [
@@ -387,7 +372,6 @@
  {
   "trial": "haiku-v0-01-ledger",
   "model_id": "claude-haiku-5-5",
-  "transcript": "agent-a6f7da2fd027a26a4.jsonl",
   "tries": [
    {
     "tools": [
@@ -411,7 +395,6 @@
  {
   "trial": "sonnet-v1-03-checksums",
   "model_id": "claude-sonnet-5-5",
-  "transcript": "agent-a70e9b04c32f887e2.jsonl",
   "tries": [
    {
     "tools": [
@@ -435,7 +418,6 @@
  {
   "trial": "haiku-v0-03-checksums",
   "model_id": "claude-haiku-5-5",
-  "transcript": "agent-a72d4b0f036c67805.jsonl",
   "tries": [
    {
     "tools": [
@@ -459,7 +441,6 @@
  {
   "trial": "haiku-v0-05-events",
   "model_id": "claude-haiku-5-5",
-  "transcript": "agent-a799cf3558cefb9f4.jsonl",
   "tries": [
    {
     "tools": [
@@ -483,7 +464,6 @@
  {
   "trial": "haiku-v1-04-ipv4",
   "model_id": "claude-haiku-5-5",
-  "transcript": "agent-a874ea18cd1bf1d9e.jsonl",
   "tries": [
    {
     "tools": [
@@ -507,7 +487,6 @@
  {
   "trial": "sonnet-v1-05-events",
   "model_id": "claude-sonnet-5-5",
-  "transcript": "agent-a988603ddedcba7da.jsonl",
   "tries": [
    {
     "tools": [
@@ -531,7 +510,6 @@
  {
   "trial": "sonnet-v1-02-rpn",
   "model_id": "claude-sonnet-5-5",
-  "transcript": "agent-aabf47c46f9797219.jsonl",
   "tries": [
    {
     "tools": [
@@ -555,7 +533,6 @@
  {
   "trial": "haiku-v1-06-stats-module",
   "model_id": "claude-haiku-5-5",
-  "transcript": "agent-ab6afe6114481802b.jsonl",
   "tries": [
    {
     "tools": [
@@ -580,7 +557,6 @@
  {
   "trial": "haiku-v1-01-ledger",
   "model_id": "claude-haiku-5-5",
-  "transcript": "agent-ab7589dfe56f1506c.jsonl",
   "tries": [
    {
     "tools": [
@@ -604,7 +580,6 @@
  {
   "trial": "sonnet-v0-02-rpn",
   "model_id": "claude-sonnet-5-5",
-  "transcript": "agent-abbf5e22879a493a2.jsonl",
   "tries": [
    {
     "tools": [
@@ -628,7 +603,6 @@
  {
   "trial": "haiku-v0-06-stats-module",
   "model_id": "claude-haiku-5-5",
-  "transcript": "agent-ac8f56822a1bc0e24.jsonl",
   "tries": [
    {
     "tools": [
@@ -652,7 +626,6 @@
  {
   "trial": "haiku-v1-07-expressions",
   "model_id": "claude-haiku-5-5",
-  "transcript": "agent-aeff0f22f02a171ef.jsonl",
   "tries": [
    {
     "tools": [
@@ -676,7 +649,6 @@
  {
   "trial": "sonnet-v1-04-ipv4",
   "model_id": "claude-sonnet-5-5",
-  "transcript": "agent-afd536386b212f093.jsonl",
   "tries": [
    {
     "tools": [

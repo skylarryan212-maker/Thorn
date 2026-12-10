@@ -118,7 +118,7 @@ def main() -> None:
         tries = [attempt_summary(p) for p in parts]
         model = tries[0]["model"].split("-")[1]  # claude-haiku-5-5 -> haiku
         trial = f"{model}-{spec}-{task}"
-        row = {"trial": trial, "model_id": tries[0]["model"], "transcript": path.name, "tries": []}
+        row = {"trial": trial, "model_id": tries[0]["model"], "tries": []}
         prev_end = None
         for n, t in enumerate(tries, 1):
             folder = out_dir / "answers" / run / trial / f"try{n}"
