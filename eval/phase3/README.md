@@ -91,7 +91,8 @@ With the compiler at `cd3ac38`, `grade.py` reproduces both `results/grades-*.jso
 every verdict, failure message and token count. The failure messages stored there are the ones the
 models saw. To check, build that commit in a worktree and run `grade.py` with its binary.
 
-Later compilers change two things, checked with the compiler at `c14f564`:
+Later compilers change two things, checked with the compilers at `c14f564` and `1e2fefe`, which give
+the same changes:
 - Parse errors for Python spellings end with help that names the Thorn form, so four stored messages
   gain a `help:` line (three in Run B, one in Run A).
 - One verdict changes. Haiku's first v1 answer to 02-rpn in Run A swapped two list elements with
