@@ -2240,6 +2240,14 @@ impl<'p> Checker<'p> {
         Ok(match p {
             Pattern::Wild(_) => TPat::Wild,
             Pattern::Bind(n, span) => {
+                if matches!(self.t.kind(ty), TyKind::Unit) {
+                    // e.g. `Ok(c)` on a `()!str`, such as the result of `write`
+                    return Err(Diag::new(
+                        *span,
+                        format!("`{n}` would hold no value: this part of the value is `()`"),
+                    )
+                    .help(format!("write `_` instead of `{n}`, as in `Ok(_)`")));
+                }
                 if let Some(&id) = cx.scope.get(n.as_str()) {
                     let lt = cx.locals[id as usize].1;
                     self.unify_at(lt, ty, *span, &format!("pattern variable `{n}`"))?;
