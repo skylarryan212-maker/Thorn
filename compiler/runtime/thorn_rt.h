@@ -425,7 +425,12 @@ static inline void sb_addstr(Str *sb, Str s) { sb_add(sb, str_ptr(s), str_bytes(
 /* Failures that bad data can cause (a malformed number, a missing file, an index or key that is
    not there) stop the program with a runtime error, or, under `?` and `??`, become an error value.
    Functions that can fail this way take `Str *err`: NULL means stop the program; otherwise the
-   message is stored there and the function returns `ret`. */
+   message is stored there and the function returns `ret`. Under `??` nothing reads the message,
+   so the caller's slot holds RT_QUIET and a failure replaces it with RT_QUIET_FAILED instead of
+   formatting a message. Neither marker is a string: they are only compared. */
+static uint64_t rt_quiet_words[2];
+#define RT_QUIET ((Str)(void *)&rt_quiet_words[0])
+#define RT_QUIET_FAILED ((Str)(void *)&rt_quiet_words[1])
 static Str rt_errf(const char *fmt, ...) {
     char b[512];
     va_list ap;
@@ -439,7 +444,8 @@ static Str rt_errf(const char *fmt, ...) {
 #define RT_FAIL(err, line, ret, ...) \
     do { \
         if (err) { \
-            *(err) = rt_errf(__VA_ARGS__); \
+            *(err) = *(err) == RT_QUIET || *(err) == RT_QUIET_FAILED ? RT_QUIET_FAILED \
+                                                                   : rt_errf(__VA_ARGS__); \
             return ret; \
         } \
         rt_panic(line, __VA_ARGS__); \

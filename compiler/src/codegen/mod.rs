@@ -526,14 +526,43 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// `T!E` is held by value: `{ bool ok; union { T v; E e; } u; }`. A zeroed result is an error
+    /// The alignment in bytes of `t`'s C type on a 64-bit target.
+    fn c_align(&self, t: Ty) -> u32 {
+        match self.kind(t) {
+            TyKind::Bool | TyKind::Unit | TyKind::Never => 1,
+            TyKind::Num(Num::I8 | Num::U8) => 1,
+            TyKind::Num(Num::I16 | Num::U16) => 2,
+            TyKind::Num(Num::I32 | Num::U32 | Num::F32) => 4,
+            TyKind::Tuple(_) | TyKind::Record(_) | TyKind::Closure(_) => self
+                .fields_of(t)
+                .iter()
+                .map(|f| self.c_align(f.1))
+                .fold(1, u32::max),
+            TyKind::Result(o, e) => self.c_align(o).max(self.c_align(e)),
+            // 64-bit numbers, and pointers: strings, collections, enums, function values
+            _ => 8,
+        }
+    }
+
+    /// `T!E` is held by value: `{ tag ok; union { T v; E e; } u; }`. A zeroed result is an error
     /// whose payload is all zero bits, which releases nothing, like every other zeroed value.
+    ///
+    /// The tag is as wide as the union's alignment, so the struct has no padding. With a one-byte
+    /// tag and padding after it, GCC keeps results in memory and reads the tag back as part of
+    /// a wider word, a store-forwarding stall that made `?` several times slower than returning
+    /// a sentinel; without padding the struct lives in registers.
     fn emit_result(&mut self, t: Ty, o: Ty, e: Ty) {
         self.emit_by_value(o);
         self.emit_by_value(e);
         let (c, k) = (self.cty(t), self.key(t));
         let (ov, ev) = (!self.is_void(o), !self.is_void(e));
-        let mut s = format!("struct {c} {{ bool ok; union {{ char unused;");
+        let tag = match self.c_align(t) {
+            1 => "uint8_t",
+            2 => "uint16_t",
+            4 => "uint32_t",
+            _ => "uint64_t",
+        };
+        let mut s = format!("struct {c} {{ {tag} ok; union {{ char unused;");
         if ov {
             write!(s, " {} v;", self.cty(o)).unwrap();
         }
@@ -2118,10 +2147,14 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                     &format!("(({c}){{.ok = {ok}, .u.{member} = {t}}})"),
                 )
             }
-            TExprKind::Recover(inner) => self.recover(fx, inner, e.ty, line),
+            TExprKind::Recover(inner) => self.recover(fx, inner, e.ty, line, false),
             TExprKind::Try(x) => self.try_expr(fx, x, e.ty, line),
             TExprKind::OrElse(x, fallback) => {
-                let v = self.expr(fx, x);
+                let v = match &x.kind {
+                    // the error is dropped, so the failure need not build its message
+                    TExprKind::Recover(inner) => self.recover(fx, inner, x.ty, line, true),
+                    _ => self.expr(fx, x),
+                };
                 let owned = v.owned;
                 let r = self.addressable(fx, v, x.ty).c;
                 if self.is_void(e.ty) {
@@ -2209,12 +2242,24 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
     }
 
     /// A builtin call or index that reports bad data as a `T!str` error instead of panicking.
-    fn recover(&mut self, fx: &mut Fx<'a>, inner: &'a TExpr, rty: Ty, line: usize) -> Val {
+    /// When `quiet`, nothing reads the error, so a failure leaves the result zeroed (an error
+    /// with an empty payload) instead of formatting a message; see RT_QUIET in the runtime.
+    fn recover(
+        &mut self,
+        fx: &mut Fx<'a>,
+        inner: &'a TExpr,
+        rty: Ty,
+        line: usize,
+        quiet: bool,
+    ) -> Val {
         use Builtin as B;
         let okty = inner.ty;
         let r = fx.tmp(self.cty(rty), rty, true);
         let er = fx.tmp_plain("Str".into());
-        fx.line(&format!("{er} = NULL;"));
+        fx.line(&format!(
+            "{er} = {};",
+            if quiet { "RT_QUIET" } else { "NULL" }
+        ));
         // `call` is a C expression for the value; when `borrowed`, it reads a container slot and
         // is valid only if no error was reported.
         let (call, borrowed) = match &inner.kind {
@@ -2275,8 +2320,13 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                     TyKind::Map(kt, _) => {
                         let f = fx.tmp_plain("int64_t".into());
                         let kk = self.key(kt);
+                        let missing = if quiet {
+                            format!("{er} = RT_QUIET_FAILED;")
+                        } else {
+                            format!("sb_adds(&{er}, \"key not found: \"); repr_{kk}(&{er}, {i});")
+                        };
                         fx.line(&format!(
-                            "{f} = find_{k}({b}, {i}, hash_{kk}({i})); if ({f} < 0) {{ sb_adds(&{er}, \"key not found: \"); repr_{kk}(&{er}, {i}); }}"
+                            "{f} = find_{k}({b}, {i}, hash_{kk}({i})); if ({f} < 0) {{ {missing} }}"
                         ));
                         (format!("{b}->e[{f}].v"), true)
                     }
@@ -2285,9 +2335,17 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             }
             _ => unreachable!("checked: a recoverable expression"),
         };
+        // `r` starts zeroed; on success set it, on failure store the message unless quiet
+        let (failed, on_fail) = if quiet {
+            (format!("{er} != RT_QUIET"), String::new())
+        } else {
+            (er.clone(), format!("{r}.u.e = {er};"))
+        };
         if self.is_void(okty) {
             fx.line(&format!("{call};"));
-            fx.line(&format!("if ({er}) {r}.u.e = {er}; else {r}.ok = true;"));
+            fx.line(&format!(
+                "if ({failed}) {{ {on_fail} }} else {r}.ok = true;"
+            ));
         } else if borrowed {
             let val = if self.managed(okty) {
                 format!("retain_{}({call})", self.key(okty))
@@ -2295,13 +2353,13 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 call
             };
             fx.line(&format!(
-                "if ({er}) {r}.u.e = {er}; else {{ {r}.ok = true; {r}.u.v = {val}; }}"
+                "if ({failed}) {{ {on_fail} }} else {{ {r}.ok = true; {r}.u.v = {val}; }}"
             ));
         } else {
             let v = fx.tmp_plain(self.cty(okty));
             fx.line(&format!("{v} = {call};"));
             fx.line(&format!(
-                "if ({er}) {r}.u.e = {er}; else {{ {r}.ok = true; {r}.u.v = {v}; }}"
+                "if ({failed}) {{ {on_fail} }} else {{ {r}.ok = true; {r}.u.v = {v}; }}"
             ));
         }
         Val { c: r, owned: true }
