@@ -10,13 +10,13 @@ This is the handoff file for anyone who works on Thorn, AI agent or person. It c
 |---|---|---|
 | 1. First working Thorn | Compiler, benchmark corpus, token and speed evidence | **Done**, merged 2026-12-09 |
 | 2. Can models write Thorn? | Measure tokens per correct finished task on held-out work | **Done in the revised Sol-only scope**, [report](bench/report/agent-eval.md) |
-| 3. Semantics v1 | Memory model, types, errors and modules for the whole roadmap | **Done behind `--v1`**, [decisions](docs/decisions/phase-3.md), [reviewed](docs/decisions/phase-3.md#review) |
+| 3. Semantics v1 | Memory model, types, errors and modules for the whole roadmap | **Done behind `--v1`**, [decisions](docs/decisions/phase-3.md), [reviewed](docs/decisions/phase-3.md#review); a partial max-effort review left [open bugs](docs/decisions/phase-3.md#a-max-effort-review-stopped-early) |
 | 4. Compiler v1 | Optimizing middle end, backend choice, Rust-level speed | Planned, review checkpoint at the start |
 | 5. Usable | Standard library in Thorn, C interop, build tool, formatter, language server | Planned |
 | 6. AI learnability at scale | The headline claim, measured on realistic multi-file work | Planned, with review checkpoint |
 | 7+. Domains | Servers, web, desktop, real time, GPU, embedded, operating systems; self-hosting | Planned |
 
-**Next phase:** [Phase 4](#phase-4-compiler-v1-speed), starting with its architecture review. Making v1 the default, now that its review has passed, is the owner's call. The [long-session study](https://github.com/skylarryan212-maker/Thorn/issues/12) is planned separately and is not a prerequisite.
+**Next phase:** [Phase 4](#phase-4-compiler-v1-speed), starting with its architecture review. First, as the review rules require, fix the bugs that the [max-effort review](docs/decisions/phase-3.md#a-max-effort-review-stopped-early) left open. Making v1 the default is the owner's call. The [long-session study](https://github.com/skylarryan212-maker/Thorn/issues/12) is planned separately and is not a prerequisite.
 
 The first plan agreed with the owner had seven phases: 0 Measure, 1 Syntax, 2 Semantics, 3 Compiler v0, 4 Usable, 5 AI test, 6+ Domains. Phase 1 delivered the first two, plus first versions of the semantics and the compiler, so the rest were renumbered as above. The short-task AI test moved forward to establish a baseline before the language grew.
 
@@ -65,7 +65,7 @@ The working model does the building. Hard decisions that are expensive to undo a
 |---|---|---|
 | Syntax choice and token results | End of Phase 1 | Done: [docs/decisions/phase-1.md](docs/decisions/phase-1.md) |
 | AI-learnability results | End of Phase 2; final results in Phase 6 | [Scoped Sol evidence cross-check complete](bench/report/agent-eval.md); broad study pending |
-| Memory model and type system | Phase 3 | Done, approved after fixes: [docs/decisions/phase-3.md](docs/decisions/phase-3.md#review) |
+| Memory model and type system | Phase 3 | Done, approved after fixes: [docs/decisions/phase-3.md](docs/decisions/phase-3.md#review). A later max-effort review was stopped early: it fixed five bugs and left eight open, and six of its suspicions proved true ([list](docs/decisions/phase-3.md#a-max-effort-review-stopped-early)) |
 | Compiler architecture | Start of Phase 4 | Pending |
 | Any result that looks too good | Any time | As needed |
 
@@ -209,6 +209,7 @@ A v0 program either means the same under `--v1` or fails to compile with the fix
 
 ### Known gaps
 
+- **Open bugs from a partial review.** A max-effort review, stopped early, left eight bugs it found open, and six of its suspicions were confirmed afterwards; most are also on main. Three are blocking: an operand read after a later operand's side effects (a use of freed memory in v1), an overflowing list size, and a stack over-read in float formatting. Another makes `thorn build` write the executable over a source file that has no extension. The review did not reach most of the checker, the front end, the modules pass, the Python tooling or the documents. [phase-3.md](docs/decisions/phase-3.md#a-max-effort-review-stopped-early) lists all of it.
 - **The main metric is measured only for short tasks, and Thorn lost there.** In the scoped [Phase 2 run](bench/report/agent-eval.md), one OpenAI model (GPT-6.2 Sol) solved all 50 task-language cells. Thorn's final source was 36.5% smaller than Rust's, but Thorn cost 20.7% more native tokens per correct program. Almost all of the gap (27,198 of 27,738 tokens) was input, mostly the 2,801-token guide given with each Thorn task. Other models, repairs and long sessions are unmeasured; see [issue #12](https://github.com/skylarryan212-maker/Thorn/issues/12).
 - **The spec is a fixed cost.** At 3,857 tokens for v1 (2,835 for v0), it is larger than all 22 Thorn programs together (3,252).
   - Thorn saves about 100 tokens per program against Python, so the spec pays for itself only when a session reads or writes much more code than one small program.
@@ -257,7 +258,7 @@ The original repeated multi-model plan (frontier API plus two local models) was 
 - [x] Prototypes behind `--v1`, with golden tests in `tests/v1/`; every v0 test also runs under `--v1`
 - [x] Migration path: [docs/migration-v1.md](docs/migration-v1.md)
 - [x] Measurements: the [syntax probe](docs/research/syntax-probe.md), [run-time cost](bench/report/phase3-runtime.md) and a [learnability pilot](bench/report/phase3-pilot.md) with Claude Haiku and Sonnet instead of the Phase 2 harness, which needs paid APIs
-- [x] Review checkpoint before spec v1 is merged: both reviews approve after fixes ([verdicts and fixes](docs/decisions/phase-3.md#review))
+- [x] Review checkpoint before spec v1 is merged: both reviews approve after fixes ([verdicts and fixes](docs/decisions/phase-3.md#review)). A max-effort review that followed was stopped early: it fixed five bugs, left eight open, raised six suspicions that proved true, and did not reach large parts of the branch ([what it covered](docs/decisions/phase-3.md#a-max-effort-review-stopped-early)).
 
 **Goal.** Decide the memory model, type system, error handling and module system that the whole roadmap can rest on, including operating systems, embedded and GPU code, without losing v0's density or safety. Write one decision record per topic in `docs/decisions/`. Each lists the alternatives, the prototypes and the measurements: token cost through the Phase 2 harness, runtime cost through the benchmarks.
 

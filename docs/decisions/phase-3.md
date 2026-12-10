@@ -21,7 +21,7 @@ outside these topics.
   (+1,021, +36.0%). The pilot read an earlier version, 3,766 tokens and 5,151 Claude-native, before
   the review's fixes added 90. Every v1 example in the spec runs in the golden test
   `tests/v1/run/spec_examples.th`.
-- **Prototypes behind `--v1`** in the compiler, with golden tests in `tests/v1/` (17 run, 101 fail,
+- **Prototypes behind `--v1`** in the compiler, with golden tests in `tests/v1/` (20 run, 101 fail,
   12 panic). Every v0 golden test and benchmark solution also runs under `--v1` and must give the
   same result.
 - **A migration path**: [docs/migration-v1.md](../migration-v1.md). All 22 benchmark solutions and
@@ -47,14 +47,14 @@ outside these topics.
   costs in results, a CPU stall on their tag and error messages built for `??` to drop; both were
   removed.
 - **Memory safety.** Every golden program, benchmark solution (with the generated large inputs) and
-  feature pair, 264 builds in v0 and v1 mode, ran clean under GCC's AddressSanitizer and
-  UndefinedBehaviorSanitizer, with the expected output and exit code. The golden part of that check
-  is one command ([AGENTS.md](../../AGENTS.md#commands)), and the golden suite also runs every
-  program under the debug allocator. A script outside the repository ran the large inputs and the
-  feature pairs, at `6e9c750`. From the same sources, the head emits the same C as `6e9c750` for 171
-  of those 176 programs, and for two more the same C with its types numbered differently. The other
-  three are golden tests with new lines that `6e9c750` refuses; at the head the golden suite, 183
-  builds, ran clean under both sanitizers.
+  feature pair, 276 builds in v0 and v1 mode, ran clean under GCC's AddressSanitizer and
+  UndefinedBehaviorSanitizer (which, in GCC, does not check float-to-int conversions), with the
+  expected output and exit code, last at `646d08b`, after the max-effort review's fixes. The golden
+  part of that check is one command ([AGENTS.md](../../AGENTS.md#commands)), and the golden suite
+  also runs every program under the debug allocator; a script outside the repository runs the large
+  inputs and the feature pairs. This shows that these programs are clean, not that the compiler is:
+  the max-effort review found memory errors in other programs, and four kinds are still open
+  ([its section](#a-max-effort-review-stopped-early)).
 - **Learnability.** [phase3-pilot.md](../../bench/report/phase3-pilot.md): Claude Haiku 5.5 and
   Sonnet 5.5 wrote programs for seven tasks with each spec, from the spec alone. Sonnet passed all
   of them on the first try; Haiku passed 6 of 7 on the first try with each spec. No failure came
@@ -105,8 +105,10 @@ Phase 6 lists.
 AGENTS.md requires an independent review of the memory model and type system before spec v1 is
 merged. Two reviews by Fable 5.2 (`claude-fable-5-2`) were given the code, the data and the
 reproduction commands, not the records' conclusions, and asked to attack the design, the evidence
-and the fairness of the comparisons. Both reached **approve after fixes**. Everything below was
-fixed or answered on this branch before the pull request.
+and the fairness of the comparisons. Both reached **approve after fixes**. Everything they found
+was fixed or answered on this branch. A third review, by one reviewer at its maximum effort, was
+stopped early and left findings open; the last section below lists what it fixed, what it did not,
+and what it never reviewed.
 
 ### Design and soundness
 
@@ -216,3 +218,72 @@ default, they now say to compile with `--v1` (`1e2fefe`).
 | The concurrency measurement had no control, no archived rounds, 11-spiral dominating the atomic mean, and only the unshared path; biased counting and the allocator were not considered | remeasured with an identical-program control and every round archived; decision 2 is provisional; alternatives and gaps listed |
 | Probe gaps: v0's mask and concatenation spellings, wrapping by default | added to the probe; the records cite them |
 | Provenance: pilot tasks not held out; unarchived checks; an idle threshold exceeded; spec tokens not summing | each stated or removed; the idle figures are from the archived runs |
+
+### A max-effort review, stopped early
+
+After both reviewers approved, the owner asked for one more review of the whole branch by a single
+Fable 5.2 reviewer at its maximum effort, which would also fix what it found. The reviewer split the
+work among seven helper agents of its own. A usage limit stopped them after about half an hour, when
+only the one on the memory model had finished. Resumed alone, the reviewer fixed five findings, and
+the owner then asked it to stop and report. The review is therefore partial: by its own verdict,
+the branch does not yet count as reviewed by it. The working model (Claude Opus 5.5) checked its
+fixes and ran its findings again at `646d08b`; no second reviewer has looked at the fixes.
+
+**Fixed**, each with golden tests that fail before the fix and pass after it (the `s+=s` test fails
+only under the sanitizers):
+
+| Finding | Severity | Commit |
+|---|---|---|
+| A function changed its caller's value, or corrupted the heap, through a plain parameter: the backend's list of the parameters a function changes missed changes in an index, a loop header or a nested block. Also on main. | blocking | `8950268` |
+| A type used only in a nested block was never declared, so the C did not compile | should fix | `8950268` |
+| `xs=add(xs,int(w)??continue)` emptied `xs`: the value was handed over before a later argument left the statement | blocking | `9037b1e` |
+| `s+=s`, and the same for an element, a map value or a field, read freed memory. Also on main. The debug allocator, which missed it, now always moves a block that grows and poisons the old one. | blocking | `4478ac2` |
+| A pattern that stores into the matched variable (`match t:` with an arm `Node(t,v,_)`) bound the later names from the new value or from freed memory. Also on main. | blocking | `43ff5e0` |
+| A top-level pattern name that a function reads became a hidden second variable; it is now an error, as it already was for a loop variable. Also on main. | should fix | `646d08b` |
+
+**Found but not fixed.** The review stopped before their turn. Each still happens at `646d08b`; the
+build cache was found by reading the code, not by an exploit.
+
+| Finding | Severity |
+|---|---|
+| An operand evaluated first is read after a later operand's side effects. In v1, six programs such as `m[drop(&xs)]+=xs[0]` use freed memory. In v0, also on main, `for i in range(xs.len,xs.pop())` and `ys[ys.len-2:ys.pop()]` give wrong results, and `ms[i()][k()]=5` calls `k()` before `i()`. | blocking |
+| A list's allocation size overflows: `xs=[0]*(1<<61)` writes past its buffer, and so does `range(1<<62).map{_}`. Also on main. | blocking |
+| `"{x:.100f}"` with `x=1e308` reads past a stack buffer in the runtime's float formatting. Also on main. | blocking |
+| Indexing a string that ends in a broken UTF-8 lead byte reads past its end: `s[-1].len` gives 3, or 2 under the sanitizers, instead of 1. Also on main. | should fix |
+| `??continue` and `??break` in a `while` condition: the checker treats the condition as outside the loop and the backend as inside it, so `while (int(w)??continue)>n:` inside a `for` never ends, and `??break` leaves only the `while` | should fix |
+| Security: the build cache is the fixed, shared directory `/tmp/thorn-cache`, with no check of its owner, so another local user who creates it first could plant executables that `thorn run` then runs. Also on main. | should fix |
+| A pattern name used before its variable's first assignment gives "unknown name" in the function that reads it, with an unrelated suggestion. Also on main. | minor |
+| `x=f(x)` hands the value over only for a local: when a function also reads a top-level `x`, a call to an `f` that changes its argument copies `x` first, so a loop of such calls takes quadratic time. The spec says that `xs=f(xs)` works in place whenever the caller's copy is the only one. | minor |
+
+**Suspected by the review, then confirmed** by the working model at `646d08b`, which also graded
+them:
+
+| Finding | Severity |
+|---|---|
+| `thorn build prog`, for a source file without an extension, writes the executable over the source. Also on main. | should fix |
+| `hash_float` converts to `int64_t` before its range test, so a float key of 2^63 or more, NaN or infinity in a set or map is undefined behavior; `1e300` trips GCC's `-fsanitize=float-cast-overflow`. Also on main. | should fix |
+| GCC's `-fsanitize=undefined` leaves out `float-cast-overflow`, so the sanitizer runs in this record do not check float-to-int conversions | should fix |
+| Floats do not always print in the shortest form that round-trips, as the spec says they do: 2^-24 prints as `5.9604644775390625e-08`, where `5.960464477539063e-08` round-trips. Also on main. | should fix |
+| A `u64` shift count of 2^63 or more panics with the count printed as a negative number | minor |
+| An empty `THORN_CACHE` builds into the current directory and then looks the executable up on `PATH`, so `thorn run` fails. Also on main. | minor |
+
+**Still suspected, not checked:**
+- Which of two panics in one C call is reported may depend on the order in which the C compiler evaluates arguments.
+- `operands` rescans the remaining operands for each one, which may be quadratic on long literals.
+
+The review also suspected that AGENTS.md and this record disagree on the spec's size; they do not
+(3,857 in both).
+
+**Not reviewed**, so unconfirmed issues may remain in each:
+- **Checker:** about 3,900 of `check.rs`'s 5,186 lines.
+- **Not read at all:** `check_builtins.rs`, `types.rs`, `modules.rs` (including path traversal through `use`), the lexer, the parser, `diag.rs` and `format.rs`.
+- **Python tooling:** `bench/` and `eval/phase3/`.
+- **Documents:** the reports and the other decision records.
+- **Earlier fixes:** the fixes for the earlier reviews were not checked again.
+- **Read but not tested:** the backend, the runtime, the driver and the spec were read in full, but only the memory model was tested systematically. Errors as values, numbers and formatting, functions, types and modules, compiler robustness, and the tooling and evidence claims were not fuzzed.
+
+**Checks after the fixes**, at `646d08b`:
+- fmt, clippy (also against the minimum Rust version), and the release and debug test suites pass, and each of the five commits passes on its own.
+- Under AddressSanitizer and UndefinedBehaviorSanitizer, the golden suite passes with all 197 builds instrumented. The wider sweep of every golden program, benchmark solution with its large inputs, and feature pair ran clean in all 276 builds.
+- The fixes change the C of the timed programs slightly; [phase3-runtime.md](../../bench/report/phase3-runtime.md) says how.
+- The pilot's 62 answers grade the same as with `1e2fefe`.

@@ -16,7 +16,13 @@ cost at run time compared with the v0 code they replace? Both are answered by
   with `--v1`. The JSON marks that commit `-dirty` because documents were being edited in the
   working tree; the compiler's sources were committed. The compiler at `af913e3`, after the
   reviewers' checks of the fixes, emits the same C for all 44 benchmark builds and all 18
-  feature-pair programs, so these timings hold for it.
+  feature-pair programs. The max-effort review's fixes (`8950268` to `646d08b`) change that C in
+  three places: the debug allocator, which timed builds leave out; the runtime's `str_append`, which
+  now compares two pointers before it appends; and the v0 programs of `inplace` and
+  `inplace_large`, which hand `xs` over through one temporary instead of two. GCC 15.2 at `-O2`
+  compiles 56 of the 62 programs to the same assembly as before, `inplace` and `inplace_large`
+  included. The other six, the v0 and v1 programs of 06-rle, 12-roman and 21-text-wrap, append to
+  strings; they were not timed again.
 - **Inputs.** The task inputs are the large inputs that `bench/gen_inputs.py` generates, made in
   memory by `compare.py`; the released fixtures and their expected outputs were not downloaded, so a
   task's output was checked only for agreement between the builds. Each feature pair's output was

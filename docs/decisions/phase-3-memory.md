@@ -91,10 +91,14 @@ analyses inside the compiler.
 - **Read-only parameters are borrowed,** as main's compiler already did: a call passes the caller's
   reference without counting it, and the callee releases nothing (see the generated C for any
   function). New in this phase, a parameter that the function changes receives a reference of its
-  own.
+  own. The max-effort review found that the backend's list of changed parameters missed changes in
+  an index, a loop header or a nested block, so such a parameter was borrowed and the caller's value
+  changed with it; main had part of this bug (fixed in `8950268`).
 - **`x=f(..x..)` hands the value over** when `x` is used once in the call, v0 included, so the
   callee owns the only reference and changes it in place. Returned calls such as
-  `f(xs,n)=...f(xs,n-1)` do the same, and returning an owned local moves it out.
+  `f(xs,n)=...f(xs,n-1)` do the same, and returning an owned local moves it out. Only a local is
+  handed over: when a function also reads a top-level `x`, a call that changes `x` copies it
+  first. The max-effort review found this limit, and it is not fixed.
 
 Measured on the `inplace` pair in [phase3-runtime.md](../../bench/report/phase3-runtime.md):
 building a 20,000-item list through a helper took 173.3 ms with main's compiler (v0, quadratic),
