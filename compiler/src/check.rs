@@ -501,8 +501,46 @@ impl<'p> Checker<'p> {
         };
         if self.v1 && !cx.incomplete {
             self.lost_change(def, &f, name)?;
+            self.lost_store(def, &f, name)?;
         }
         Ok(f)
+    }
+
+    /// v1: a function whose last statement sets one of its own variables, or a parameter that is
+    /// not `&`, loses that value: nothing can read it afterwards. (`sq(x)=y=x*x` returns nothing;
+    /// a function's value is its last expression.)
+    fn lost_store(&self, def: &ast::FnDef, f: &TFn, name: &str) -> Result<()> {
+        let Some(last) = def.body.stmts.last() else {
+            return Ok(());
+        };
+        if !matches!(
+            last.kind,
+            ast::StmtKind::Assign { .. } | ast::StmtKind::Destructure { .. }
+        ) {
+            return Ok(());
+        }
+        let Some(TStmt::Assign(pl, _) | TStmt::Compound(pl, _, _)) = f.body.stmts.last() else {
+            return Ok(());
+        };
+        let Root::Local(l) = pl.root() else {
+            return Ok(());
+        };
+        let var = &f.locals[l as usize].0;
+        match f.params.iter().position(|&p| p == l) {
+            Some(i) if f.inout[i] => Ok(()),
+            Some(_) => Err(Diag::new(
+                last.span,
+                format!("`{name}` ends by changing `{var}`, its own copy, so the change is lost when it returns"),
+            )
+            .help(format!(
+                "to change the caller's value, declare `{name}(&{var},..)`; or end with the new value itself to return it"
+            ))),
+            None => Err(Diag::new(
+                last.span,
+                format!("`{name}` ends by setting `{var}`, which nothing reads afterwards"),
+            )
+            .help("a function's value is its last expression: end with the value itself to return it (`sq(x)=x*x`, not `sq(x)=y=x*x`)")),
+        }
     }
 
     /// v1: a parameter that the function changes but never reads, in a function that returns
