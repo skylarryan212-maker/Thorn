@@ -369,12 +369,14 @@ static void str_reserve(Str *sb, int64_t extra) {
     Str s = *sb;
     int64_t len = str_bytes(s);
     if (s && s->rc == 1 && s->cap >= len + extra) return;
-    int64_t cap = rt_grow(s ? s->cap : 0, len + extra);
     if (s && s->rc == 1) {
+        int64_t cap = rt_grow(s->cap, len + extra);
         s = (Str)rt_realloc(s, sizeof(RtStr) + (size_t)cap + 1);
         s->cap = cap;
     } else {
-        Str t = str_alloc(cap);
+        /* A copy is sized from the length: growing from the shared string's capacity would
+           multiply the capacity on every copy, until allocation fails. */
+        Str t = str_alloc(rt_grow(len, len + extra));
         memcpy(t->data, str_ptr(s), (size_t)len);
         t->len = len;
         t->ascii = s ? s->ascii : 1;
