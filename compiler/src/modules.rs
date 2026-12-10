@@ -149,7 +149,10 @@ pub fn load(src: &mut Source, v1: bool) -> std::result::Result<Program, (Diagnos
         path: String::new(),
         prog: main,
     });
-    merge(l.files).map_err(|d| (DiagnosticCode::Type, d))
+    let mut prog = merge(l.files).map_err(|d| (DiagnosticCode::Type, d))?;
+    // the main file starts at offset 0, and each module one byte after the file before it
+    prog.main_end = text.len() as u32 + 1;
+    Ok(prog)
 }
 
 impl Loader<'_> {
@@ -456,7 +459,7 @@ impl Rewriter<'_> {
                         if self.is_alias(a) {
                             return Err(Diag::new(
                                 target.span,
-                                format!("`{a}.{name}` belongs to module `{a}`, so only that module can change it"),
+                                format!("`{name}` is a value of module `{}`, and a module's values are constants", self.aliases[a.as_str()]),
                             )
                             .help("keep the value in a variable of this file, or add a function to the module that returns the new value"));
                         }

@@ -159,7 +159,7 @@ print(geo.area(geo.Circle(1.0)),t.shout("hi"))
 ```
 
 A module holds only definitions and top-level values, named outside it as `geo.area`, `geo.Circle`.
-Names starting with `_` are private, and only the module can change its values. Functions of the module
+Names starting with `_` are private, and a module's values are constants. Functions of the module
 that defines a type are methods of that type everywhere (`c.area`). Modules cannot use each other in a
 cycle.
 

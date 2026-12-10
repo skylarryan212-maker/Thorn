@@ -80,6 +80,8 @@ pub(crate) struct Checker<'p> {
     /// Every name the program body assigns.
     top_names: HashSet<String>,
     main: &'p ast::Block,
+    /// Spans before this offset are the main file's (see `ast::Program::main_end`).
+    main_end: u32,
     depth: u32,
     /// `--v1`: errors as values, `&` parameters, fixed-width numbers, modules.
     pub(crate) v1: bool,
@@ -113,6 +115,7 @@ pub fn check(prog: &ast::Program, opts: crate::Options) -> Result<TProgram> {
         global_names: HashSet::new(),
         top_names: HashSet::new(),
         main: &prog.main,
+        main_end: prog.main_end,
         depth: 0,
         v1: opts.v1,
     };
@@ -1541,6 +1544,16 @@ impl<'p> Checker<'p> {
             out.push(TStmt::Expr(v));
             return Ok(());
         }
+        if let Some((module, value)) = name.rsplit_once('.') {
+            // only a module's own definition sets its value (see `place`)
+            if !cx.is_main || span.lo < self.main_end {
+                return Err(Diag::new(
+                    span,
+                    format!("`{value}` is a value of module `{module}`, and a module's values are constants"),
+                )
+                .help("copy it into a variable of this file and change the copy"));
+            }
+        }
         if let Some(&id) = cx.scope.get(name) {
             let ty = cx.locals[id as usize].1;
             let v = self.coerce_to(cx, ty, v, &format!("`{name}`"))?;
@@ -1723,6 +1736,18 @@ impl<'p> Checker<'p> {
     pub(crate) fn place(&mut self, cx: &mut Cx, e: &'p Expr) -> Result<TPlace> {
         match &e.kind {
             ExprKind::Name(n) => {
+                if let Some((module, value)) = n.rsplit_once('.') {
+                    // Only modules' names hold a `.`. A module's own top-level statements set its
+                    // values; nothing changes them after that: the main file may not, a module
+                    // runs no other statements, and functions cannot change top-level variables.
+                    if !cx.is_main || e.span.lo < self.main_end {
+                        return Err(Diag::new(
+                            e.span,
+                            format!("`{value}` is a value of module `{module}`, and a module's values are constants"),
+                        )
+                        .help("copy it into a variable of this file and change the copy"));
+                    }
+                }
                 if let Some(&id) = cx.scope.get(n.as_str()) {
                     return Ok(TPlace {
                         ty: cx.locals[id as usize].1,

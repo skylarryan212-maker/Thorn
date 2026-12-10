@@ -15,6 +15,9 @@ pub struct Program {
     pub main: Block,
     /// `use name` lines (v1): the modules this file imports, in order.
     pub uses: Vec<Use>,
+    /// In a program merged from modules (v1), spans before this offset are in the main file and
+    /// the rest in modules; 0 for a program of one file.
+    pub main_end: u32,
 }
 
 /// `use lib.geo` or `use lib.geo as g` (v1).
