@@ -269,7 +269,7 @@ them:
 
 **Still suspected, not checked:**
 - Which of two panics in one C call is reported may depend on the order in which the C compiler evaluates arguments.
-- `operands` rescans the remaining operands for each one, which may be quadratic on long literals.
+- Speed: `operands` rescans the remaining operands for each one, which may be quadratic on long literals; `fold` copies an accumulator that its lambda changes; and `function()` searches the functions linearly on every lookup.
 
 The review also suspected that AGENTS.md and this record disagree on the spec's size; they do not
 (3,857 in both).
