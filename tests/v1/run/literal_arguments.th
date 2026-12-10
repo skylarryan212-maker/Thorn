@@ -7,3 +7,7 @@ hs(xs:[u8])=sum(xs)
 hp(p:(u8,i8))=p
 hm(m:{str:u8})=m["a"]+%250
 print(hs([1,2,255]),hp((200,-5)),hm({"a":7}))
+# ... and in map keys and sets
+hk(m:{u8:int})=m
+hz(s:{u8})=len(s)
+print(hk({1:2,255:3}),hz(set([1,2,255])))

@@ -2571,12 +2571,17 @@ impl<'p> Checker<'p> {
                 }
                 let kt = self.unify_all(&mut keys, "map key")?;
                 let vt = self.unify_all(&mut vals, "map value")?;
-                let kt_known = need!(self, cx, kt, span);
-                if !self.t.supports_hash(kt_known) && self.t.is_concrete(kt_known) {
-                    return Err(Diag::new(
-                        span,
-                        format!("{} cannot be a map key", self.t.display(kt_known)),
-                    ));
+                // v1: a literal number key keeps its type open, as a list element does, so a
+                // parameter's declared type can still give it one (`h({1:2})` for
+                // `h(m:{u8:int})`); every number type can be a key
+                if !(self.v1 && self.t.is_numeric_var(kt)) {
+                    let kt_known = need!(self, cx, kt, span);
+                    if !self.t.supports_hash(kt_known) && self.t.is_concrete(kt_known) {
+                        return Err(Diag::new(
+                            span,
+                            format!("{} cannot be a map key", self.t.display(kt_known)),
+                        ));
+                    }
                 }
                 let ty = self.t.map(kt, vt);
                 Ok(self.mk(

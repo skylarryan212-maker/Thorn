@@ -756,7 +756,13 @@ impl<'p> Checker<'p> {
                     done!(B::SetNew, ty)
                 }
                 let e = elem!(0);
-                let e = deep!(e);
+                // v1: literal numbers keep their type open, as in a list, so a parameter's
+                // declared type can still give them one; every number type can be in a set
+                let e = if self.v1 && self.t.is_numeric_var(e) {
+                    e
+                } else {
+                    deep!(e)
+                };
                 if !self.t.supports_hash(e) {
                     return Err(Diag::new(
                         span,

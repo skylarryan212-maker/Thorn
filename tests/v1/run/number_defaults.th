@@ -22,3 +22,11 @@ f:f32=0.5
 t=0
 t+=f
 print(f+h,f*2,h*0.5,t)
+# a literal map key or set element widens to float, as a list element does
+m2={1:2}
+m2[1.5]=3
+s2=set([1,2])
+s2.add(0.5)
+l2=[1,2]
+l2.push(0.5)
+print(m2,s2,l2)
