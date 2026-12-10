@@ -343,6 +343,7 @@ Token counts per tokenizer (o200k, cl100k, llama3, qwen, deepseek, mistral, star
 | & parameter, & argument | 15 | 15 | 15 | 15 | 15 | 15 | 20 | **15.71** |
 | mut parameter, plain call | 15 | 15 | 15 | 15 | 16 | 16 | 21 | **16.14** |
 | inout parameter, & argument | 16 | 16 | 16 | 16 | 16 | 16 | 21 | **16.71** |
+| v0 concatenate and reassign | 16 | 15 | 15 | 15 | 18 | 18 | 21 | **16.86** |
 | python (reference semantics) | 18 | 18 | 18 | 18 | 19 | 19 | 23 | **19.0** |
 | v0 return and reassign | 19 | 18 | 18 | 18 | 20 | 20 | 25 | **19.71** |
 | swift inout | 29 | 28 | 28 | 28 | 29 | 29 | 34 | **29.29** |
@@ -356,16 +357,19 @@ Token counts per tokenizer (o200k, cl100k, llama3, qwen, deepseek, mistral, star
 | & parameter | 19 | 19 | 19 | 19 | 19 | 19 | 25 | **19.86** |
 | v0 reassign element | 23 | 23 | 23 | 23 | 23 | 23 | 32 | **24.29** |
 
-## Phase 3: one FNV-1a step with wrapping multiplication
+## Phase 3: one 32-bit FNV-1a step with wrapping multiplication
 
 | variant | o200k | cl100k | llama3 | qwen | deepseek | mistral | starcoder2 | mean |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
+| wrapping by default (u32 wraps) | 8 | 8 | 8 | 8 | 8 | 8 | 8 | **8.0** |
 | *% operator (zig) | 9 | 9 | 9 | 9 | 9 | 9 | 9 | **9.0** |
 | &* operator (swift) | 9 | 9 | 9 | 9 | 9 | 9 | 9 | **9.0** |
 | c unsigned | 10 | 10 | 10 | 10 | 10 | 10 | 11 | **10.14** |
 | method wmul | 10 | 10 | 10 | 10 | 10 | 10 | 12 | **10.29** |
+| v0 mask | 12 | 11 | 11 | 11 | 13 | 14 | 12 | **12.0** |
 | rust wrapping_mul | 12 | 12 | 12 | 12 | 13 | 13 | 14 | **12.57** |
-| python mask | 17 | 16 | 16 | 16 | 17 | 19 | 16 | **16.71** |
+| python mask | 16 | 15 | 15 | 15 | 16 | 17 | 15 | **15.57** |
+| v0 modulo | 13 | 13 | 13 | 19 | 14 | 20 | 20 | **16.0** |
 
 ## Phase 3: fixed-width number type names in an annotation
 

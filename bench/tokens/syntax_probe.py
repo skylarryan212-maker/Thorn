@@ -251,6 +251,7 @@ EXPERIMENTS: list[tuple[str, str, list[tuple[str, str]]]] = [
     ]),
     ("p3-inplace", "Phase 3: change the caller's list through a helper (definition and call)", [
         ("v0 return and reassign", "add(xs,v)=\n xs.push(v)\n xs\nys=add(ys,1)\n"),
+        ("v0 concatenate and reassign", "add(xs,v)=xs+[v]\nys=add(ys,1)\n"),
         ("& parameter, & argument", "add(&xs,v)=xs.push(v)\nadd(&ys,1)\n"),
         ("& parameter, method call", "add(&xs,v)=xs.push(v)\nys.add(1)\n"),
         ("mut parameter, plain call", "add(mut xs,v)=xs.push(v)\nadd(ys,1)\n"),
@@ -264,12 +265,15 @@ EXPERIMENTS: list[tuple[str, str, list[tuple[str, str]]]] = [
         ("& parameter", "mv(&p,t)=p.x+=p.u*t\nmv(&b[i],dt)\n"),
         ("& parameter, method call", "mv(&p,t)=p.x+=p.u*t\nb[i].mv(dt)\n"),
     ]),
-    ("p3-wrap", "Phase 3: one FNV-1a step with wrapping multiplication", [
+    ("p3-wrap", "Phase 3: one 32-bit FNV-1a step with wrapping multiplication", [
         ("*% operator (zig)", "h=(h^b)*%p\n"),
         ("&* operator (swift)", "h=(h^b)&*p\n"),
         ("method wmul", "h=(h^b).wmul(p)\n"),
+        ("wrapping by default (u32 wraps)", "h=(h^b)*p\n"),
+        ("v0 mask", "h=((h^b)*p)&0xFFFFFFFF\n"),
+        ("v0 modulo", "h=((h^b)*p)%4294967296\n"),
         ("rust wrapping_mul", "h = (h ^ b).wrapping_mul(p);\n"),
-        ("python mask", "h = ((h ^ b) * p) & 0xFFFFFFFFFFFFFFFF\n"),
+        ("python mask", "h = ((h ^ b) * p) & 0xFFFFFFFF\n"),
         ("c unsigned", "h = (h ^ b) * p;\n"),
     ]),
     ("p3-numtypes", "Phase 3: fixed-width number type names in an annotation", [
