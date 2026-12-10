@@ -103,7 +103,7 @@ pub struct TArm {
 pub enum TPat {
     Wild,
     Bind(LocalId),
-    Int(i64),
+    Int(i128),
     Str(String),
     Bool(bool),
     Variant(u32, Vec<TPat>),
@@ -142,7 +142,7 @@ pub enum TInterp {
 }
 
 pub enum TExprKind {
-    Int(i64),
+    Int(i128),
     Float(f64),
     Bool(bool),
     Str(String),
@@ -169,6 +169,11 @@ pub enum TExprKind {
     Or(Box<TExpr>, Box<TExpr>),
     Cond(Box<TExpr>, Box<TExpr>, Box<TExpr>),
     ToFloat(Box<TExpr>),
+    /// v1: a number, `bool` or `str` converted to the number type of this expression. It is
+    /// checked (a runtime error, or an error value under `Recover`) unless every value of the
+    /// source type is a value of the target.
+    /// `T(s,base)` parses a string in that base.
+    Convert(Box<TExpr>, Option<Box<TExpr>>),
     /// Non-bool value used as a condition (non-zero / non-empty).
     Truthy(Box<TExpr>),
     Call(FnId, Vec<TExpr>),
@@ -438,6 +443,7 @@ pub fn visit_expr<'a>(e: &'a TExpr, f: &mut dyn FnMut(Node<'a>)) {
         | TExprKind::TupleGet(x, _)
         | TExprKind::Unary(_, x)
         | TExprKind::ToFloat(x)
+        | TExprKind::Convert(x, None)
         | TExprKind::Truthy(x)
         | TExprKind::MakeOk(x)
         | TExprKind::MakeErr(x)
@@ -446,7 +452,8 @@ pub fn visit_expr<'a>(e: &'a TExpr, f: &mut dyn FnMut(Node<'a>)) {
         TExprKind::Binary(_, a, b)
         | TExprKind::And(a, b)
         | TExprKind::Or(a, b)
-        | TExprKind::Index(a, b) => {
+        | TExprKind::Index(a, b)
+        | TExprKind::Convert(a, Some(b)) => {
             visit_expr(a, f);
             visit_expr(b, f);
         }

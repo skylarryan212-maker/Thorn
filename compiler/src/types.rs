@@ -2,7 +2,8 @@
 //!
 //! Types are hash-consed into `Ty` handles. Inference variables live in the same table; a variable
 //! is either unbound or bound to another type. Numeric variables (the type of an integer literal
-//! that has not been used yet) may only become `int` or `float` and default to `int`.
+//! that has not been used yet) may only become a number type and default to `int`; in v1, a float
+//! literal's variable may only become a float type and defaults to `float`.
 
 use crate::ast::NodeId;
 use crate::diag::Span;
@@ -20,10 +21,111 @@ impl Ty {
     pub const NEVER: Ty = Ty(5);
 }
 
+/// The fixed-width number types of v1; `int` (i64) and `float` (f64) are `TyKind::Int` and
+/// `TyKind::Float`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Num {
+    I8,
+    I16,
+    I32,
+    U8,
+    U16,
+    U32,
+    U64,
+    F32,
+}
+
+impl Num {
+    pub const ALL: [Num; 8] = [
+        Num::I8,
+        Num::I16,
+        Num::I32,
+        Num::U8,
+        Num::U16,
+        Num::U32,
+        Num::U64,
+        Num::F32,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Num::I8 => "i8",
+            Num::I16 => "i16",
+            Num::I32 => "i32",
+            Num::U8 => "u8",
+            Num::U16 => "u16",
+            Num::U32 => "u32",
+            Num::U64 => "u64",
+            Num::F32 => "f32",
+        }
+    }
+
+    /// The C type.
+    pub fn c(self) -> &'static str {
+        match self {
+            Num::I8 => "int8_t",
+            Num::I16 => "int16_t",
+            Num::I32 => "int32_t",
+            Num::U8 => "uint8_t",
+            Num::U16 => "uint16_t",
+            Num::U32 => "uint32_t",
+            Num::U64 => "uint64_t",
+            Num::F32 => "float",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<Num> {
+        Num::ALL.into_iter().find(|n| n.name() == s)
+    }
+}
+
+/// What a number type can hold.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct NumInfo {
+    pub float: bool,
+    pub signed: bool,
+    pub bits: u32,
+}
+
+impl NumInfo {
+    /// The smallest and largest value of an integer type.
+    pub fn range(self) -> (i128, i128) {
+        if self.signed {
+            (-(1i128 << (self.bits - 1)), (1i128 << (self.bits - 1)) - 1)
+        } else {
+            (0, (1i128 << self.bits) - 1)
+        }
+    }
+
+    /// Whether every value of `self` is exactly a value of `to`, so converting can neither fail
+    /// nor round. The one exception is v0's: `int` mixed with `float` is a `float`.
+    pub fn fits_in(self, to: NumInfo) -> bool {
+        match (self.float, to.float) {
+            (true, true) => self.bits <= to.bits,
+            (true, false) => false,
+            (false, true) => {
+                let mantissa = if to.bits == 32 { 24 } else { 53 };
+                let magnitude = if self.signed {
+                    self.bits - 1
+                } else {
+                    self.bits
+                };
+                magnitude <= mantissa || self.signed && self.bits == 64 && to.bits == 64
+            }
+            (false, false) => {
+                let ((a, b), (c, d)) = (self.range(), to.range());
+                c <= a && b <= d
+            }
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum TyKind {
     Int,
     Float,
+    /// v1's fixed-width numbers.
+    Num(Num),
     Bool,
     Str,
     Unit,
@@ -45,6 +147,11 @@ pub enum TyKind {
 pub struct VarState {
     pub binding: Option<Ty>,
     pub numeric: bool,
+    /// A float literal's variable (v1): only a float type.
+    pub float: bool,
+    /// A literal stored in a variable (v1): `int` or `float` only, as in v0, so `s=0;s+=b` with a
+    /// `u8` `b` makes an `int` sum rather than a `u8` one that overflows at 255.
+    pub stored: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -165,10 +272,73 @@ impl TypeTable {
     }
 
     pub fn fresh_var(&mut self, numeric: bool) -> Ty {
+        self.var(numeric, false)
+    }
+
+    /// The type of a float literal in v1: becomes `float` or `f32`.
+    pub fn fresh_float_var(&mut self) -> Ty {
+        self.var(true, true)
+    }
+
+    /// Number facts for `int`, `float` and the fixed-width types.
+    pub fn num_info(&self, t: Ty) -> Option<NumInfo> {
+        let (float, signed, bits) = match self.kind(self.shallow(t)) {
+            TyKind::Int => (false, true, 64),
+            TyKind::Float => (true, true, 64),
+            TyKind::Num(n) => match n {
+                Num::I8 => (false, true, 8),
+                Num::I16 => (false, true, 16),
+                Num::I32 => (false, true, 32),
+                Num::U8 => (false, false, 8),
+                Num::U16 => (false, false, 16),
+                Num::U32 => (false, false, 32),
+                Num::U64 => (false, false, 64),
+                Num::F32 => (true, true, 32),
+            },
+            _ => return None,
+        };
+        Some(NumInfo {
+            float,
+            signed,
+            bits,
+        })
+    }
+
+    /// Whether `t` is a float literal's variable.
+    pub fn is_float_var(&self, t: Ty) -> bool {
+        self.unbound_var(t)
+            .is_some_and(|v| self.vars[v as usize].float)
+    }
+
+    /// Whether `t` is the variable of a literal stored in a variable.
+    pub fn is_stored_var(&self, t: Ty) -> bool {
+        self.unbound_var(t)
+            .is_some_and(|v| self.vars[v as usize].stored)
+    }
+
+    /// Mark every literal's variable inside `t` as stored: it becomes `int` or `float`, never a
+    /// fixed-width type.
+    pub fn mark_stored(&mut self, t: Ty) {
+        let t = self.shallow(t);
+        match self.kind(t).clone() {
+            TyKind::Var(v) if self.vars[v as usize].numeric => self.vars[v as usize].stored = true,
+            TyKind::List(e) | TyKind::Set(e) => self.mark_stored(e),
+            TyKind::Map(k, v) | TyKind::Result(k, v) => {
+                self.mark_stored(k);
+                self.mark_stored(v);
+            }
+            TyKind::Tuple(items) => items.into_iter().for_each(|i| self.mark_stored(i)),
+            _ => {}
+        }
+    }
+
+    fn var(&mut self, numeric: bool, float: bool) -> Ty {
         let id = self.vars.len() as u32;
         self.vars.push(VarState {
             binding: None,
             numeric,
+            float,
+            stored: false,
         });
         // Vars are never shared through the intern table, so each one gets its own handle.
         let t = Ty(self.kinds.len() as u32);
@@ -273,7 +443,14 @@ impl TypeTable {
     pub fn default_numeric(&mut self, t: Ty) {
         let t = self.shallow(t);
         match self.kind(t).clone() {
-            TyKind::Var(v) if self.vars[v as usize].numeric => self.bind(v, Ty::INT),
+            TyKind::Var(v) if self.vars[v as usize].numeric => {
+                let to = if self.vars[v as usize].float {
+                    Ty::FLOAT
+                } else {
+                    Ty::INT
+                };
+                self.bind(v, to)
+            }
             TyKind::List(e) | TyKind::Set(e) => self.default_numeric(e),
             TyKind::Map(k, v) | TyKind::Result(k, v) => {
                 self.default_numeric(k);
@@ -303,8 +480,14 @@ impl TypeTable {
         match (self.kind(a).clone(), self.kind(b).clone()) {
             (TyKind::Never, _) | (_, TyKind::Never) => Ok(()),
             (TyKind::Var(v), TyKind::Var(w)) => {
-                let numeric = self.vars[v as usize].numeric || self.vars[w as usize].numeric;
-                self.vars[w as usize].numeric = numeric;
+                let (x, y) = (&self.vars[v as usize], &self.vars[w as usize]);
+                let (numeric, float, stored) = (
+                    x.numeric || y.numeric,
+                    x.float || y.float,
+                    x.stored || y.stored,
+                );
+                let y = &mut self.vars[w as usize];
+                (y.numeric, y.float, y.stored) = (numeric, float, stored);
                 self.bind(v, b);
                 Ok(())
             }
@@ -314,8 +497,21 @@ impl TypeTable {
                 } else {
                     a
                 };
-                if self.vars[v as usize].numeric && !matches!(other, TyKind::Int | TyKind::Float) {
-                    return Err(Mismatch::Numeric(target));
+                let s = &self.vars[v as usize];
+                let ok = match other {
+                    TyKind::Float => true,
+                    TyKind::Num(Num::F32) => !s.stored,
+                    TyKind::Int => !s.float,
+                    TyKind::Num(_) => !s.float && !s.stored,
+                    _ => false,
+                };
+                if s.numeric && !ok {
+                    // a stored literal is an `int` or `float` to the person reading the error
+                    return Err(if s.stored && matches!(other, TyKind::Num(_)) {
+                        Mismatch::Types(a, b)
+                    } else {
+                        Mismatch::Numeric(target)
+                    });
                 }
                 if self.occurs(v, target) {
                     return Err(Mismatch::Occurs);
@@ -347,6 +543,7 @@ impl TypeTable {
         match self.kind(t) {
             TyKind::Int => "int".into(),
             TyKind::Float => "float".into(),
+            TyKind::Num(n) => n.name().into(),
             TyKind::Bool => "bool".into(),
             TyKind::Str => "str".into(),
             TyKind::Unit => "nothing".into(),
@@ -366,6 +563,7 @@ impl TypeTable {
             TyKind::Record(r) => self.records[*r as usize].name.clone(),
             TyKind::Enum(e) => self.enums[*e as usize].name.clone(),
             TyKind::Closure(_) => "function".into(),
+            TyKind::Var(v) if self.vars[*v as usize].float => "float".into(),
             TyKind::Var(v) if self.vars[*v as usize].numeric => "number".into(),
             TyKind::Var(_) => "?".into(),
         }
@@ -397,7 +595,7 @@ impl TypeTable {
             // Not known yet: it is checked again once it is, or defaults to int, which can do all.
             TyKind::Var(_) => true,
             TyKind::Closure(_) => false,
-            TyKind::Int | TyKind::Float | TyKind::Str | TyKind::Bool => true,
+            TyKind::Int | TyKind::Float | TyKind::Num(_) | TyKind::Str | TyKind::Bool => true,
             TyKind::Unit | TyKind::Never => cap != Cap::Ord,
             TyKind::List(e) => self.capable(*e, cap, seen),
             TyKind::Tuple(items) => all(items.clone(), seen),
@@ -433,6 +631,7 @@ impl TypeTable {
         match self.kind(t) {
             TyKind::Int
             | TyKind::Float
+            | TyKind::Num(_)
             | TyKind::Bool
             | TyKind::Unit
             | TyKind::Never

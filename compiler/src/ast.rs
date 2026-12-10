@@ -121,7 +121,7 @@ pub struct Expr {
 
 #[derive(Debug, Clone)]
 pub enum ExprKind {
-    Int(i64),
+    Int(i128),
     Float(f64),
     Bool(bool),
     Str(Vec<StrPiece>),
@@ -195,7 +195,7 @@ pub struct MatchArm {
 pub enum Pattern {
     Wild(Span),
     Bind(String, Span),
-    Int(i64, Span),
+    Int(i128, Span),
     Str(String, Span),
     Bool(bool, Span),
     Variant(String, Vec<Pattern>, Span),

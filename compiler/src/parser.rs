@@ -859,7 +859,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         let span = lo.to(operand.span);
         // fold negative numeric literals
         Ok(match (op, &operand.kind) {
-            (UnOp::Neg, ExprKind::Int(n)) => self.mk(span, ExprKind::Int(n.wrapping_neg())),
+            (UnOp::Neg, ExprKind::Int(n)) => self.mk(span, ExprKind::Int(-n)),
             (UnOp::Neg, ExprKind::Float(f)) => self.mk(span, ExprKind::Float(-f)),
             _ => self.mk(span, ExprKind::Unary(op, Box::new(operand))),
         })

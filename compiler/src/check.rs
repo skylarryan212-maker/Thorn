@@ -14,7 +14,7 @@ use crate::ast::{
 };
 use crate::diag::{Diag, Result, Span};
 use crate::tir::*;
-use crate::types::{ClosureOrigin, Mismatch, RecordDef, Ty, TyKind, TypeTable, VariantDef};
+use crate::types::{ClosureOrigin, Mismatch, Num, RecordDef, Ty, TyKind, TypeTable, VariantDef};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -270,10 +270,17 @@ impl<'p> Checker<'p> {
                 "float" => Ty::FLOAT,
                 "bool" => Ty::BOOL,
                 "str" => Ty::STR,
+                "i64" if self.v1 => Ty::INT,
+                "f64" if self.v1 => Ty::FLOAT,
+                _ if self.v1 && Num::from_name(n).is_some() => {
+                    self.t.mk(TyKind::Num(Num::from_name(n).expect("checked")))
+                }
                 _ => *self.type_by_name.get(n).ok_or_else(|| {
-                    Diag::new(*span, format!("unknown type `{n}`")).help(
-                        "types are int, float, bool, str, [T], {K:V}, {T}, (A,B) or a defined type",
-                    )
+                    Diag::new(*span, format!("unknown type `{n}`")).help(if self.v1 {
+                        "types are int, float, i8 to i64, u8 to u64, f32, f64, bool, str, [T], {K:V}, {T}, (A,B), T!E or a defined type"
+                    } else {
+                        "types are int, float, bool, str, [T], {K:V}, {T}, (A,B) or a defined type"
+                    })
                 })?,
             },
             TypeExpr::List(e) => {
@@ -595,7 +602,7 @@ impl<'p> Checker<'p> {
             let te = if self.is_float(ok) {
                 self.coerce_to(ok, te, ctx)?
             } else {
-                te
+                self.widen_or_keep(te, ok)
             };
             let span = te.span;
             self.unify_at(ok, te.ty, span, ctx)?;
@@ -604,7 +611,7 @@ impl<'p> Checker<'p> {
         let te = if self.is_float(ret) {
             self.coerce_to(ret, te, ctx)?
         } else {
-            te
+            self.widen_or_keep(te, ret)
         };
         let span = te.span;
         self.unify_at(ret, te.ty, span, ctx)?;
@@ -689,16 +696,26 @@ impl<'p> Checker<'p> {
         for (p, &a) in def.params.iter().zip(args) {
             let a = if let Some(te) = &p.ty {
                 let want = self.type_expr(te)?;
-                if self.t.unify(a, want).is_err() {
-                    return Err(Diag::new(
+                // v1: a value that converts without loss passes too (`f(x:int)` takes a u8)
+                let widens = self.v1
+                    && matches!(
+                        (self.t.num_info(a), self.t.num_info(want)),
+                        (Some(x), Some(y)) if x.fits_in(y)
+                    );
+                if !widens && self.t.unify(a, want).is_err() {
+                    let d = Diag::new(
                         span,
                         format!(
                             "argument `{}` of `{name}` must be {} but got {}",
                             p.name,
                             self.t.display(want),
-                            self.t.display(a)
+                            self.shown(a)
                         ),
-                    ));
+                    );
+                    return Err(match self.conversion_help(want, a) {
+                        Some(h) => d.help(h),
+                        None => d,
+                    });
                 }
                 want
             } else {
@@ -717,6 +734,10 @@ impl<'p> Checker<'p> {
         };
         let id = self.new_slot(key, ret);
         self.run_pass(id, true)?;
+        if self.v1 {
+            // a result decided only by literals (`zero()=0`) is an `int`, like a variable
+            self.t.mark_stored(ret);
+        }
         Ok((id, ret))
     }
 
@@ -763,6 +784,9 @@ impl<'p> Checker<'p> {
                 let ret = self.t.fresh_var(false);
                 let id = self.new_slot(key, ret);
                 self.run_pass(id, true)?;
+                if self.v1 {
+                    self.t.mark_stored(ret);
+                }
                 Ok((id, ret))
             }
         }
@@ -775,7 +799,7 @@ impl<'p> Checker<'p> {
         let t = self.t.shallow(ty);
         if self.t.is_numeric_var(t) {
             self.t.default_numeric(t);
-            return Ok(Some(Ty::INT));
+            return Ok(Some(self.t.shallow(t)));
         }
         if self.t.unbound_var(t).is_some() {
             if cx.soft {
@@ -815,14 +839,20 @@ impl<'p> Checker<'p> {
 
     pub(crate) fn mismatch(&self, span: Span, m: Mismatch, ctx: &str) -> Diag {
         match m {
-            Mismatch::Types(a, b) => Diag::new(
-                span,
-                format!(
-                    "{ctx}: expected {} but found {}",
-                    self.t.display(a),
-                    self.t.display(b)
-                ),
-            ),
+            Mismatch::Types(a, b) => {
+                let d = Diag::new(
+                    span,
+                    format!(
+                        "{ctx}: expected {} but found {}",
+                        self.shown(a),
+                        self.shown(b)
+                    ),
+                );
+                match self.conversion_help(a, b) {
+                    Some(h) => d.help(h),
+                    None => d,
+                }
+            }
             Mismatch::Numeric(t) => Diag::new(
                 span,
                 format!("{ctx}: a number cannot be {}", self.t.display(t)),
@@ -831,6 +861,40 @@ impl<'p> Checker<'p> {
                 span,
                 format!("{ctx}: this would create an infinitely nested type"),
             ),
+        }
+    }
+
+    /// An index, count or position: an `int`, or in v1 any integer type that `int` holds.
+    pub(crate) fn int_operand(&mut self, e: TExpr, ctx: &str) -> Result<TExpr> {
+        if self.v1 {
+            return self.coerce_to(Ty::INT, e, ctx);
+        }
+        self.unify_at(Ty::INT, e.ty, e.span, ctx)?;
+        Ok(e)
+    }
+
+    /// How to turn a `got` number into a `want` one, when both are numbers: only conversions that
+    /// lose no value are implicit.
+    pub(crate) fn conversion_help(&self, want: Ty, got: Ty) -> Option<String> {
+        let number = |t| self.t.num_info(t).is_some() || self.t.is_numeric_var(t);
+        if !(number(want) && number(got)) {
+            return None;
+        }
+        let w = self.t.display(want);
+        Some(if self.is_float(want) {
+            format!("convert it with `{w}(x)`, which rounds to the nearest {w}")
+        } else {
+            format!("convert it with `{w}(x)`, which is checked at run time, or declare the variable with a type: `x:{w}=...`")
+        })
+    }
+
+    /// A type as an error shows it: a stored literal that met a fixed-width type is an `int`
+    /// (v0's errors still say `number` for a literal not yet decided).
+    pub(crate) fn shown(&self, t: Ty) -> String {
+        if self.t.is_stored_var(t) && !self.t.is_float_var(t) {
+            "int".into()
+        } else {
+            self.t.display(t)
         }
     }
 
@@ -843,6 +907,10 @@ impl<'p> Checker<'p> {
     }
 
     fn declare_local(&mut self, cx: &mut Cx, name: &str, ty: Ty) -> LocalId {
+        if self.v1 {
+            // `s=0` makes an `int` (or `float`), whatever `s` later meets
+            self.t.mark_stored(ty);
+        }
         let id = cx.locals.len() as LocalId;
         cx.locals.push((name.to_string(), ty));
         if name != "_" {
@@ -857,13 +925,123 @@ impl<'p> Checker<'p> {
         id
     }
 
-    fn is_float(&self, t: Ty) -> bool {
-        self.t.shallow(t) == Ty::FLOAT
+    /// A float type, or a float literal's variable.
+    pub(crate) fn is_float(&self, t: Ty) -> bool {
+        let s = self.t.shallow(t);
+        self.t.num_info(s).is_some_and(|i| i.float) || self.t.is_float_var(s)
     }
 
-    fn is_intlike(&self, t: Ty) -> bool {
+    /// An integer type, or an integer literal's variable.
+    pub(crate) fn is_intlike(&self, t: Ty) -> bool {
         let s = self.t.shallow(t);
-        s == Ty::INT || self.t.is_numeric_var(s)
+        self.t.num_info(s).is_some_and(|i| !i.float)
+            || self.t.is_numeric_var(s) && !self.t.is_float_var(s)
+    }
+
+    /// v1: `e` converted to the number type `to` when that loses no value (a narrower integer to a
+    /// wider one, an integer to a float, `f32` to `float`); otherwise `e` back unchanged.
+    pub(crate) fn widen(&mut self, e: TExpr, to: Ty) -> std::result::Result<TExpr, TExpr> {
+        let (from, to) = (self.t.shallow(e.ty), self.t.shallow(to));
+        if from == to {
+            return Ok(e);
+        }
+        match (self.t.num_info(from), self.t.num_info(to)) {
+            (Some(f), Some(t)) if self.v1 && f.fits_in(t) => {
+                let span = e.span;
+                Ok(if to == Ty::FLOAT {
+                    self.mk(Ty::FLOAT, span, TExprKind::ToFloat(Box::new(e)))
+                } else {
+                    self.mk(to, span, TExprKind::Convert(Box::new(e), None))
+                })
+            }
+            _ => Err(e),
+        }
+    }
+
+    fn widen_or_keep(&mut self, e: TExpr, to: Ty) -> TExpr {
+        self.widen(e, to).unwrap_or_else(|e| e)
+    }
+
+    /// v1: the number type that holds the values of both `a` and `b`, binding literal variables
+    /// on the way (`u8` and a literal give `u8`; a float literal and an integer give `float`, as
+    /// in v0). None when neither type holds the other (`i8` and `u8`).
+    fn num_join(&mut self, a: Ty, b: Ty) -> Option<Ty> {
+        let (a, b) = (self.t.shallow(a), self.t.shallow(b));
+        if a == b {
+            return Some(a);
+        }
+        match (self.t.num_info(a), self.t.num_info(b)) {
+            (Some(x), Some(y)) => {
+                if x.fits_in(y) {
+                    Some(b)
+                } else if y.fits_in(x) {
+                    Some(a)
+                } else {
+                    None
+                }
+            }
+            (None, Some(y)) => self.join_var(a, b, y.float),
+            (Some(x), None) => self.join_var(b, a, x.float),
+            (None, None) => self.t.unify(a, b).ok().map(|_| self.t.shallow(a)),
+        }
+    }
+
+    fn join_var(&mut self, var: Ty, ty: Ty, ty_float: bool) -> Option<Ty> {
+        let float_var = self.t.is_float_var(var);
+        if self.t.is_stored_var(var) || float_var && !ty_float {
+            // a stored literal is an `int` or `float` (and a float literal meeting an integer is
+            // a `float`), then joins like one: `s+b` with a `u8` `b` is an `int`
+            let d = if float_var || ty_float {
+                Ty::FLOAT
+            } else {
+                Ty::INT
+            };
+            self.t.unify(var, d).ok()?;
+            return self.num_join(d, ty);
+        }
+        self.t.unify(var, ty).ok()?;
+        Some(ty)
+    }
+
+    /// v1: the type a sum of `t` values is kept in. Integers narrower than 64 bits sum as `int`
+    /// (as in numpy and Julia), so a sum of bytes does not overflow at 255.
+    pub(crate) fn accumulator(&self, t: Ty) -> Ty {
+        match self.t.num_info(t) {
+            Some(i) if self.v1 && !i.float && i.bits < 64 => Ty::INT,
+            _ => t,
+        }
+    }
+
+    fn mix_error(&self, a: Ty, b: Ty, span: Span, ctx: &str) -> Diag {
+        let int = self.t.num_info(Ty::INT).expect("int");
+        let fit_int = |t| {
+            self.t
+                .num_info(t)
+                .is_some_and(|i| !i.float && i.fits_in(int))
+        };
+        let (fa, fb) = (self.is_float(a), self.is_float(b));
+        let help = if fa != fb {
+            // an integer and a float type: the integer needs rounding to become that float
+            let (f, i) = if fa { (a, b) } else { (b, a) };
+            let (f, i) = (self.t.display(f), self.t.display(i));
+            if f == "float" {
+                format!("convert the {i} with `float(x)`, which rounds to the nearest float")
+            } else {
+                format!("convert the {i} with `{f}(x)`, which rounds to the nearest {f}, or both with `float(x)`")
+            }
+        } else if fit_int(a) && fit_int(b) {
+            let (a, b) = (self.t.display(a), self.t.display(b));
+            format!("convert both with `int(x)`, or one to the other's type with `{a}(x)` or `{b}(x)` (checked at run time)")
+        } else {
+            let (a, b) = (self.t.display(a), self.t.display(b));
+            format!("convert one side to the other's type with `{a}(x)` or `{b}(x)` (checked at run time)")
+        };
+        let (a, b) = (self.t.display(a), self.t.display(b));
+        Diag::new(
+            span,
+            format!("{ctx} mixes {a} and {b}, and neither type holds every value of the other"),
+        )
+        .help(help)
     }
 
     fn is_numberish(&self, t: Ty) -> bool {
@@ -878,6 +1056,13 @@ impl<'p> Checker<'p> {
         span: Span,
         ctx: &str,
     ) -> Result<(TExpr, TExpr)> {
+        if self.v1 && self.is_numberish(a.ty) && self.is_numberish(b.ty) {
+            // different number types meet at the one that holds both
+            let Some(j) = self.num_join(a.ty, b.ty) else {
+                return Err(self.mix_error(a.ty, b.ty, span, ctx));
+            };
+            return Ok((self.widen_or_keep(a, j), self.widen_or_keep(b, j)));
+        }
         if self.is_numberish(a.ty)
             && self.is_numberish(b.ty)
             && (self.is_float(a.ty) || self.is_float(b.ty))
@@ -935,18 +1120,34 @@ impl<'p> Checker<'p> {
         let value = if self.is_float(ok) && self.t.shallow(value.ty) == Ty::INT {
             self.promote_float(value)
         } else {
-            value
+            self.widen_or_keep(value, ok)
         };
         let span = value.span;
         self.unify_at(ok, value.ty, span, ctx)?;
         Ok(self.mk(rty, span, TExprKind::MakeOk(Box::new(value))))
     }
 
-    /// Coerce `value` to the type of an existing slot (`int` → `float` is implicit).
+    /// Coerce `value` to the type of an existing slot (`int` → `float` is implicit, and in v1
+    /// every conversion that loses no value).
     fn coerce_to(&mut self, target: Ty, value: TExpr, ctx: &str) -> Result<TExpr> {
+        if self.v1 && self.t.is_stored_var(target) {
+            if let Some(i) = self.t.num_info(value.ty) {
+                // `k=7;k=b` with a `u8` `b`: `k` is an `int` (or a `float`), and `b` widens
+                let d = if i.float || self.t.is_float_var(target) {
+                    Ty::FLOAT
+                } else {
+                    Ty::INT
+                };
+                self.t.unify(target, d).ok();
+            }
+        }
         if self.is_float(target) && self.t.shallow(value.ty) == Ty::INT {
             return Ok(self.promote_float(value));
         }
+        let value = match self.widen(value, target) {
+            Ok(v) if self.t.num_info(target).is_some() => return Ok(v),
+            Ok(v) | Err(v) => v,
+        };
         if self.liftable(value.ty, target) {
             return self.lift_ok(value, target, ctx);
         }
@@ -967,6 +1168,7 @@ impl<'p> Checker<'p> {
             TyKind::Bool => Ok(te),
             TyKind::Int
             | TyKind::Float
+            | TyKind::Num(_)
             | TyKind::Str
             | TyKind::List(_)
             | TyKind::Map(..)
@@ -1103,7 +1305,7 @@ impl<'p> Checker<'p> {
                     let sp = s.span;
                     let list = self.mk(ty, sp, TExprKind::Local(tmp));
                     let len = self.mk(Ty::INT, sp, TExprKind::Builtin(Builtin::Len, vec![list]));
-                    let want = self.mk(Ty::INT, sp, TExprKind::Int(n as i64));
+                    let want = self.mk(Ty::INT, sp, TExprKind::Int(n as i128));
                     let cond = self.mk(
                         Ty::BOOL,
                         sp,
@@ -1122,7 +1324,7 @@ impl<'p> Checker<'p> {
                 for (i, ((name, span), ity)) in targets.iter().zip(items).enumerate() {
                     let base = Box::new(self.mk(ty, *span, TExprKind::Local(tmp)));
                     let get = if is_list {
-                        let idx = Box::new(self.mk(Ty::INT, *span, TExprKind::Int(i as i64)));
+                        let idx = Box::new(self.mk(Ty::INT, *span, TExprKind::Int(i as i128)));
                         self.mk(ity, *span, TExprKind::Index(base, idx))
                     } else {
                         self.mk(ity, *span, TExprKind::TupleGet(base, i as u32))
@@ -1263,6 +1465,9 @@ impl<'p> Checker<'p> {
                 ));
             } else {
                 self.check_storable(v.ty, span)?;
+                if self.v1 {
+                    self.t.mark_stored(v.ty);
+                }
                 let g = self.globals.len() as GlobalId;
                 self.globals.push((name.to_string(), v.ty));
                 self.global_ids.insert(name.to_string(), g);
@@ -1319,10 +1524,14 @@ impl<'p> Checker<'p> {
         if self.t.unbound_var(pt).is_some() && !self.t.is_numeric_var(pt) {
             // a new map entry (or an element of a list not yet typed) takes the type of what is
             // combined with it: `m[k]+=1` makes the values ints, `m[k]+="x"` strings
-            let target = if op == BinOp::Div { Ty::FLOAT } else { v.ty };
+            let target = if op == BinOp::Div {
+                Ty::FLOAT
+            } else {
+                self.accumulator(v.ty)
+            };
             self.unify_at(place.ty, target, span, "compound assignment")?;
         }
-        if self.t.is_numeric_var(pt) && (op == BinOp::Div || self.t.shallow(v.ty) == Ty::FLOAT) {
+        if self.t.is_numeric_var(pt) && (op == BinOp::Div || self.is_float(v.ty)) {
             // an integer literal meeting a float becomes one: `t=0;t+=1.5` makes `t` a float
             self.t.unify(place.ty, Ty::FLOAT).ok();
         }
@@ -1340,6 +1549,32 @@ impl<'p> Checker<'p> {
             BinOp::Div if self.is_intlike(pty) => {
                 Err(Diag::new(span, "`/=` on an int would produce a float")
                     .help("use `//=` for integer division"))
+            }
+            _ if self.v1 && self.is_numberish(pty) && self.is_numberish(vt) => {
+                // the place keeps its type: the value must fit in it (a literal adapts)
+                let v = match self.widen(v, pty) {
+                    Ok(v) => return Ok(v),
+                    Err(v) => v,
+                };
+                if self.t.is_float_var(pty) && self.t.num_info(vt).is_some_and(|i| !i.float) {
+                    // `t=0.0;t+=n`: v0 makes t a float
+                    self.t.unify(pty, Ty::FLOAT).ok();
+                    return Ok(self.widen_or_keep(v, Ty::FLOAT));
+                }
+                let var = self.t.unbound_var(pty).is_some() || self.t.unbound_var(vt).is_some();
+                if var && self.t.unify(pty, vt).is_ok() {
+                    return Ok(v);
+                }
+                let (p, x) = (self.t.display(pty), self.t.display(vt));
+                if self.is_intlike(pty) && self.is_float(vt) {
+                    return Err(
+                        Diag::new(span, format!("this {p} variable cannot take a float")).help(
+                            "start it as a float, e.g. `x=0.0`, or convert the value: `int(v)`",
+                        ),
+                    );
+                }
+                Err(Diag::new(span, format!("this {p} cannot take a {x} value"))
+                    .help(format!("convert the value with `{p}(...)` (checked at run time), or make the variable a wider type")))
             }
             _ if self.is_numberish(pty) && self.is_numberish(vt) => {
                 if self.is_float(pty) {
@@ -1456,7 +1691,7 @@ impl<'p> Checker<'p> {
                 };
                 match self.t.kind(bty).clone() {
                     TyKind::List(elem) => {
-                        self.unify_at(Ty::INT, i.ty, i.span, "list index")?;
+                        let i = self.int_operand(i, "list index")?;
                         Ok(TPlace {
                             ty: elem,
                             kind: TPlaceKind::Index(Box::new(base), Box::new(i)),
@@ -1497,8 +1732,7 @@ impl<'p> Checker<'p> {
                 let mut a = Vec::new();
                 for x in args {
                     let te = self.expr(cx, x)?;
-                    self.unify_at(Ty::INT, te.ty, te.span, "range bound")?;
-                    a.push(te);
+                    a.push(self.int_operand(te, "range bound")?);
                 }
                 let var = self.loop_var(cx, &vars[0], Ty::INT)?;
                 let mut it = a.into_iter();
@@ -1730,6 +1964,22 @@ impl<'p> Checker<'p> {
     }
 
     fn join_types(&mut self, blocks: &[&mut TBlock]) -> Option<Ty> {
+        if self.v1 {
+            // numbers of different types meet at the type that holds them all
+            let tys: Vec<Ty> = blocks
+                .iter()
+                .filter_map(|b| b.value.as_ref().map(|v| self.t.shallow(v.ty)))
+                .filter(|&t| t != Ty::NEVER)
+                .collect();
+            if tys.len() > 1 && tys.iter().all(|&t| self.is_numberish(t)) {
+                let mut j = tys[0];
+                for &t in &tys[1..] {
+                    j = self.num_join(j, t)?;
+                }
+                // a block whose value is narrower is converted when it is stored (as in C)
+                return Some(j);
+            }
+        }
         let mut ty: Option<Ty> = None;
         let mut any_float = false;
         let mut all_numeric = true;
@@ -1811,7 +2061,11 @@ impl<'p> Checker<'p> {
                 }
             }
             Pattern::Int(v, span) => {
-                self.unify_at(ty, Ty::INT, *span, "pattern")?;
+                // v1: the literal takes the integer type it is matched against
+                if !(self.v1 && self.t.num_info(ty).is_some_and(|i| !i.float)) {
+                    self.unify_at(ty, Ty::INT, *span, "pattern")?;
+                }
+                lit_fits(&self.t, *v, ty, *span)?;
                 TPat::Int(*v)
             }
             Pattern::Str(v, span) => {
@@ -1993,7 +2247,15 @@ impl<'p> Checker<'p> {
                 let ty = self.t.fresh_var(true);
                 Ok(self.mk(ty, span, TExprKind::Int(*n)))
             }
-            ExprKind::Float(f) => Ok(self.mk(Ty::FLOAT, span, TExprKind::Float(*f))),
+            ExprKind::Float(f) => {
+                // v1: a float literal takes the float type it meets (`x:f32=0.5`)
+                let ty = if self.v1 {
+                    self.t.fresh_float_var()
+                } else {
+                    Ty::FLOAT
+                };
+                Ok(self.mk(ty, span, TExprKind::Float(*f)))
+            }
             ExprKind::Bool(b) => Ok(self.mk(Ty::BOOL, span, TExprKind::Bool(*b))),
             ExprKind::Str(pieces) => self.string(cx, pieces, span),
             ExprKind::Name(n) => self.name(cx, n, span),
@@ -2070,6 +2332,11 @@ impl<'p> Checker<'p> {
                         format!("cannot negate {}", self.t.display(ty)),
                     ));
                 }
+                if self.t.num_info(v.ty).is_some_and(|i| !i.signed) {
+                    let ty = self.t.display(v.ty);
+                    return Err(Diag::new(span, format!("{ty} has no negative values"))
+                        .help("to wrap around, subtract from zero with `0-%x`; to get a negative number, convert first: `int(x)`"));
+                }
                 Ok(self.mk(v.ty, span, TExprKind::Unary(UnOp::Neg, Box::new(v))))
             }
             ExprKind::Binary(op, a, b) => self.binary(cx, *op, a, b, span),
@@ -2138,12 +2405,12 @@ impl<'p> Checker<'p> {
                 match self.t.kind(bty).clone() {
                     TyKind::List(elem) => {
                         let i = self.expr(cx, idx)?;
-                        self.unify_at(Ty::INT, i.ty, i.span, "list index")?;
+                        let i = self.int_operand(i, "list index")?;
                         Ok(self.mk(elem, span, TExprKind::Index(Box::new(b), Box::new(i))))
                     }
                     TyKind::Str => {
                         let i = self.expr(cx, idx)?;
-                        self.unify_at(Ty::INT, i.ty, i.span, "string index")?;
+                        let i = self.int_operand(i, "string index")?;
                         Ok(self.mk(Ty::STR, span, TExprKind::Index(Box::new(b), Box::new(i))))
                     }
                     TyKind::Map(k, v) => {
@@ -2158,7 +2425,7 @@ impl<'p> Checker<'p> {
                                 "tuple index must be a literal number",
                             ));
                         };
-                        let n = if n < 0 { n + items.len() as i64 } else { n };
+                        let n = if n < 0 { n + items.len() as i128 } else { n };
                         if n < 0 || n as usize >= items.len() {
                             return Err(Diag::new(
                                 idx.span,
@@ -2194,7 +2461,7 @@ impl<'p> Checker<'p> {
                         match x {
                             Some(x) => {
                                 let v = c.expr(cx, x)?;
-                                c.unify_at(Ty::INT, v.ty, v.span, "slice bound")?;
+                                let v = c.int_operand(v, "slice bound")?;
                                 Ok(Some(Box::new(v)))
                             }
                             None => Ok(None),
@@ -2266,17 +2533,23 @@ impl<'p> Checker<'p> {
     /// `write(p,s)`, `xs[i]`, `m[k]`, `s[i]`).
     fn fallible_value(&mut self, cx: &mut Cx, e: &'p Expr, op: &str) -> Result<TExpr> {
         let v = self.expr(cx, e)?;
-        let recoverable = matches!(
-            v.kind,
+        let recoverable = match &v.kind {
             TExprKind::Builtin(
                 Builtin::ToInt
-                    | Builtin::ParseIntBase
-                    | Builtin::ToFloatB
-                    | Builtin::ReadFile
-                    | Builtin::WriteFile,
+                | Builtin::ParseIntBase
+                | Builtin::ToFloatB
+                | Builtin::ReadFile
+                | Builtin::WriteFile,
                 _,
-            ) | TExprKind::Index(..)
-        );
+            )
+            | TExprKind::Index(..) => true,
+            TExprKind::Convert(x, _) => {
+                let from = self.t.shallow(x.ty);
+                let (fi, ti) = (self.t.num_info(from), self.t.num_info(v.ty));
+                from == Ty::STR || matches!((fi, ti), (Some(f), Some(t)) if !f.fits_in(t))
+            }
+            _ => false,
+        };
         if recoverable {
             let rty = self.t.result(v.ty, Ty::STR);
             let span = v.span;
@@ -2288,7 +2561,11 @@ impl<'p> Checker<'p> {
                 e.span,
                 format!("`{op}` needs something that can fail, but this is {}", self.t.display(ty)),
             )
-            .help("`?` and `??` apply to results (`T!E`), to `int` `float` `read` `write`, and to `xs[i]` `m[k]`"));
+            .help(if self.v1 {
+                "`?` and `??` apply to results (`T!E`), to `int` `float` `read` `write`, to conversions that can fail such as `u8(x)`, and to `xs[i]` `m[k]`"
+            } else {
+                "`?` and `??` apply to results (`T!E`), to `int` `float` `read` `write`, and to `xs[i]` `m[k]`"
+            }));
         }
         Ok(v)
     }
@@ -2304,6 +2581,28 @@ impl<'p> Checker<'p> {
 
     /// Unify the types of a list of expressions (promoting ints to float if any item is a float).
     fn unify_all(&mut self, items: &mut [TExpr], ctx: &str) -> Result<Ty> {
+        if self.v1 && items.iter().all(|i| self.is_numberish(i.ty)) {
+            // the number type that holds every item
+            let mut j = items[0].ty;
+            for it in items.iter().skip(1) {
+                j = match self.num_join(j, it.ty) {
+                    Some(t) => t,
+                    None => return Err(self.mix_error(j, it.ty, it.span, ctx)),
+                };
+            }
+            for it in items.iter_mut() {
+                let e = std::mem::replace(
+                    it,
+                    TExpr {
+                        ty: Ty::UNIT,
+                        span: Span::default(),
+                        kind: TExprKind::Unit,
+                    },
+                );
+                *it = self.widen_or_keep(e, j);
+            }
+            return Ok(j);
+        }
         let any_float = items.iter().any(|i| self.is_float(i.ty));
         if any_float && items.iter().all(|i| self.is_numberish(i.ty)) {
             for it in items.iter_mut() {
@@ -2544,6 +2843,27 @@ impl<'p> Checker<'p> {
                 }
                 Ok(bin(self, Ty::BOOL, x, y))
             }
+            BitAnd | BitOr | BitXor | Shl | Shr | WAdd | WSub | WMul | WShl if self.v1 => {
+                let sym = op.symbol();
+                for v in [&x, &y] {
+                    if !self.is_intlike(v.ty) {
+                        let t = need!(self, cx, v.ty, v.span);
+                        return Err(Diag::new(
+                            v.span,
+                            format!("`{sym}` needs integers, not {}", self.t.display(t)),
+                        ));
+                    }
+                }
+                if matches!(op, Shl | Shr | WShl) {
+                    // the result has the left side's type; the count is any integer
+                    self.t.default_numeric(y.ty);
+                    let ty = x.ty;
+                    return Ok(bin(self, ty, x, y));
+                }
+                let (x, y) = self.promote(x, y, span, &format!("`{sym}`"))?;
+                let ty = x.ty;
+                Ok(bin(self, ty, x, y))
+            }
             BitAnd | BitOr | BitXor | Shl | Shr | WAdd | WSub | WMul | WShl => {
                 self.unify_at(Ty::INT, x.ty, x.span, &format!("`{}`", op.symbol()))?;
                 self.unify_at(Ty::INT, y.ty, y.span, &format!("`{}`", op.symbol()))?;
@@ -2551,6 +2871,16 @@ impl<'p> Checker<'p> {
             }
             Add | Sub | Mul | Div | FloorDiv | Mod | Pow => {
                 let (xt, yt) = (self.t.shallow(x.ty), self.t.shallow(y.ty));
+                if self.v1 && self.is_numberish(xt) && self.is_numberish(yt) {
+                    let (x, y) = self.promote(x, y, span, &format!("`{}`", op.symbol()))?;
+                    // `/` on integers gives a float; on a float type, that type
+                    if op == Div && !self.is_float(x.ty) {
+                        let (x, y) = (self.promote_float(x), self.promote_float(y));
+                        return Ok(bin(self, Ty::FLOAT, x, y));
+                    }
+                    let ty = x.ty;
+                    return Ok(bin(self, ty, x, y));
+                }
                 if self.is_numberish(xt) && self.is_numberish(yt) {
                     if op == Div {
                         let (x, y) = (self.promote_float(x), self.promote_float(y));
@@ -2571,10 +2901,12 @@ impl<'p> Checker<'p> {
                     }
                     (Mul, TyKind::Str | TyKind::List(_), _) if self.is_intlike(yt) => {
                         self.t.default_numeric(yt);
+                        let y = self.int_operand(y, "repetition count")?;
                         Ok(bin(self, xt, x, y))
                     }
                     (Mul, _, TyKind::Str | TyKind::List(_)) if self.is_intlike(xt) => {
                         self.t.default_numeric(xt);
+                        let x = self.int_operand(x, "repetition count")?;
                         // Preserve source operand order for side effects.
                         Ok(bin(self, yt, x, y))
                     }
@@ -2851,10 +3183,22 @@ impl<'p> Checker<'p> {
         if self.v1 {
             self.check_refs(cx, name, &targs)?;
         }
-        // annotated float parameters accept ints
+        // annotated float parameters accept ints (and in v1, every value that converts without
+        // loss)
         let def = self.fns[name];
         let mut out = Vec::new();
         for (p, a) in def.params.iter().zip(targs) {
+            if self.v1 {
+                let a = match &p.ty {
+                    Some(pt) => {
+                        let want = self.type_expr(pt)?;
+                        self.widen_or_keep(a, want)
+                    }
+                    None => a,
+                };
+                out.push(a);
+                continue;
+            }
             let int_arg = self.t.shallow(a.ty) == Ty::INT;
             if let Some(pt) = p.ty.as_ref().filter(|_| int_arg) {
                 let want = self.type_expr(pt)?;
@@ -3031,7 +3375,10 @@ impl<'p> Checker<'p> {
             }
         }
         let mut fns = Vec::new();
-        let mut zonker = Zonk { t: &mut self.t };
+        let mut zonker = Zonk {
+            t: &mut self.t,
+            errs: Vec::new(),
+        };
         for slot in self.slots.iter_mut() {
             let mut f = slot
                 .tfn
@@ -3040,6 +3387,13 @@ impl<'p> Checker<'p> {
             zonker.tfn(&mut f);
             fns.push(f);
         }
+        if let Some(e) = zonker.errs.into_iter().min_by_key(|d| d.span.lo) {
+            return Err(e);
+        }
+        let mut zonker = Zonk {
+            t: &mut self.t,
+            errs: Vec::new(),
+        };
         let globals: Vec<(String, Ty)> = self
             .globals
             .iter()
@@ -3079,6 +3433,31 @@ impl<'p> Checker<'p> {
 /// v1: `&g` hands a top-level variable to a function to change. Functions can also read top-level
 /// variables, so the function must not read `g` itself, directly or through anything it calls:
 /// it would see `g` half-changed.
+/// Whether the integer literal `n` fits the number type `ty` it got.
+pub(crate) fn lit_fits(t: &TypeTable, n: i128, ty: Ty, span: Span) -> Result<()> {
+    let Some(info) = t.num_info(ty).filter(|i| !i.float) else {
+        return Ok(());
+    };
+    let (lo, hi) = info.range();
+    if (lo..=hi).contains(&n) {
+        return Ok(());
+    }
+    let name = t.display(ty);
+    let d = Diag::new(span, format!("{n} does not fit in {name} ({lo} to {hi})"));
+    Err(if n < 0 && !info.signed {
+        d.help(format!(
+            "{name} has no negative values; to wrap around, write `0-%{}`",
+            -n
+        ))
+    } else if ty == Ty::INT {
+        d.help("int is 64-bit; v1's u64 holds values up to 18446744073709551615")
+    } else {
+        d.help(format!(
+            "a literal takes the type of the value it meets; make that value wider, e.g. `int(x)`, or declare a wider type than {name}"
+        ))
+    })
+}
+
 fn check_global_refs(fns: &[TFn], globals: &[(String, Ty)]) -> Result<()> {
     let n = fns.len();
     let mut direct: Vec<HashSet<GlobalId>> = vec![HashSet::new(); n];
@@ -3146,6 +3525,8 @@ fn source_name(mangled: &str) -> &str {
 /// Replaces every type in a function with its fully resolved form.
 struct Zonk<'a> {
     t: &'a mut TypeTable,
+    /// Integer literals that do not fit the type they got.
+    errs: Vec<Diag>,
 }
 
 impl Zonk<'_> {
@@ -3248,6 +3629,11 @@ impl Zonk<'_> {
     fn expr(&mut self, e: &mut TExpr) {
         e.ty = self.ty(e.ty);
         match &mut e.kind {
+            TExprKind::Int(n) => {
+                if let Err(d) = lit_fits(self.t, *n, e.ty, e.span) {
+                    self.errs.push(d);
+                }
+            }
             TExprKind::Interp(parts) => {
                 for p in parts {
                     if let TInterp::Val(v, _) = p {
@@ -3272,7 +3658,12 @@ impl Zonk<'_> {
             | TExprKind::TupleGet(b, _)
             | TExprKind::Unary(_, b)
             | TExprKind::ToFloat(b)
+            | TExprKind::Convert(b, None)
             | TExprKind::Truthy(b) => self.expr(b),
+            TExprKind::Convert(a, Some(b)) => {
+                self.expr(a);
+                self.expr(b);
+            }
             TExprKind::Binary(_, a, b)
             | TExprKind::And(a, b)
             | TExprKind::Or(a, b)

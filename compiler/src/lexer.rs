@@ -6,7 +6,8 @@ use crate::diag::{Diag, Result, Span};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tok {
-    Int(i64),
+    /// Up to `u64::MAX`; whether it fits the type it gets is checked with the types.
+    Int(i128),
     Float(f64),
     Str(Vec<StrPart>),
     Ident(String),
@@ -380,8 +381,10 @@ impl<'a> Lexer<'a> {
                 .chars()
                 .filter(|&c| c != '_')
                 .collect();
-            let value = i64::from_str_radix(&digits, radix)
-                .map_err(|_| self.err(lo, self.pos, "invalid or too large integer literal"))?;
+            let value = i128::from_str_radix(&digits, radix)
+                .ok()
+                .filter(|&v| v <= u64::MAX as i128)
+                .ok_or_else(|| self.err(lo, self.pos, "invalid or too large integer literal"))?;
             self.push(Tok::Int(value), lo);
             return Ok(());
         }
@@ -416,9 +419,11 @@ impl<'a> Lexer<'a> {
                 .map_err(|_| self.err(lo, self.pos, "invalid float literal"))?;
             self.push(Tok::Float(value), lo);
         } else {
-            let value: i64 = text
+            let value: i128 = text
                 .parse()
-                .map_err(|_| self.err(lo, self.pos, "integer literal does not fit in 64 bits"))?;
+                .ok()
+                .filter(|&v: &i128| v <= u64::MAX as i128)
+                .ok_or_else(|| self.err(lo, self.pos, "integer literal does not fit in 64 bits"))?;
             self.push(Tok::Int(value), lo);
         }
         Ok(())
