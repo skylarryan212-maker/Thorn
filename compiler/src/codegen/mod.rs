@@ -1425,13 +1425,16 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 )
             }
             TPlaceKind::Index(base, idx) => {
-                let (addr, value) = self.place_access(fx, base, read);
-                // Check an enclosing subscript before running effects in the next one. The path
-                // contains saved keys, not interior pointers that the next expression could move.
-                if indexed_place(base) && !is_pure(idx) {
-                    let prior = value.as_deref().unwrap_or(&addr);
+                // Check an enclosing subscript before running effects in the next one.
+                // The check must not create a missing map slot: the next key can exit before
+                // the store. Keep saved keys, not interior pointers into movable containers.
+                let check_prefix = indexed_place(base) && !is_pure(idx);
+                let (addr, value) = self.place_access(fx, base, read || check_prefix);
+                if check_prefix {
+                    let prior = value.as_deref().expect("prefix check needs a read path");
                     fx.line(&format!("(void)({prior});"));
                 }
+                let value = if read { value } else { None };
                 let i = self.owned_tmp(fx, idx);
                 let k = self.key(base.ty);
                 match self.kind(base.ty) {
