@@ -22,3 +22,12 @@ twice(rs)=
 print(twice(xs)??-1,twice([Ok(21)])??-1)
 ys=[]
 print(ys[0]??0)
+# whether `late[0]` holds a result is known only after the pushes below; the checker waits for it
+late=[]
+if len(late)>0:
+ match late[0]:
+  Ok(c):print(c+1)
+  Err(e):print(e)
+late.push(Ok(1))
+late.push(Err("bad"))
+print(late[0]??9,late[1]??9)
