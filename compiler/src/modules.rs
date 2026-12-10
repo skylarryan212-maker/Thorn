@@ -461,7 +461,7 @@ impl Rewriter<'_> {
                                 target.span,
                                 format!("`{name}` is a value of module `{}`, and a module's values are constants", self.aliases[a.as_str()]),
                             )
-                            .help("keep the value in a variable of this file, or add a function to the module that returns the new value"));
+                            .help(format!("copy it into a variable of this file and change the copy: `x={a}.{name}`")));
                         }
                     }
                 }

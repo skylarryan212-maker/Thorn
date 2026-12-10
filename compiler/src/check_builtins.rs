@@ -89,7 +89,20 @@ pub const BUILTIN_NAMES: &[&str] = &[
 ];
 
 /// What Thorn calls the things an author who knows Python is likely to reach for.
-pub(crate) fn python_alias(name: &str) -> Option<String> {
+pub(crate) fn python_alias(name: &str, v1: bool) -> Option<String> {
+    if v1 {
+        // the spellings of results in other languages
+        let thorn = match name {
+            "unwrap" | "expect" | "get_or_throw" => "`x?`, which passes the error up, or `x??d`, which falls back to `d`",
+            "unwrap_or" | "unwrap_or_default" | "unwrap_or_else" | "or_else" | "getOrElse" => "`x??d`",
+            "is_ok" | "is_err" | "is_some" | "is_none" => "a `match` with `Ok(v)` and `Err(e)` arms, or `x??d`",
+            "Some" => "`Ok(v)` in a function that returns a result, `T!str`; `m[k]` and `xs[i]` already fail as results under `?`, `??` and `match`",
+            _ => "",
+        };
+        if !thorn.is_empty() {
+            return Some(format!("Thorn writes this as {thorn}"));
+        }
+    }
     let thorn = match name {
         "append" => "`xs.push(x)`",
         "extend" => "`xs+=ys`",
@@ -113,7 +126,9 @@ pub(crate) fn python_alias(name: &str) -> Option<String> {
         "tuple" => "a tuple literal `(a,b)`",
         "math" => "the math functions directly: `sqrt(x)`, `floor(x)`, `pi`",
         "heapq" | "heapify" => "`h.heappush(x)` and `h.heappop` on a list",
-        "None" | "null" | "nil" => "an enum with an empty variant: `type Opt=Some(v)|Nothing`",
+        "None" | "null" | "nil" | "Some" => {
+            "an enum with an empty variant: `type Opt=Some(v)|Nothing`"
+        }
         "True" | "False" => "`true` / `false`",
         "and" | "or" | "not" => "`&&`, `||` and `!`",
         _ => return None,

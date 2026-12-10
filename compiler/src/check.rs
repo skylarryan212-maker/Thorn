@@ -1704,10 +1704,14 @@ impl<'p> Checker<'p> {
                 self.unify_at(pty, vt, span, "`+=` on a list")?;
                 Ok(v)
             }
-            BinOp::Div if self.is_intlike(pty) => {
-                Err(Diag::new(span, "`/=` on an int would produce a float")
-                    .help("use `//=` for integer division"))
-            }
+            BinOp::Div if self.is_intlike(pty) => Err(Diag::new(
+                span,
+                format!(
+                    "`/=` makes a float, which this {} variable cannot hold",
+                    self.shown(pty)
+                ),
+            )
+            .help("use `//=` for integer division")),
             _ if self.v1 && self.is_numberish(pty) && self.is_numberish(vt) => {
                 // the place keeps its type: the value must fit in it (a literal adapts)
                 let v = match self.widen(v, pty) {
@@ -1723,7 +1727,7 @@ impl<'p> Checker<'p> {
                 if var && self.t.unify(pty, vt).is_ok() {
                     return Ok(v);
                 }
-                let (p, x) = (self.t.display(pty), self.t.display(vt));
+                let (p, x) = (self.t.display(pty), self.shown(vt));
                 if self.is_intlike(pty) && self.is_float(vt) {
                     return Err(
                         Diag::new(span, format!("this {p} variable cannot take a float")).help(
@@ -1731,7 +1735,12 @@ impl<'p> Checker<'p> {
                         ),
                     );
                 }
-                Err(Diag::new(span, format!("this {p} cannot take a {x} value"))
+                let a = if x.starts_with(['i', 'a', 'e', 'o']) {
+                    "an"
+                } else {
+                    "a"
+                };
+                Err(Diag::new(span, format!("this {p} cannot take {a} {x} value"))
                     .help(format!("convert the value with `{p}(...)` (checked at run time), or make the variable a wider type")))
             }
             _ if self.is_numberish(pty) && self.is_numberish(vt) => {
@@ -2913,11 +2922,17 @@ impl<'p> Checker<'p> {
         }
         let full = n;
         let n = short_name(n);
+        if cx.is_main && self.top_names.contains(full) {
+            return Err(
+                Diag::new(span, format!("`{n}` is used here before it is set"))
+                    .help("statements run in order: set it on an earlier line"),
+            );
+        }
         let mut candidates: Vec<&str> = cx.scope.keys().map(|s| s.as_str()).collect();
         candidates.extend(visible(self.fns.keys().copied(), module_of(full)));
         candidates.extend(crate::check_builtins::BUILTIN_NAMES.iter().copied());
         let mut d = Diag::new(span, format!("unknown name `{n}`"));
-        if let Some(help) = crate::check_builtins::python_alias(n) {
+        if let Some(help) = crate::check_builtins::python_alias(n, self.v1) {
             d = d.help(help);
         } else if let Some(best) = closest(n, &candidates) {
             d = d.help(format!("did you mean `{best}`?"));
@@ -3423,7 +3438,7 @@ impl<'p> Checker<'p> {
         let mut candidates = visible(self.fns.keys().copied(), module_of(full));
         candidates.extend(crate::check_builtins::BUILTIN_NAMES.iter().copied());
         let mut d = Diag::new(name_span, format!("unknown function `{name}`"));
-        if let Some(help) = crate::check_builtins::python_alias(name) {
+        if let Some(help) = crate::check_builtins::python_alias(name, self.v1) {
             d = d.help(help);
         } else if let Some(best) = closest(name, &candidates) {
             d = d.help(format!("did you mean `{best}`?"));
@@ -3919,7 +3934,9 @@ impl<'p> Checker<'p> {
         let field_refs: Vec<&str> = fields.iter().map(|s| s.as_str()).collect();
         let mut candidates = visible(self.fns.keys().copied(), module_of(full));
         candidates.extend(crate::check_builtins::BUILTIN_NAMES.iter().copied());
-        if let Some(help) = crate::check_builtins::python_alias(name) {
+        if self.t.result_parts(rty).is_some() {
+            d = d.help("a result has no methods: `r?` passes its error up, `r??d` falls back to `d`, and a `match` with `Ok(v)` and `Err(e)` arms handles both");
+        } else if let Some(help) = crate::check_builtins::python_alias(name, self.v1) {
             d = d.help(help);
         } else if let Some(best) = closest(name, &field_refs) {
             d = d.help(format!("did you mean the field `{best}`?"));

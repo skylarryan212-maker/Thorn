@@ -156,7 +156,8 @@ impl<'a, 'b> Parser<'a, 'b> {
         }
     }
 
-    /// The Thorn spelling of Python syntax that a parse error ran into: models reach for these.
+    /// The Thorn spelling of Python, Rust or other syntax that a parse error ran into: models
+    /// reach for these.
     fn python_spelling(&self) -> Option<&'static str> {
         let word = |t: &Tok, w: &str| matches!(t, Tok::Ident(s) if s == w);
         let here = self.peek();
@@ -170,6 +171,22 @@ impl<'a, 'b> Parser<'a, 'b> {
             Some("Thorn writes `a if c else b` as `c?a:b`")
         } else if word(prev, "lambda") {
             Some("Thorn writes `lambda x: e` as `{x->e}`, or `{_*2}` for one argument")
+        } else if word(prev, "try") {
+            Some("Thorn passes an error up with `?` after the call, `f(x)?`, or gives a fallback with `f(x)??d`")
+        } else if word(prev, "raise") || word(prev, "throw") {
+            Some("Thorn returns an error as a value, `return Err(\"...\")`, from a function that returns `T!E`; `panic(msg)` stops the program for a bug")
+        } else if word(here, "as") {
+            Some("Thorn converts with a call: `int(x)`, `float(x)`, `u8(x)`")
+        } else if word(prev, "mut") {
+            Some("Thorn writes `&mut x` as `&x`")
+        } else if word(prev, "import") || word(prev, "from") {
+            Some("Thorn writes `import geo` as `use geo`, then names its things `geo.area`")
+        } else if word(prev, "pub") {
+            Some("a name is public unless it starts with `_`: remove `pub`")
+        } else if matches!(here, Tok::Colon) && matches!(self.peek_at(1), Tok::Colon) {
+            Some("Thorn writes `geo::area` as `geo.area`")
+        } else if matches!(here, Tok::Lt) && matches!(prev, Tok::Ident(_)) {
+            Some("Thorn writes types without `<...>`: `int!str` for a result, `[int]` for a list, `{str:int}` for a map")
         } else {
             None
         }
