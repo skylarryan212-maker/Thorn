@@ -990,6 +990,17 @@ impl<'p> Checker<'p> {
 
     /// A type as an error shows it: a stored literal that met a fixed-width type is an `int`
     /// (v0's errors still say `number` for a literal not yet decided).
+    /// Whether a list, set, map or tuple type holds a result, at any depth.
+    fn holds_result(&self, t: Ty) -> bool {
+        match self.t.kind(self.t.shallow(t)) {
+            TyKind::Result(..) => true,
+            TyKind::List(e) | TyKind::Set(e) => self.holds_result(*e),
+            TyKind::Map(k, v) => self.holds_result(*k) || self.holds_result(*v),
+            TyKind::Tuple(items) => items.iter().any(|&i| self.holds_result(i)),
+            _ => false,
+        }
+    }
+
     pub(crate) fn shown(&self, t: Ty) -> String {
         if self.t.is_stored_var(t) && !self.t.is_float_var(t) {
             "int".into()
@@ -1354,6 +1365,14 @@ impl<'p> Checker<'p> {
                             format!("this {} can be an error, and it is not used", self.t.display(te.ty)),
                         )
                         .help("pass the error up with `x?`, give a fallback with `x??y`, or `match` it"));
+                    }
+                    if self.v1 && self.holds_result(te.ty) {
+                        // `xs.map{f(_)}` run for its effects would drop every error
+                        return Err(Diag::new(
+                            te.span,
+                            format!("this {} holds results that can be errors, and it is not used", self.t.display(te.ty)),
+                        )
+                        .help("handle each one where it is made, with `f(x)?` or `f(x)??y`, or keep the value and check it"));
                     }
                     out.push(TStmt::Expr(te));
                 }
@@ -2172,7 +2191,12 @@ impl<'p> Checker<'p> {
         span: Span,
         want_value: bool,
     ) -> Result<std::result::Result<TExpr, TStmt>> {
-        let s = self.expr(cx, scrut)?;
+        // v1: `match int(s):` with `Ok`/`Err` arms catches bad data as `?` and `??` do
+        let s = if self.v1 && arms.iter().any(|a| matches_result(&a.pat)) {
+            self.fallible_value(cx, scrut, "match")?
+        } else {
+            self.expr(cx, scrut)?
+        };
         let sty = match self.need(cx, s.ty, s.span)? {
             Some(t) => t,
             None => return Ok(Ok(self.unknown(span))),
@@ -2694,28 +2718,25 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The operand of `?` or `??`: a result, or a builtin call or index that then reports bad
-    /// data as a `T!str` error instead of panicking (`int(s)`, `float(s)`, `read(p)`,
-    /// `write(p,s)`, `xs[i]`, `m[k]`, `s[i]`).
+    /// The operand of `?`, `??` or a `match` on `Ok`/`Err`: a result, or a builtin call or index
+    /// that then reports bad data as a `T!str` error instead of panicking (`int(s)`, `float(s)`,
+    /// `u8(x)`, `read(p)`, `write(p,s)`, `xs[i]`, `m[k]`, `s[i]`). Every conversion call counts,
+    /// even one that cannot fail for its argument's type (`int(n)` of an int), so the same code
+    /// works for every type a generic function is called with.
     fn fallible_value(&mut self, cx: &mut Cx, e: &'p Expr, op: &str) -> Result<TExpr> {
         let v = self.expr(cx, e)?;
-        let recoverable = match &v.kind {
+        let recoverable = matches!(
+            &v.kind,
             TExprKind::Builtin(
                 Builtin::ToInt
-                | Builtin::ParseIntBase
-                | Builtin::ToFloatB
-                | Builtin::ReadFile
-                | Builtin::WriteFile,
+                    | Builtin::ParseIntBase
+                    | Builtin::ToFloatB
+                    | Builtin::ReadFile
+                    | Builtin::WriteFile,
                 _,
-            )
-            | TExprKind::Index(..) => true,
-            TExprKind::Convert(x, _) => {
-                let from = self.t.shallow(x.ty);
-                let (fi, ti) = (self.t.num_info(from), self.t.num_info(v.ty));
-                from == Ty::STR || matches!((fi, ti), (Some(f), Some(t)) if !f.fits_in(t))
-            }
-            _ => false,
-        };
+            ) | TExprKind::Index(..)
+                | TExprKind::Convert(..)
+        );
         if recoverable {
             let rty = self.t.result(v.ty, Ty::STR);
             let span = v.span;
@@ -2728,7 +2749,7 @@ impl<'p> Checker<'p> {
                 format!("`{op}` needs something that can fail, but this is {}", self.t.display(ty)),
             )
             .help(if self.v1 {
-                "`?` and `??` apply to results (`T!E`), to `int` `float` `read` `write`, to conversions that can fail such as `u8(x)`, and to `xs[i]` `m[k]`"
+                "only results (`T!E`), conversions such as `int(s)` and `u8(x)`, `read` `write`, and `xs[i]` `m[k]` can fail; `?`, `??` and `match` catch the failure of the operation they follow, not of those inside it"
             } else {
                 "`?` and `??` apply to results (`T!E`), to `int` `float` `read` `write`, and to `xs[i]` `m[k]`"
             }));
@@ -4442,6 +4463,15 @@ fn visible<'a>(names: impl Iterator<Item = &'a str>, site: &str) -> Vec<&'a str>
 fn mangle(name: &str, id: FnId) -> String {
     // a module's names have dots (`geo.area`); the id keeps the C name unique
     format!("f_{}_{id}", name.replace('.', "_"))
+}
+
+/// Whether a match pattern is `Ok(..)` or `Err(..)` (or an `|` of them).
+fn matches_result(p: &ast::Pattern) -> bool {
+    match p {
+        ast::Pattern::Variant(n, _, _) => n == "Ok" || n == "Err",
+        ast::Pattern::Or(ps, _) => ps.iter().any(matches_result),
+        _ => false,
+    }
 }
 
 pub(crate) fn block_diverges(b: &TBlock) -> bool {

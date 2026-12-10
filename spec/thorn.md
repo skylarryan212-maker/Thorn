@@ -207,15 +207,16 @@ match port(s):
  Err(e):print("bad:",e)
 ```
 
-`?` and `??` also catch these failures, as `Err(str)`: the conversions `int` `float` `u8`..., `xs[i]`
-`s[i]` `m[k]` out of range or missing, and `read` `write`. A result cannot be ignored (write `f(x)?`).
+`?`, `??` and `match` also catch these failures, as `Err(str)`: the conversions `int` `float` `u8`...,
+`xs[i]` `s[i]` `m[k]` out of range or missing, and `read` `write`. Each catches only the operation it
+follows: `(m[k]??[])[i]??0`. A result, or a list of them, cannot be ignored (write `f(x)?`).
 `?` in top-level code stops the program with exit code 1. Write `f(s):int!str=...` when inference
 cannot tell, and `()!str` when there is no value.
 
-Without `?` or `??`, those failures stop the program with a message and exit code 101, as bugs do:
-division by zero, integer overflow, `pop` from an empty list, `panic(msg)`. These failures are defined
-by the language rather than left to the C compiler. The test suite exercises this contract; it is not
-a proof that the implementation has no bugs.
+Without `?`, `??` or `match`, those failures stop the program with a message and exit code 101, as
+bugs do: division by zero, integer overflow, `pop` from an empty list, `panic(msg)`. These failures are
+defined by the language rather than left to the C compiler. The test suite exercises this contract; it
+is not a proof that the implementation has no bugs.
 
 Compile-time errors (unknown names, type mismatches, wrong argument counts, non-exhaustive `match`,
 mutation of a temporary) name the file, line and column and say how to fix it.
