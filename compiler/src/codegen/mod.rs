@@ -1636,16 +1636,16 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             })
             .collect();
         let mut vals: Vec<Result<Val, String>> = Vec::new();
+        let mut handed_over = None;
         for (i, a) in args.iter().enumerate() {
             let rest = &args[i + 1..];
             let v = match &a.kind {
                 TExprKind::Ref(p) => Err(self.place_ptr(fx, p)),
                 TExprKind::Local(l) if fx.moving == Some(*l) && self.consumed[fid as usize][i] => {
-                    // `x=f(..x..)`: hand x over; f releases it, and x is assigned again after
-                    let n = local_name(fx.f, *l);
-                    let t = fx.tmp(self.cty(a.ty), a.ty, true);
-                    fx.line(&format!("{t} = {n}; memset(&{n}, 0, sizeof {n});"));
-                    Ok(Val { c: t, owned: true })
+                    // `x=f(..x..)`: x is handed over below, once every argument is evaluated.
+                    // Nothing else in the statement reads or changes x (`movable_into_call`).
+                    handed_over = Some(i);
+                    Ok(Val::b(local_name(fx.f, *l)))
                 }
                 _ if !roots.is_empty() && self.managed(a.ty) && reads_roots(a, &roots) => Ok(Val {
                     c: self.owned_tmp(fx, a),
@@ -1660,11 +1660,17 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             vals.push(v);
         }
         // only now hand over references: an early exit (`?`) in a later argument still releases
-        // every temporary
+        // every temporary, and a `??continue` or `??break` there leaves `x` of `x=f(..x..)` whole
         vals.into_iter()
             .zip(args)
             .enumerate()
             .map(|(i, (v, a))| match v {
+                Ok(v) if handed_over == Some(i) => {
+                    // f releases x, and x is assigned again after the call
+                    let t = fx.tmp_plain(self.cty(a.ty));
+                    fx.line(&format!("{t} = {0}; memset(&{0}, 0, sizeof {0});", v.c));
+                    t
+                }
                 Ok(v) => self.pass(fx, fid, i, v, a.ty),
                 Err(ptr) => ptr,
             })
