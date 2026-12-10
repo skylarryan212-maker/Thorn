@@ -1776,10 +1776,12 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             return match tk {
                 TyKind::Int => format!("rt_parse_int_base_e({x}, {base}, {line}, {err})"),
                 TyKind::Float => format!("rt_parse_float_e({x}, {line}, {err})"),
-                TyKind::Num(Num::F32) => format!("((float)rt_parse_float_e({x}, {line}, {err}))"),
+                TyKind::Num(Num::F32) => {
+                    format!("((float)rt_parse_float_as_e({x}, \"f32\", {line}, {err}))")
+                }
                 TyKind::Num(Num::U64) => format!("rt_parse_u64_e({x}, {base}, {line}, {err})"),
                 TyKind::Num(k) => format!(
-                    "rt_{}_i(rt_parse_int_base_e({x}, {base}, {line}, {err}), {line}, {err})",
+                    "rt_{0}_i(rt_parse_int_as_e({x}, {base}, \"{0}\", {line}, {err}), {line}, {err})",
                     k.name()
                 ),
                 _ => unreachable!("checked: a number type"),

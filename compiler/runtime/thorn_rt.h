@@ -224,10 +224,11 @@ static inline int64_t rt_shl(int64_t a, int64_t n, int line) {
     if (RT_UNLIKELY((r >> n) != a)) rt_panic(line, "integer overflow in <<");
     return r;
 }
-/* `<<%`: the bits shifted out are dropped; the count must still be in range. */
+/* `<<%`: multiplies by 2^n modulo 2^64, so the bits shifted out are dropped and a count of 64 or
+   more gives 0; a negative count is still an error. */
 static inline int64_t rt_shl_wrap(int64_t a, int64_t n, int line) {
-    if (RT_UNLIKELY(n < 0 || n > 63)) rt_panic(line, "shift count %lld out of range 0..63", (long long)n);
-    return (int64_t)((uint64_t)a << n);
+    if (RT_UNLIKELY(n < 0)) rt_panic(line, "shift count %lld is negative", (long long)n);
+    return n > 63 ? 0 : (int64_t)((uint64_t)a << n);
 }
 static inline int64_t rt_shr(int64_t a, int64_t n, int line) {
     if (RT_UNLIKELY(n < 0 || n > 63)) rt_panic(line, "shift count %lld out of range 0..63", (long long)n);
@@ -1004,10 +1005,14 @@ bad:
 static int64_t rt_parse_int_base_e(Str s, int64_t base, int line, Str *err) {
     return (int64_t)rt_parse_bits(s, base, false, "int", line, err);
 }
+/* the same for a fixed-width type, named in the error (`u8()`): the range is checked after */
+static int64_t rt_parse_int_as_e(Str s, int64_t base, const char *what, int line, Str *err) {
+    return (int64_t)rt_parse_bits(s, base, false, what, line, err);
+}
 static inline int64_t rt_parse_int_base(Str s, int64_t base, int line) { return rt_parse_int_base_e(s, base, line, NULL); }
 static inline int64_t rt_parse_int(Str s, int line) { return rt_parse_int_base_e(s, 10, line, NULL); }
 
-static double rt_parse_float_e(Str s, int line, Str *err) {
+static double rt_parse_float_as_e(Str s, const char *what, int line, Str *err) {
     char buf[128];
     int64_t n = str_bytes(s);
     const char *p = str_ptr(s);
@@ -1024,8 +1029,9 @@ static double rt_parse_float_e(Str s, int line, Str *err) {
     if (*end) goto bad;
     return v;
 bad:
-    RT_FAIL(err, line, 0, "invalid number for float(): '%.*s'", (int)(str_bytes(s) > 60 ? 60 : str_bytes(s)), str_ptr(s));
+    RT_FAIL(err, line, 0, "invalid number for %s(): '%.*s'", what, (int)(str_bytes(s) > 60 ? 60 : str_bytes(s)), str_ptr(s));
 }
+static inline double rt_parse_float_e(Str s, int line, Str *err) { return rt_parse_float_as_e(s, "float", line, err); }
 static inline double rt_parse_float(Str s, int line) { return rt_parse_float_e(s, line, NULL); }
 
 /* ------------------------------------------------------------------ format specs ({x:.2f}) */
@@ -1323,8 +1329,8 @@ static void rt_finish(void) {
         return r;                                                                                  \
     }                                                                                              \
     static inline CT rt_shlw_##K(CT a, int64_t n, int line) {                                      \
-        rt_count_##K(n, line);                                                                     \
-        return (CT)((W)a << n);                                                                    \
+        if (RT_UNLIKELY(n < 0)) rt_panic(line, "shift count %lld is negative", (long long)n);      \
+        return n >= BITS ? (CT)0 : (CT)((W)a << n);                                                \
     }                                                                                              \
     static inline CT rt_shr_##K(CT a, int64_t n, int line) {                                       \
         rt_count_##K(n, line);                                                                     \
