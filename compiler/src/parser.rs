@@ -354,13 +354,16 @@ impl<'a, 'b> Parser<'a, 'b> {
                 self.end_of_line()?;
                 Block { stmts }
             } else {
-                self.end_of_line()?;
-                Block {
-                    stmts: vec![Stmt {
-                        span: e.span,
-                        kind: StmtKind::Expr(e),
-                    }],
+                let mut stmts = vec![Stmt {
+                    span: e.span,
+                    kind: StmtKind::Expr(e),
+                }];
+                // v1: `;` separates statements here too, `f(x)=print(x);x+1`
+                while self.v1 && self.eat(&Tok::Semi) && self.peek() != &Tok::Newline {
+                    stmts.push(self.simple_stmt()?);
                 }
+                self.end_of_line()?;
+                Block { stmts }
             }
         };
         Ok(FnDef {
