@@ -242,39 +242,40 @@ only under the sanitizers):
 | A top-level pattern name that a function reads became a hidden second variable; it is now an error, as it already was for a loop variable. Also on main. | should fix | `646d08b` |
 
 **Found but not fixed.** The review stopped before their turn. Each still happens at `646d08b`; the
-build cache was found by reading the code, not by an exploit.
+security issue was found by reading the code, not by an exploit. The last column says where each is
+tracked.
 
-| Finding | Severity |
-|---|---|
-| An operand evaluated first is read after a later operand's side effects. In v1, six programs such as `m[drop(&xs)]+=xs[0]` use freed memory. In v0, also on main, `for i in range(xs.len,xs.pop())` and `ys[ys.len-2:ys.pop()]` give wrong results, and `ms[i()][k()]=5` calls `k()` before `i()`. | blocking |
-| A list's allocation size overflows: `xs=[0]*(1<<61)` writes past its buffer, and so does `range(1<<62).map{_}`. Also on main. | blocking |
-| `"{x:.100f}"` with `x=1e308` reads past a stack buffer in the runtime's float formatting. Also on main. | blocking |
-| Indexing a string that ends in a broken UTF-8 lead byte reads past its end: `s[-1].len` gives 3, or 2 under the sanitizers, instead of 1. Also on main. | should fix |
-| `??continue` and `??break` in a `while` condition: the checker treats the condition as outside the loop and the backend as inside it, so `while (int(w)??continue)>n:` inside a `for` never ends, and `??break` leaves only the `while` | should fix |
-| Security: the build cache is the fixed, shared directory `/tmp/thorn-cache`, with no check of its owner, so another local user who creates it first could plant executables that `thorn run` then runs. Also on main. | should fix |
-| A pattern name used before its variable's first assignment gives "unknown name" in the function that reads it, with an unrelated suggestion. Also on main. | minor |
-| `x=f(x)` hands the value over only for a local: when a function also reads a top-level `x`, a call to an `f` that changes its argument copies `x` first, so a loop of such calls takes quadratic time. The spec says that `xs=f(xs)` works in place whenever the caller's copy is the only one. | minor |
+| Finding | Severity | Issue |
+|---|---|---|
+| An operand evaluated first is read after a later operand's side effects. In v1, six programs such as `m[drop(&xs)]+=xs[0]` use freed memory. In v0, also on main, `for i in range(xs.len,xs.pop())` and `ys[ys.len-2:ys.pop()]` give wrong results, and `ms[i()][k()]=5` calls `k()` before `i()`. | blocking | [#16](https://github.com/skylarryan212-maker/Thorn/issues/16) |
+| A list's allocation size overflows: `xs=[0]*(1<<61)` writes past its buffer, and so does `range(1<<62).map{_}`. Also on main. | blocking | [#17](https://github.com/skylarryan212-maker/Thorn/issues/17) |
+| `"{x:.100f}"` with `x=1e308` reads past a stack buffer in the runtime's float formatting. Also on main. | blocking | [#17](https://github.com/skylarryan212-maker/Thorn/issues/17) |
+| Indexing a string that ends in a broken UTF-8 lead byte reads past its end: `s[-1].len` gives 3, or 2 under the sanitizers, instead of 1. Also on main. | should fix | [#17](https://github.com/skylarryan212-maker/Thorn/issues/17) |
+| `??continue` and `??break` in a `while` condition: the checker treats the condition as outside the loop and the backend as inside it, so `while (int(w)??continue)>n:` inside a `for` never ends, and `??break` leaves only the `while` | should fix | [#20](https://github.com/skylarryan212-maker/Thorn/issues/20) |
+| A security issue in the driver. Also on main. | should fix | reported privately, as [SECURITY.md](../../SECURITY.md) asks |
+| A pattern name used before its variable's first assignment gives "unknown name" in the function that reads it, with an unrelated suggestion. Also on main. | minor | [#20](https://github.com/skylarryan212-maker/Thorn/issues/20) |
+| `x=f(x)` hands the value over only for a local: when a function also reads a top-level `x`, a call to an `f` that changes its argument copies `x` first, so a loop of such calls takes quadratic time. The spec says that `xs=f(xs)` works in place whenever the caller's copy is the only one. | minor | [#20](https://github.com/skylarryan212-maker/Thorn/issues/20) |
 
 **Suspected by the review, then confirmed** by the working model at `646d08b`, which also graded
 them:
 
-| Finding | Severity |
-|---|---|
-| `thorn build prog`, for a source file without an extension, writes the executable over the source. Also on main. | should fix |
-| `hash_float` converts to `int64_t` before its range test, so a float key of 2^63 or more, NaN or infinity in a set or map is undefined behavior; `1e300` trips GCC's `-fsanitize=float-cast-overflow`. Also on main. | should fix |
-| GCC's `-fsanitize=undefined` leaves out `float-cast-overflow`, so the sanitizer runs in this record do not check float-to-int conversions | should fix |
-| Floats do not always print in the shortest form that round-trips, as the spec says they do: 2^-24 prints as `5.9604644775390625e-08`, where `5.960464477539063e-08` round-trips. Also on main. | should fix |
-| A `u64` shift count of 2^63 or more panics with the count printed as a negative number | minor |
-| An empty `THORN_CACHE` builds into the current directory and then looks the executable up on `PATH`, so `thorn run` fails. Also on main. | minor |
+| Finding | Severity | Issue |
+|---|---|---|
+| `thorn build prog`, for a source file without an extension, writes the executable over the source. Also on main. | should fix | [#18](https://github.com/skylarryan212-maker/Thorn/issues/18) |
+| `hash_float` converts to `int64_t` before its range test, so a float key of 2^63 or more, NaN or infinity in a set or map is undefined behavior; `1e300` trips GCC's `-fsanitize=float-cast-overflow`. Also on main. | should fix | [#19](https://github.com/skylarryan212-maker/Thorn/issues/19) |
+| GCC's `-fsanitize=undefined` leaves out `float-cast-overflow`, so the sanitizer runs in this record do not check float-to-int conversions | should fix | [#19](https://github.com/skylarryan212-maker/Thorn/issues/19) |
+| Floats do not always print in the shortest form that round-trips, as the spec says they do: 2^-24 prints as `5.9604644775390625e-08`, where `5.960464477539063e-08` round-trips. Also on main. | should fix | [#19](https://github.com/skylarryan212-maker/Thorn/issues/19) |
+| A `u64` shift count of 2^63 or more panics with the count printed as a negative number | minor | [#19](https://github.com/skylarryan212-maker/Thorn/issues/19) |
+| An empty `THORN_CACHE` makes `thorn run` fail. Also on main. | minor | reported with the security issue |
 
-**Still suspected, not checked:**
+**Still suspected, not checked** ([#21](https://github.com/skylarryan212-maker/Thorn/issues/21)):
 - Which of two panics in one C call is reported may depend on the order in which the C compiler evaluates arguments.
 - Speed: `operands` rescans the remaining operands for each one, which may be quadratic on long literals; `fold` copies an accumulator that its lambda changes; and `function()` searches the functions linearly on every lookup.
 
 The review also suspected that AGENTS.md and this record disagree on the spec's size; they do not
 (3,857 in both).
 
-**Not reviewed**, so unconfirmed issues may remain in each:
+**Not reviewed**, so unconfirmed issues may remain in each ([#21](https://github.com/skylarryan212-maker/Thorn/issues/21)):
 - **Checker:** about 3,900 of `check.rs`'s 5,186 lines.
 - **Not read at all:** `check_builtins.rs`, `types.rs`, `modules.rs` (including path traversal through `use`), the lexer, the parser, `diag.rs` and `format.rs`.
 - **Python tooling:** `bench/` and `eval/phase3/`.
