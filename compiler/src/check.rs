@@ -398,13 +398,21 @@ impl<'p> Checker<'p> {
                 break;
             }
         }
-        let pending: Vec<FnId> = (0..self.slots.len() as FnId)
-            .filter(|&i| self.slots[i as usize].state != SlotState::Done)
-            .collect();
-        for id in pending {
-            self.run_pass(id, false)?;
+        // The last passes: what is still unknown is decided here. They can create new instances,
+        // which need their own last pass.
+        loop {
+            let pending: Vec<FnId> = (0..self.slots.len() as FnId)
+                .filter(|&i| self.slots[i as usize].state != SlotState::Done)
+                .collect();
+            if pending.is_empty() {
+                return Ok(());
+            }
+            for id in pending {
+                if self.slots[id as usize].state != SlotState::Done {
+                    self.run_pass(id, false)?;
+                }
+            }
         }
-        Ok(())
     }
 
     fn check_main(&mut self, cx: &mut Cx) -> Result<TFn> {
@@ -413,6 +421,7 @@ impl<'p> Checker<'p> {
         Ok(TFn {
             name: "main".into(),
             params: vec![],
+            inout: vec![],
             env: None,
             ret: Ty::UNIT,
             locals: cx.locals.clone(),
@@ -433,15 +442,66 @@ impl<'p> Checker<'p> {
         let mut body = self.block(cx, &def.body, true)?;
         self.finish_body(cx, &mut body, def.span, name)?;
         let ret = cx.ret;
-        Ok(TFn {
+        let f = TFn {
             name: mangle(name, cx.fn_id),
             params,
+            inout: def.params.iter().map(|p| p.inout).collect(),
             env: None,
             ret,
             locals: cx.locals.clone(),
             body,
             span: def.span,
-        })
+        };
+        if self.v1 && !cx.incomplete {
+            self.lost_change(def, &f, name)?;
+        }
+        Ok(f)
+    }
+
+    /// v1: a parameter that the function changes but never reads, in a function that returns
+    /// nothing, is a lost change: the caller keeps its own value. (A habit from languages where
+    /// lists and objects are passed by reference.)
+    fn lost_change(&self, def: &ast::FnDef, f: &TFn, name: &str) -> Result<()> {
+        let ret = self.t.shallow(f.ret);
+        let returns_nothing = ret == Ty::UNIT
+            || self
+                .t
+                .result_parts(ret)
+                .is_some_and(|(o, _)| self.t.shallow(o) == Ty::UNIT);
+        if !returns_nothing {
+            return Ok(());
+        }
+        for (i, &p) in f.params.iter().enumerate() {
+            if f.inout[i] {
+                continue;
+            }
+            let mine = |pl: &TPlace| pl.root() == Root::Local(p);
+            let (mut changed, mut read) = (false, false);
+            visit_block(&f.body, &mut |n| match n {
+                Node::Expr(e) => match &e.kind {
+                    TExprKind::Local(l) => read |= *l == p,
+                    TExprKind::BuiltinMut(_, pl, _) => changed |= mine(pl),
+                    TExprKind::Ref(pl) => changed |= mine(pl),
+                    _ => {}
+                },
+                Node::Stmt(TStmt::Assign(pl, _) | TStmt::Compound(pl, _, _)) => changed |= mine(pl),
+                _ => {}
+            });
+            if changed && !read {
+                let param = &def.params[i];
+                let pn = &param.name;
+                return Err(Diag::new(
+                    param.span,
+                    format!(
+                        "`{name}` changes `{pn}` but never reads it: `{pn}` is its own copy, so the change is lost when `{name}` returns"
+                    ),
+                )
+                .help(format!(
+                    "to change the caller's value, declare `{name}(&{pn},..)` and call `{name}(&x,..)` or `x.{name}(..)`; or return the new value"
+                )));
+            }
+        }
+        Ok(())
     }
 
     fn check_lambda(&mut self, cx: &mut Cx, clo: Ty, args: &[Ty]) -> Result<TFn> {
@@ -482,6 +542,7 @@ impl<'p> Checker<'p> {
         self.finish_body(cx, &mut block, lambda.span, "lambda")?;
         Ok(TFn {
             name: format!("lambda_{}", cx.fn_id),
+            inout: vec![false; ps.len()],
             params: ps,
             env: Some(clo),
             ret: cx.ret,
@@ -2312,7 +2373,14 @@ impl<'p> Checker<'p> {
         if let Some(&g) = self.global_ids.get(n) {
             return Ok(self.mk(self.globals[g as usize].1, span, TExprKind::Global(g)));
         }
-        if self.fns.contains_key(n) {
+        if let Some(def) = self.fns.get(n) {
+            if def.params.iter().any(|p| p.inout) {
+                return Err(Diag::new(
+                    span,
+                    format!("`{n}` changes its `&` parameters, so it cannot be used as a value"),
+                )
+                .help("call it directly"));
+            }
             let ty = self.t.closure(ClosureOrigin::Func(n.to_string()), vec![]);
             return Ok(self.mk(ty, span, TExprKind::MakeClosure(vec![])));
         }
@@ -2571,7 +2639,7 @@ impl<'p> Checker<'p> {
             ));
         }
         if self.fns.contains_key(name) {
-            let targs = self.args(cx, args)?;
+            let targs = self.fn_args(cx, args)?;
             return self.call_fn(cx, name, targs, span);
         }
         if self.v1 && (name == "Ok" || name == "Err") {
@@ -2657,9 +2725,109 @@ impl<'p> Checker<'p> {
         args.iter().map(|a| self.expr(cx, a)).collect()
     }
 
+    /// Arguments of a call to a top-level function, where `&place` (v1) passes a place that the
+    /// function changes.
+    fn fn_args(&mut self, cx: &mut Cx, args: &'p [Expr]) -> Result<Vec<TExpr>> {
+        args.iter()
+            .map(|a| match &a.kind {
+                ExprKind::Ref(inner) => self.ref_arg(cx, inner, a.span),
+                _ => self.expr(cx, a),
+            })
+            .collect()
+    }
+
+    fn ref_arg(&mut self, cx: &mut Cx, inner: &'p Expr, span: Span) -> Result<TExpr> {
+        if !matches!(
+            inner.kind,
+            ExprKind::Name(_) | ExprKind::Index(..) | ExprKind::Method { args: None, .. }
+        ) {
+            return Err(Diag::new(
+                inner.span,
+                "`&` needs a variable or a part of one (`&x`, `&x.field`, `&xs[i]`)",
+            )
+            .help("to pass a value that is not stored anywhere, store it in a variable first"));
+        }
+        let p = self.place(cx, inner)?;
+        Ok(self.mk(p.ty, span, TExprKind::Ref(Box::new(p))))
+    }
+
+    /// v1: `&` arguments go exactly to `&` parameters, and no two of them share a variable.
+    fn check_refs(&self, cx: &Cx, name: &str, targs: &[TExpr]) -> Result<()> {
+        let def = self.fns[name];
+        let mut roots: Vec<(Root, Span)> = Vec::new();
+        for (p, a) in def.params.iter().zip(targs) {
+            match (&a.kind, p.inout) {
+                (TExprKind::Ref(pl), true) => {
+                    let root = pl.root();
+                    if let Some((_, first)) = roots.iter().find(|(r, _)| *r == root) {
+                        let _ = first;
+                        let rn = match root {
+                            Root::Local(l) => cx.locals[l as usize].0.clone(),
+                            Root::Global(g) => self.globals[g as usize].0.clone(),
+                        };
+                        return Err(Diag::new(
+                            a.span,
+                            format!("`{rn}` is passed with `&` twice: `{name}` cannot change one variable through two parameters"),
+                        )
+                        .help("pass it once, or copy one part into a new variable first"));
+                    }
+                    roots.push((root, a.span));
+                }
+                (TExprKind::Ref(_), false) => {
+                    return Err(Diag::new(
+                        a.span,
+                        format!("`{name}` does not change `{}`, so it takes no `&`", p.name),
+                    )
+                    .help(format!(
+                        "remove the `&`, or declare the parameter as `&{}` so that `{name}` can change it",
+                        p.name
+                    )))
+                }
+                (_, true) => {
+                    return Err(Diag::new(
+                        a.span,
+                        format!("`{name}` changes its argument `{}` in place: pass it with `&`", p.name),
+                    )
+                    .help(format!("write `{name}(&x,..)` or `x.{name}(..)`, where `x` is a variable")))
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     fn arg_types(&mut self, cx: &mut Cx, args: &[TExpr], span: Span) -> Result<Option<Vec<Ty>>> {
         let mut tys = Vec::new();
         for a in args {
+            match self.need_deep(cx, a.ty, span)? {
+                Some(t) => tys.push(t),
+                None => return Ok(None),
+            }
+        }
+        Ok(Some(tys))
+    }
+
+    /// Argument types for a top-level function's instance. In v1's last pass, the parts of an
+    /// argument that are still unknown (the elements of an empty `[]` or `{}`) stay open, so the
+    /// function's body decides them: `m={}` then `count(&m,k)` learns `m`'s types from `m[k]`.
+    fn call_arg_types(
+        &mut self,
+        cx: &mut Cx,
+        args: &[TExpr],
+        span: Span,
+    ) -> Result<Option<Vec<Ty>>> {
+        if cx.soft || !self.v1 {
+            return self.arg_types(cx, args, span);
+        }
+        let mut tys = Vec::new();
+        for a in args {
+            self.t.default_numeric(a.ty);
+            let r = self.t.resolve(a.ty);
+            let shaped = self.t.unbound_var(self.t.shallow(r)).is_none();
+            if shaped && !self.t.is_concrete(r) {
+                tys.push(r);
+                continue;
+            }
             match self.need_deep(cx, a.ty, span)? {
                 Some(t) => tys.push(t),
                 None => return Ok(None),
@@ -2675,11 +2843,14 @@ impl<'p> Checker<'p> {
         targs: Vec<TExpr>,
         span: Span,
     ) -> Result<TExpr> {
-        let tys = match self.arg_types(cx, &targs, span)? {
+        let tys = match self.call_arg_types(cx, &targs, span)? {
             Some(t) => t,
             None => return Ok(self.unknown(span)),
         };
         let (fid, ret) = self.instantiate_fn(name, &tys, span)?;
+        if self.v1 {
+            self.check_refs(cx, name, &targs)?;
+        }
         // annotated float parameters accept ints
         let def = self.fns[name];
         let mut out = Vec::new();
@@ -2711,6 +2882,21 @@ impl<'p> Checker<'p> {
                 return Ok(e);
             }
         }
+        // `x.f(..)` where `f(&p,..)` changes its first parameter: `x` is passed as `&x`
+        let changes_recv = self
+            .fns
+            .get(name)
+            .is_some_and(|d| d.params.first().is_some_and(|p| p.inout));
+        if changes_recv {
+            let r = self.ref_arg(cx, recv, recv.span).map_err(|d| {
+                d.help(format!(
+                    "`{name}` changes its first argument, so the value before `.{name}` must be a variable or a part of one"
+                ))
+            })?;
+            let mut all = vec![r];
+            all.extend(self.fn_args(cx, args.unwrap_or(&[]))?);
+            return self.call_fn(cx, name, all, span);
+        }
         let r = self.expr(cx, recv)?;
         if args.is_none() {
             if let Some(rty) = self.need(cx, r.ty, recv.span)? {
@@ -2729,6 +2915,7 @@ impl<'p> Checker<'p> {
             }
         }
         let targs = match args {
+            Some(a) if self.fns.contains_key(name) => self.fn_args(cx, a)?,
             Some(a) => self.args(cx, a)?,
             None => vec![],
         };
@@ -2853,11 +3040,14 @@ impl<'p> Checker<'p> {
             zonker.tfn(&mut f);
             fns.push(f);
         }
-        let globals = self
+        let globals: Vec<(String, Ty)> = self
             .globals
             .iter()
             .map(|(n, t)| (n.clone(), zonker.ty(*t)))
             .collect();
+        if self.v1 {
+            check_global_refs(&fns, &globals)?;
+        }
         Ok(TProgram {
             types: self.t,
             fns,
@@ -2884,6 +3074,71 @@ impl<'p> Checker<'p> {
             _ => false,
         }
     }
+}
+
+/// v1: `&g` hands a top-level variable to a function to change. Functions can also read top-level
+/// variables, so the function must not read `g` itself, directly or through anything it calls:
+/// it would see `g` half-changed.
+fn check_global_refs(fns: &[TFn], globals: &[(String, Ty)]) -> Result<()> {
+    let n = fns.len();
+    let mut direct: Vec<HashSet<GlobalId>> = vec![HashSet::new(); n];
+    let mut calls: Vec<Vec<FnId>> = vec![Vec::new(); n];
+    let mut refs: Vec<(FnId, GlobalId, Span)> = Vec::new();
+    for (i, f) in fns.iter().enumerate() {
+        visit_block(&f.body, &mut |node| {
+            let Node::Expr(e) = node else { return };
+            match &e.kind {
+                TExprKind::Global(g) => {
+                    direct[i].insert(*g);
+                }
+                TExprKind::Call(fid, args) => {
+                    calls[i].push(*fid);
+                    for a in args {
+                        if let TExprKind::Ref(p) = &a.kind {
+                            if let Root::Global(g) = p.root() {
+                                refs.push((*fid, g, a.span));
+                            }
+                        }
+                    }
+                }
+                TExprKind::CallClosure(fid, ..) => calls[i].push(*fid),
+                TExprKind::Builtin(b, _) => calls[i].extend(b.lambda()),
+                _ => {}
+            }
+        });
+    }
+    for (callee, g, span) in refs {
+        let mut seen = vec![false; n];
+        let mut stack = vec![callee];
+        while let Some(f) = stack.pop() {
+            if std::mem::replace(&mut seen[f as usize], true) {
+                continue;
+            }
+            if direct[f as usize].contains(&g) {
+                let gn = &globals[g as usize].0;
+                return Err(Diag::new(
+                    span,
+                    format!(
+                        "`{}` reads the top-level variable `{gn}` itself, so `&{gn}` would let it see `{gn}` half-changed",
+                        source_name(&fns[callee as usize].name)
+                    ),
+                )
+                .help(format!(
+                    "pass `{gn}` as an argument to the functions that read it, or return the new value: `{gn}=f({gn})`"
+                )));
+            }
+            stack.extend(calls[f as usize].iter().copied());
+        }
+    }
+    Ok(())
+}
+
+/// The name a function instance has in the source (`f_name_3` → `name`).
+fn source_name(mangled: &str) -> &str {
+    mangled
+        .strip_prefix("f_")
+        .and_then(|s| s.rsplit_once('_'))
+        .map_or(mangled, |(n, _)| n)
 }
 
 // ==================================================================== zonking
@@ -3068,6 +3323,7 @@ impl Zonk<'_> {
                 self.expr(x);
                 self.block(b);
             }
+            TExprKind::Ref(p) => self.place(p),
             _ => {}
         }
     }

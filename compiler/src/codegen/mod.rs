@@ -20,8 +20,25 @@ use templates::fill;
 pub const RUNTIME: &str = include_str!("../../runtime/thorn_rt.h");
 
 pub fn generate(p: TProgram, src: &Source) -> String {
+    // Parameters a function changes are passed with a reference of their own (+1), which the
+    // function releases; it can then change them in place when the caller held the only one.
+    let consumed = p
+        .fns
+        .iter()
+        .map(|f| {
+            let assigned = assigned_locals(f);
+            f.params
+                .iter()
+                .zip(&f.inout)
+                .map(|(&l, &inout)| {
+                    !inout && assigned.contains(&l) && p.types.is_managed(f.locals[l as usize].1)
+                })
+                .collect()
+        })
+        .collect();
     let mut g = Gen {
         t: p.types,
+        consumed,
         fns: &p.fns,
         globals: &p.globals,
         src,
@@ -45,6 +62,8 @@ pub fn generate(p: TProgram, src: &Source) -> String {
 
 struct Gen<'a> {
     t: TypeTable,
+    /// Per function, per parameter: whether callers pass it +1 (see `generate`).
+    consumed: Vec<Vec<bool>>,
     fns: &'a [TFn],
     globals: &'a [(String, Ty)],
     src: &'a Source,
@@ -103,6 +122,10 @@ struct Fx<'f> {
     indent: usize,
     /// The program body: `?` there ends the program instead of returning.
     is_main: bool,
+    /// `&` parameters: C pointers to the caller's places.
+    inout: HashSet<LocalId>,
+    /// `x=f(..x..)`: the local being moved into `f`'s changed parameter.
+    moving: Option<LocalId>,
 }
 
 impl<'a> Gen<'a> {
@@ -782,10 +805,11 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         if let Some(env) = f.env {
             params.push(format!("{} *env", self.cty(env)));
         }
-        for &p in &f.params {
+        for (&p, &inout) in f.params.iter().zip(&f.inout) {
             params.push(format!(
-                "{} {}",
+                "{} {}{}",
                 self.cty(f.locals[p as usize].1),
+                if inout { "*" } else { "" },
                 local_name(f, p)
             ));
         }
@@ -855,29 +879,42 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             owned_locals: vec![],
             indent: 1,
             is_main,
+            inout: f
+                .params
+                .iter()
+                .zip(&f.inout)
+                .filter(|(_, &io)| io)
+                .map(|(&l, _)| l)
+                .collect(),
+            moving: None,
         };
-        let assigned = assigned_locals(f);
+        let fid = self
+            .fns
+            .iter()
+            .position(|x| std::ptr::eq(x, f))
+            .expect("one of ours");
         for (i, (_, ty)) in f.locals.iter().enumerate() {
             let i = i as LocalId;
-            let is_param = f.params.contains(&i);
-            if !is_param {
+            let param = f.params.iter().position(|&p| p == i);
+            if param.is_none() {
                 fx.decls
                     .push(format!("{} {} = {{0}};", self.cty(*ty), local_name(f, i)));
             }
-            if self.managed(*ty) && (!is_param || assigned.contains(&i)) {
+            // A parameter the body changes arrived +1 (it is consumed); other parameters are
+            // borrowed, and `&` parameters belong to the caller.
+            let owned = match param {
+                None => true,
+                Some(pi) => self.consumed[fid][pi],
+            };
+            if self.managed(*ty) && owned {
                 fx.owned_locals.push(i);
-                if is_param {
-                    // a parameter the body changes becomes an owned copy
-                    let n = local_name(f, i);
-                    fx.line(&format!("{n} = retain_{}({n});", self.key(*ty)));
-                }
             }
         }
         let body_value = self.block_stmts(&mut fx, &f.body);
         let ret_void = self.is_void(f.ret);
         match body_value {
             Some(v) if !ret_void => {
-                let r = self.take(&mut fx, v, f.ret);
+                let r = self.take_returned(&mut fx, f.body.value.as_deref(), v, f.ret);
                 let rv = fx.tmp_plain(self.cty(f.ret));
                 fx.line(&format!("{rv} = {r};"));
                 self.release_all(&mut fx);
@@ -933,7 +970,8 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 self.pop_frame(fx);
                 Val::b("")
             } else {
-                self.expr(fx, v)
+                // only a function body uses this: its value is what the function returns
+                self.returned_value(fx, v)
             }
         })
     }
@@ -1016,8 +1054,8 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             TStmt::Return(value) => {
                 let rv = match value {
                     Some(e) if !self.is_void(e.ty) => {
-                        let v = self.expr(fx, e);
-                        let r = self.take(fx, v, e.ty);
+                        let v = self.returned_value(fx, e);
+                        let r = self.take_returned(fx, Some(e), v, e.ty);
                         let rv = fx.tmp_plain(self.cty(e.ty));
                         fx.line(&format!("{rv} = {r};"));
                         Some(rv)
@@ -1042,7 +1080,13 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
     }
 
     fn assign(&mut self, fx: &mut Fx<'a>, place: &'a TPlace, value: &'a TExpr) {
+        if let TPlaceKind::Local(x) = place.kind {
+            if self.movable_into_call(fx, x, value) {
+                fx.moving = Some(x);
+            }
+        }
         let v = self.expr(fx, value);
+        fx.moving = None;
         // The value is taken only once the place is resolved: a `?` in an index can still leave
         // early, and the value's temporary must be released then.
         // map element assignment replaces (or inserts) directly
@@ -1067,6 +1111,44 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         } else {
             fx.line(&format!("*{p} = {nv};"));
         }
+    }
+
+    /// `x=f(..x..)` (or `x=f(..x..)?`) where `x` is a managed local read only as an argument
+    /// for a parameter that `f` changes: `x` can be handed over instead of copied, so `f` changes
+    /// the only reference in place. (Not with `??`: a fallback could skip the assignment.)
+    fn movable_into_call(&self, fx: &Fx<'a>, x: LocalId, value: &TExpr) -> bool {
+        let mut call = value;
+        while let TExprKind::Try(inner) | TExprKind::MakeOk(inner) = &call.kind {
+            call = inner;
+        }
+        let TExprKind::Call(fid, args) = &call.kind else {
+            return false;
+        };
+        if fx.inout.contains(&x) || !self.managed(fx.f.locals[x as usize].1) {
+            return false;
+        }
+        let at = args
+            .iter()
+            .position(|a| matches!(a.kind, TExprKind::Local(l) if l == x));
+        let Some(i) = at else { return false };
+        if !self.consumed[*fid as usize][i] {
+            return false;
+        }
+        let mut uses = 0;
+        visit_expr(value, &mut |n| match n {
+            Node::Expr(e) => {
+                if matches!(e.kind, TExprKind::Local(l) if l == x) {
+                    uses += 1;
+                }
+            }
+            Node::Place(p) => {
+                if matches!(p.kind, TPlaceKind::Local(l) if l == x) {
+                    uses += 1;
+                }
+            }
+            Node::Stmt(_) => {}
+        });
+        uses == 1
     }
 
     fn compound(&mut self, fx: &mut Fx<'a>, place: &'a TPlace, op: BinOp, value: &'a TExpr) {
@@ -1111,6 +1193,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
     /// C expression of type `T*` addressing the place, making containers on the path unique.
     fn place_ptr(&mut self, fx: &mut Fx<'a>, p: &'a TPlace) -> String {
         match &p.kind {
+            TPlaceKind::Local(l) if fx.inout.contains(l) => local_name(fx.f, *l),
             TPlaceKind::Local(l) => format!("&{}", local_name(fx.f, *l)),
             TPlaceKind::Global(g) => format!("&g{g}"),
             TPlaceKind::Field(base, i) => {
@@ -1186,7 +1269,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
     }
 
     fn for_stmt(&mut self, fx: &mut Fx<'a>, header: &'a TFor, body: &'a TBlock) {
-        let lname = |fx: &Fx, l: LocalId| local_name(fx.f, l);
+        let lname = |fx: &Fx<'a>, l: LocalId| fx.lv(l);
         match header {
             TFor::Range {
                 var,
@@ -1312,7 +1395,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
 
     /// local = retain(borrowed value), releasing the old value.
     fn assign_local(&mut self, fx: &mut Fx<'a>, l: LocalId, borrowed: &str, ty: Ty) {
-        let n = local_name(fx.f, l);
+        let n = fx.lv(l);
         if self.managed(ty) {
             let k = self.key(ty);
             fx.line(&format!(
@@ -1325,6 +1408,89 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
     }
 
     // ============================================================ ownership helpers
+
+    /// A value being returned: when it is a call that takes one of the function's own locals for
+    /// a parameter it changes (`f(xs)=...g(xs,..)`), that local is handed over, since the function
+    /// is about to release it anyway.
+    fn returned_value(&mut self, fx: &mut Fx<'a>, e: &'a TExpr) -> Val {
+        let owned = fx.owned_locals.clone();
+        fx.moving = owned
+            .into_iter()
+            .find(|&x| self.movable_into_call(fx, x, e));
+        let v = self.expr(fx, e);
+        fx.moving = None;
+        v
+    }
+
+    /// The +1 value a function returns. Returning a local the function owns moves it out: the
+    /// function is about to release it anyway.
+    fn take_returned(&mut self, fx: &mut Fx<'a>, e: Option<&TExpr>, v: Val, ty: Ty) -> String {
+        if let Some(TExprKind::Local(l)) = e.map(|e| &e.kind) {
+            if self.managed(ty) && fx.owned_locals.contains(l) {
+                let n = local_name(fx.f, *l);
+                let t = fx.tmp_plain(self.cty(ty));
+                fx.line(&format!("{t} = {n}; memset(&{n}, 0, sizeof {n});"));
+                return t;
+            }
+        }
+        self.take(fx, v, ty)
+    }
+
+    /// The C argument for parameter `i` of `fid`: a parameter the callee changes gets a
+    /// reference of its own.
+    fn pass(&mut self, fx: &mut Fx<'a>, fid: FnId, i: usize, v: Val, ty: Ty) -> String {
+        if self.consumed[fid as usize][i] {
+            return self.take(fx, v, ty);
+        }
+        v.c
+    }
+
+    /// Evaluate a call's arguments left to right. An `&` argument becomes a pointer to its place,
+    /// resolved after every other argument; a by-value argument that reads a variable passed with
+    /// `&` is held as its own reference first, so the callee's changes cannot show through it.
+    fn call_args(&mut self, fx: &mut Fx<'a>, fid: FnId, args: &'a [TExpr]) -> Vec<String> {
+        let roots: Vec<Root> = args
+            .iter()
+            .filter_map(|a| match &a.kind {
+                TExprKind::Ref(p) => Some(p.root()),
+                _ => None,
+            })
+            .collect();
+        let mut vals: Vec<Result<Val, String>> = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            let rest = &args[i + 1..];
+            let v = match &a.kind {
+                TExprKind::Ref(p) => Err(self.place_ptr(fx, p)),
+                TExprKind::Local(l) if fx.moving == Some(*l) && self.consumed[fid as usize][i] => {
+                    // `x=f(..x..)`: hand x over; f releases it, and x is assigned again after
+                    let n = local_name(fx.f, *l);
+                    let t = fx.tmp(self.cty(a.ty), a.ty, true);
+                    fx.line(&format!("{t} = {n}; memset(&{n}, 0, sizeof {n});"));
+                    Ok(Val { c: t, owned: true })
+                }
+                _ if !roots.is_empty() && self.managed(a.ty) && reads_roots(a, &roots) => Ok(Val {
+                    c: self.owned_tmp(fx, a),
+                    owned: true,
+                }),
+                _ if !roots.is_empty() => {
+                    let v = self.operand_before(fx, a, rest);
+                    Ok(self.stable(fx, v, a.ty))
+                }
+                _ => Ok(self.operand_before(fx, a, rest)),
+            };
+            vals.push(v);
+        }
+        // only now hand over references: an early exit (`?`) in a later argument still releases
+        // every temporary
+        vals.into_iter()
+            .zip(args)
+            .enumerate()
+            .map(|(i, (v, a))| match v {
+                Ok(v) => self.pass(fx, fid, i, v, a.ty),
+                Err(ptr) => ptr,
+            })
+            .collect()
+    }
 
     /// An owned (+1) C expression for `v`, moving it out of its temporary when possible.
     fn take(&mut self, fx: &mut Fx<'a>, v: Val, ty: Ty) -> String {
@@ -1397,7 +1563,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 Val::b(l)
             }
             TExprKind::Unit => Val::b(""),
-            TExprKind::Local(l) => Val::b(local_name(fx.f, *l)),
+            TExprKind::Local(l) => Val::b(fx.lv(*l)),
             TExprKind::Global(g) => Val::b(format!("g{g}")),
             TExprKind::Capture(i) => Val::b(format!("env->c{i}")),
             TExprKind::Interp(parts) => {
@@ -1574,18 +1740,11 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 })
             }
             TExprKind::Call(fid, args) => {
-                let f = &self.fns[*fid as usize];
-                let vals = self.operands(fx, args);
-                let call = format!(
-                    "{}({})",
-                    f.name,
-                    vals.iter()
-                        .map(|v| v.c.clone())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                );
+                let a = self.call_args(fx, *fid, args);
+                let call = format!("{}({})", self.fns[*fid as usize].name, a.join(", "));
                 self.call_result(fx, e.ty, call)
             }
+            TExprKind::Ref(_) => unreachable!("checked: `&` only as a call argument"),
             TExprKind::MakeClosure(caps) => {
                 if caps.is_empty() {
                     return Val::b(format!("(({}){{0}})", self.cty(e.ty)));
@@ -1602,11 +1761,13 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 let cv = self.expr(fx, clo);
                 let cv = self.addressable(fx, cv, clo.ty);
                 let vals = self.operands(fx, args);
-                let call = self.call_code(
-                    *fid,
-                    &cv,
-                    &vals.iter().map(|v| v.c.clone()).collect::<Vec<_>>(),
-                );
+                let a: Vec<String> = vals
+                    .into_iter()
+                    .zip(args)
+                    .enumerate()
+                    .map(|(i, (v, arg))| self.pass(fx, *fid, i, v, arg.ty))
+                    .collect();
+                let call = self.call_code(*fid, &cv, &a);
                 self.call_result(fx, e.ty, call)
             }
             TExprKind::Builtin(b, args) => self.builtin(fx, *b, args, e.ty, line),
@@ -2278,9 +2439,24 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         fx.line("}");
     }
 
+    /// Call a lambda per element; `args` are borrowed (a parameter it changes gets a reference
+    /// of its own).
     fn lambda_call(&mut self, fx: &mut Fx<'a>, fid: FnId, clo: &Val, args: &[String]) -> Val {
-        let ret = self.fns[fid as usize].ret;
-        let code = self.call_code(fid, clo, args);
+        let f = &self.fns[fid as usize];
+        let ret = f.ret;
+        let args: Vec<String> = args
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                if self.consumed[fid as usize][i] {
+                    let ty = f.locals[f.params[i] as usize].1;
+                    format!("retain_{}({a})", self.key(ty))
+                } else {
+                    a.clone()
+                }
+            })
+            .collect();
+        let code = self.call_code(fid, clo, &args);
         self.call_result(fx, ret, code)
     }
 
@@ -2876,6 +3052,15 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
 }
 
 impl Fx<'_> {
+    /// A local's value as a C lvalue (`&` parameters are pointers).
+    fn lv(&self, l: LocalId) -> String {
+        if self.inout.contains(&l) {
+            format!("(*{})", local_name(self.f, l))
+        } else {
+            local_name(self.f, l)
+        }
+    }
+
     /// Even an unused scalar can be a deferred, checked expression (e.g. division or indexing).
     /// Expressions already emitted as statements return an empty string or a temporary.
     fn discard(&mut self, v: Val) {
@@ -2992,6 +3177,21 @@ fn indexed_place(p: &TPlace) -> bool {
     }
 }
 
+/// Whether `e` reads one of these variables.
+fn reads_roots(e: &TExpr, roots: &[Root]) -> bool {
+    let mut found = false;
+    visit_expr(e, &mut |n| {
+        if let Node::Expr(x) = n {
+            found |= match x.kind {
+                TExprKind::Local(l) => roots.contains(&Root::Local(l)),
+                TExprKind::Global(g) => roots.contains(&Root::Global(g)),
+                _ => false,
+            };
+        }
+    });
+    found
+}
+
 fn is_pure(e: &TExpr) -> bool {
     match &e.kind {
         TExprKind::Int(_)
@@ -3014,6 +3214,7 @@ fn contains_mutation(e: &TExpr) -> bool {
                 | TExprKind::If(..)
                 | TExprKind::Match(..)
                 | TExprKind::OrElse(..)
+                | TExprKind::Ref(..)
         ) {
             found = true;
         }
@@ -3089,10 +3290,13 @@ fn assigned_locals(f: &TFn) -> HashSet<LocalId> {
     }
     fn expr(e: &TExpr, out: &mut HashSet<LocalId>) {
         walk_expr(e, &mut |x| {
-            if let TExprKind::BuiltinMut(_, p, _) = &x.kind {
-                if let Some(l) = root(p) {
-                    out.insert(l);
-                }
+            let p = match &x.kind {
+                TExprKind::BuiltinMut(_, p, _) => p,
+                TExprKind::Ref(p) => &**p,
+                _ => return,
+            };
+            if let Some(l) = root(p) {
+                out.insert(l);
             }
         });
         match &e.kind {
@@ -3220,8 +3424,10 @@ fn collect_fn_types(f: &TFn, out: &mut Vec<Ty>) {
     fn expr(e: &TExpr, out: &mut Vec<Ty>) {
         walk_expr(e, &mut |x| {
             out.push(x.ty);
-            if let TExprKind::BuiltinMut(_, p, _) = &x.kind {
-                place(p, out);
+            match &x.kind {
+                TExprKind::BuiltinMut(_, p, _) => place(p, out),
+                TExprKind::Ref(p) => place(p, out),
+                _ => {}
             }
         });
         match &e.kind {
