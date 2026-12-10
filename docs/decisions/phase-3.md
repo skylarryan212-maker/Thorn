@@ -6,47 +6,69 @@ alternatives, the prototype and the measurements:
 
 | Topic | Decision | Spec tokens | Run time vs the v0 code it replaces | Record |
 |---|---|---:|---|---|
-| Errors | `T!E` results, `x?` passes an error up, `x??y` falls back (also `??continue`, `??break`, `??return`); bugs still panic | +335 | 0.62 to 0.97 | [errors](phase-3-errors.md) |
-| Memory | values never alias; `&` parameters change the caller's variable in place; read-only parameters are borrowed | +82 | 1.04, and v0's `xs=f(xs)` is no longer quadratic | [memory](phase-3-memory.md) |
-| Types | `i8`…`u64`, `f32`; checked overflow with `+% -% *% <<%`; function types `A->R`; interfaces deferred | +225, +145 | 0.51 (wrapping), 1.00 (function values) | [types](phase-3-types.md) |
-| Modules | a file is a module: `use a.b as c`, `geo.name`, `_` private, no cycles | +122 | none (one merged program) | [modules](phase-3-modules.md) |
-| Concurrency | race freedom from value semantics; Lean 4-style shared reference counts; not prototyped | 0 | +0.6% (within noise) for the count check, against +14.8% for always-atomic counts | [concurrency](phase-3-concurrency.md) |
+| Errors | `T!E` results, `x?` passes an error up, `x??y` falls back (also `??continue`, `??break`, `??return`), `match` inspects; bugs still panic | +373 | 0.67 to 0.81 where v1 does less work; 1.20 through eight real calls | [errors](phase-3-errors.md) |
+| Memory | values never alias; `&` parameters change the caller's variable in place; tuple assignment into places | +112 | 1.00, and v0's `xs=f(xs)` is no longer quadratic | [memory](phase-3-memory.md) |
+| Types | `i8`…`u64`, `f32`; checked overflow with `+% -% *% <<%`; function types `A->R`; interfaces deferred | +224, +145 | 0.80 (wrapping); 1.01 to 1.42 (function values) | [types](phase-3-types.md) |
+| Modules | a file is a module: `use a.b as c`, `geo.name`, `_` private, values are constants, no cycles | +121 | none (one merged program) | [modules](phase-3-modules.md) |
+| Concurrency | race freedom from value semantics; Lean 4-style shared reference counts (provisional); not prototyped | 0 | +0.7% for the count check (up to +6.1% on one program), against +13.0% for always-atomic counts | [concurrency](phase-3-concurrency.md) |
+
+The spec costs are pinned-tokenizer means against the v0 spec; another 22 tokens went to edits
+outside these topics.
 
 ## What exists
 
-- **Spec v1** in [spec/thorn.md](../../spec/thorn.md): 3,766 tokens (pinned mean), up from 2,835
-  (+931, +32.8%); 5,151 Claude-native tokens, up from 3,932. Every v1 example in it runs in the golden test
+- **Spec v1** in [spec/thorn.md](../../spec/thorn.md): 3,833 tokens (pinned mean), up from 2,835
+  (+997, +35.2%). The pilot read an earlier version, 3,766 tokens and 5,151 Claude-native, before
+  the review's fixes added 66. Every v1 example in the spec runs in the golden test
   `tests/v1/run/spec_examples.th`.
-- **Prototypes behind `--v1`** in the compiler, with golden tests in `tests/v1/` (9 run, 52 fail,
-  9 panic). Every v0 golden test and benchmark solution also runs under `--v1` and must give the
+- **Prototypes behind `--v1`** in the compiler, with golden tests in `tests/v1/` (15 run, 76 fail,
+  11 panic). Every v0 golden test and benchmark solution also runs under `--v1` and must give the
   same result.
 - **A migration path**: [docs/migration-v1.md](../migration-v1.md). All 22 benchmark solutions and
-  every golden and example program behave the same under `--v1`. The four things v1 rejects that v0
-  accepted are listed there with their fixes. v1 is not the default yet; making it so is a change
-  to the driver and the spec's first paragraph, left for after the review.
+  every golden and example program behave the same under `--v1`. Four things v0 accepted are
+  compile errors in v1, each with its fix in the error; two spellings that no working v0 program
+  can use, `(int)` and names such as `u8`, now mean something. v1 is not the default yet; making it
+  so is a change to the driver and the spec's first paragraph, which is the owner's call.
 
 ## Evidence
 
 - **Tokens.** The [syntax probe](../research/syntax-probe.md) measured every syntax choice against
-  its alternatives with the seven pinned tokenizers. Each record cites its rows.
+  its alternatives with the seven pinned tokenizers. Each record cites its rows. The probe compares
+  spellings; semantic alternatives (path-based exclusivity, inferred error sets, second-class
+  references) are argued in the records, not measured.
 - **Run time.** [phase3-runtime.md](../../bench/report/phase3-runtime.md): the 22 benchmark programs
-  run at main's speed in v0 and v1 mode (geometric means 1.000 and 1.003), and no v1 feature is
-  slower than the v0 code it replaces. Measuring the features found two hidden costs in results, a
-  CPU stall on their tag and error messages built for `??` to drop. Both were removed.
+  run at main's speed in v0 and v1 mode (geometric means 1.005 and 1.003). Where the v1 code does
+  less work, it is faster: `int(w)??0` 0.67, `u32` hashing with `*%` 0.80, results within inlined
+  calls 0.81. Two features cost time: calls through function values, 1.42 when the calls are
+  independent (1.01 in a chain of dependent calls), and results passed up through eight real
+  calls, 1.20, half of it from the stack protector that Ubuntu's GCC adds. Measuring found two more
+  costs in results, a CPU stall on their tag and error messages built for `??` to drop; both were
+  removed.
+- **Memory safety.** Every golden program, benchmark solution (with the generated large inputs) and
+  feature pair, 264 builds in v0 and v1 mode, ran clean under GCC's AddressSanitizer and
+  UndefinedBehaviorSanitizer, with the expected output and exit code. The golden part of that check
+  is one command ([AGENTS.md](../../AGENTS.md#commands)), and the golden suite also runs every
+  program under the debug allocator.
 - **Learnability.** [phase3-pilot.md](../../bench/report/phase3-pilot.md): Claude Haiku 5.5 and
   Sonnet 5.5 wrote programs for seven tasks with each spec, from the spec alone. Sonnet passed all
   of them on the first try; Haiku passed 6 of 7 on the first try with each spec. No failure came
   from a v1 feature: in the main run, every failure was a Python spelling (`and`/`or`,
-  `a if c else b`), and parse errors now name the Thorn spelling of each. v1 programs were about 5%
-  shorter, and 14–20% shorter on the error-heavy parser. The pilot also measured Claude's tokenizer
-  for the first time: Thorn uses 41.8% fewer tokens than Python and 62.0% fewer than Rust.
+  `a if c else b`), and parse errors now name the Thorn spelling of each. v1 programs were shorter
+  mainly on 07-expressions, the parser whose errors pass through every level (by 19.5% and 14.3%);
+  without it, they were 3.3% longer for Haiku and 1.3% shorter for Sonnet. The 14 v1 answers used
+  `??` 4 times, `?` and modules twice, fixed-width numbers and `&` once, and function types never,
+  so the pilot says little about those three. The tasks were written by the features' author and
+  are not held out. The pilot also measured Claude's tokenizer for the first time: Thorn uses 41.8%
+  fewer tokens than Python and 62.0% fewer than Rust.
 
 ## The main open risk: the spec
 
-The v1 spec costs 1,330 more native tokens per task to read than v0. On the pilot's short tasks,
-v1's shorter programs and shorter reasoning did not win that back. Tokens per correct program rose
-about 19% for both models, the same pattern Phase 2 found for v0 against other languages. The spec
-is a fixed cost per session, so it pays off only on longer work, which the
+The v1 spec the pilot read cost 1,330 more native tokens per task to read than v0. On the pilot's
+short tasks, v1's shorter programs and shorter reasoning did not win that back. For Sonnet, which
+solved every task with both specs, tokens per correct program rose 18.8%: that is the spec's cost.
+Haiku's rose 19.7%, but mostly because it solved one task fewer with v1; its task tokens rose 2.6%.
+This is the pattern Phase 2 found for v0 against other languages. The spec is a fixed cost per
+session, so it pays off only on longer work, which the
 [long-session study](https://github.com/skylarryan212-maker/Thorn/issues/12) is meant to measure.
 Each feature's spec tokens are listed above so they can be weighed against its use. Two ways to cut
 the cost are worth measuring next. One is a core spec with sections a model reads only when a task
@@ -58,16 +80,74 @@ Phase 6 lists.
 | Question | Where it is decided |
 |---|---|
 | Removing the remaining reference counting of locals and loop variables (Perceus, borrow inference) | Phase 4 |
-| Separate compilation, and whether exported functions must then declare types | Phase 4 architecture review |
-| Interfaces for generic code | Phase 4 review or Phase 5 standard library |
-| Unsafe code, raw pointers, C interop | Phase 5 |
+| Clearing only the temporaries that need it, without taking their address (the `results_deep` cost) | Phase 4 |
+| Separate compilation; whether exported functions then declare their types and the top-level variables they reach | Phase 4 architecture review |
+| Checking functions that nothing calls, so a library can be checked alone | Phase 4 architecture review |
+| Interfaces and user-defined places (`for x in tree`, `t[k]+=1`, `&t[k]` on a library's own collection) | before Phase 5's standard library |
+| Errors across modules, typed builtin errors, recoverable forms of `pop` on empty and wrong-length unpacking | Phase 5 standard library |
+| Unsafe code, raw pointers, C interop; record layout, fixed-size arrays, bytes, a pointer-sized integer | Phase 5 |
 | Packages and a manifest | Phase 5 |
-| Reference types for shared mutable structures with identity | when a flagship program needs them |
-| Threads, tasks, channels, asynchronous I/O | Phase 7, concurrent servers |
-| Arenas, allocators, a no-allocation mode | Phase 7, real-time and embedded |
-| Saturating arithmetic | when a program needs it |
+| A check for changes to a loop variable or `match` binding that nothing reads afterwards | Phase 5 tooling, with unused variables |
+| A message for stack overflow (today the program dies of a signal; `thorn run` exits 1) | Phase 5 |
+| Reference types for shared mutable structures with identity, and closures with changing state | when a flagship program needs them; revisits `&` exclusivity and concurrency |
+| Threads, tasks, channels, asynchronous I/O; the shared path of the count design, biased counting | Phase 7, concurrent servers |
+| Arenas, allocators, a no-allocation mode (copy-on-write counts as allocating) | Phase 7, real-time and embedded |
+| Saturating arithmetic; `+%=` and other compound wrapping assignments | when a program needs them |
 
 ## Review
 
-Pending: the memory model and type system get the independent review that AGENTS.md requires
-before spec v1 is merged.
+AGENTS.md requires an independent review of the memory model and type system before spec v1 is
+merged. Two reviews by Fable 5.2 (`claude-fable-5-2`) were given the code, the data and the
+reproduction commands, not the records' conclusions, and asked to attack the design, the evidence
+and the fairness of the comparisons. Both reached **approve after fixes**. Everything below was
+fixed or answered on this branch before the pull request.
+
+### Design and soundness
+
+The reviewer tested about 90 aliasing programs, about 150 arithmetic cases across all widths (288
+wrapping results against an independent 128-bit reference), function values, errors, modules and 54
+differential v0 programs, under ASan, UBSan and the debug allocator. The rules of `&`, results,
+fixed-width numbers and function values held. The findings:
+
+| Finding | Severity | What was done |
+|---|---|---|
+| `x=f(k)??continue` (also `??break`, `??return`, and a v0 `match` arm that leaves the loop) released a moved temporary a second time, so a string, list or record variable shared or held freed memory. Main has the v0 form of the bug. | blocking | fixed in `8e0ff6c`; tests with strings, lists, maps, records and tuples fail on main |
+| The main file could change a module's value through an element, field, method or `&` | should fix | module values are constants, `40b9792` |
+| A `&` argument that needed a wider number type crashed the compiler | should fix | an error naming both types, `2e132d1` |
+| A literal argument did not take its parameter's declared type (`h(5)` for `h(x:u8)`) | should fix | fixed, `4356893` |
+| `?` and `??` catch only the operation they follow, which the spec did not say; `match int(s):` gave a confusing error | should fix | a spec sentence; `match` with `Ok`/`Err` arms catches failures, `8378403` |
+| Errors for other languages' spellings (`try`, `.unwrap()`, `import`, `&mut`, `geo::area`, `Result<..>` and more) and some misleading messages | should fix | each names the Thorn spelling, `e662cee`; a one-line body may be a statement, `inc(&n)=n+=1`, `eca23aa` |
+| `&` exclusivity is per variable, so swapping two elements took three statements | design | tuple assignment into places, `xs[i],xs[j]=xs[j],xs[i]`, `eca23aa`; disjoint fields stay refused ([memory](phase-3-memory.md)) |
+| The `&global` rule blamed the wrong function, and it is whole-program | design | the error names the reader and the path, `73d0720`; separate compilation deferred to the Phase 4 review |
+| Closures cannot hold changing state; a reference type is undecided | design | recorded as the open question in [memory](phase-3-memory.md) and [concurrency](phase-3-concurrency.md) |
+| Interfaces and user-defined places are needed before the standard library; uncalled functions are not checked | design | deadline set to before Phase 5 ([types](phase-3-types.md)) |
+| Errors do not compose across modules; builtin errors are English text; some bad data cannot be caught | design | deferred to the standard library ([errors](phase-3-errors.md)) |
+| Layout, arrays, bytes and pointer-sized integers unsettled; copy-on-write allocates unseen | design | deferred to Phase 5; copy-on-write listed with the allocating operations |
+| Main's function silently beat a module's method of the same name | minor | an error, `8d15db3`; the spec examples test had relied on it unknowingly |
+| `<<%` stopped the program at a count of the width or more | minor | gives 0, the wrapped result, `3790d6d` |
+| `u8("x")` reported `int()`; `float(n)??0.0` passed but `int(b)??0` did not for a `u8` `b` | minor | parse errors name the type, `3790d6d`; every conversion can be caught, `8378403` |
+| A list of results used as a statement passed | minor | an error, `8378403` |
+| `sum` of `[u64]` and `[f32]`, and loop variables as copies, differed from the spec | minor | the spec says both |
+| `_` does not hide record fields; module values run at load; no `+%=`; `u32+i32` and `u64+float` are errors; `f32(1e300)` is `inf`; a stored result may go unread; `&` on a loop copy; `&m[k]` inserts `k`; stack overflow has no message | minor | recorded in the records as known limits, and in the table above |
+
+The reviewer also found claims the evidence did not support, now corrected: "every early exit" in
+the errors record, "only the module can change its values" in the spec and the modules record, "an
+error that names the fix" for every `&` rule, "a literal takes the type it meets", "constrained
+generic code works" without the whole-program caveat, "without redesign" for concurrency, and
+"except four cases" for the migration. AGENTS.md's rule that generated C has no undefined behavior
+was broken by the use-after-free until `8e0ff6c`; the sanitizer run above is the evidence that it
+holds now.
+
+### Evidence and fairness
+
+| Finding | What was done |
+|---|---|
+| The `wrapping` pair's v0 code used `%4294967296`, slower than the `&0xFFFFFFFF` a v0 programmer writes (blocking) | v0 uses the mask; the ratio is 0.80, not 0.51 |
+| "No v1 feature is slower" did not generalize: independent calls through function values and results through real calls cost more (blocking) | new pairs `dispatch_calls` (1.42) and `results_deep` (1.20); the claim is replaced by the measured costs |
+| The pairs ran for 2 to 11 ms, about 2 ms of it process start-up | resized to 0.15–0.5 s, sizes read at run time, outputs checked against Python |
+| `small_results` mixes results with narrow types | said wherever it is cited |
+| Haiku's +19.7% tokens per correct program comes mostly from one fewer correct answer | the pilot report and this record say so |
+| "5% shorter" rests on one task; no evidence on `&`, function types or fixed width | stated with the per-task numbers and feature counts |
+| The concurrency measurement had no control, no archived rounds, 11-spiral dominating the atomic mean, and only the unshared path; biased counting and the allocator were not considered | remeasured with an identical-program control and every round archived; decision 2 is provisional; alternatives and gaps listed |
+| Probe gaps: v0's mask and concatenation spellings, wrapping by default | added to the probe; the records cite them |
+| Provenance: pilot tasks not held out; unarchived checks; an idle threshold exceeded; spec tokens not summing | each stated or removed; the idle figures are from the archived runs |
