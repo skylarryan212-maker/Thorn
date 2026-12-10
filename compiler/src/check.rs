@@ -2329,6 +2329,15 @@ impl<'p> Checker<'p> {
                     let lt = cx.locals[id as usize].1;
                     self.unify_at(lt, ty, *span, &format!("pattern variable `{n}`"))?;
                     TPat::Bind(id)
+                } else if cx.is_main && self.global_names.contains(n) {
+                    // as for a loop variable: a second, hidden `n` would take every later store,
+                    // and the function would go on reading the first
+                    return Err(Diag::new(
+                        *span,
+                        format!(
+                            "pattern variable `{n}` is also read by a function; rename one of them"
+                        ),
+                    ));
                 } else {
                     TPat::Bind(self.declare_local(cx, n, ty))
                 }
