@@ -1,23 +1,33 @@
-"""Compare Thorn builds of the same programs: another compiler against this one, and v0 against v1.
+"""Compare Thorn builds of the same programs: another compiler against this one, v0 against v1,
+and ways of counting references.
 
-    python bench/compare.py [--baseline OTHER/target/release/thorn [--baseline-v1]] [--rounds 11]
-                            [-p PROGRAM ...] [--output OUT.json]
+    python bench/compare.py [--baseline OTHER/target/release/thorn [--baseline-v1]]
+                            [--no-baseline-for PAIR ...] [--rounds 11] [-p PROGRAM ...] [--output OUT.json]
+    python bench/compare.py --rc-variants [--rounds 11] [-p TASK ...] [--output OUT.json]
 
 Programs:
 - every task's sol.th on its large input: tests/3.in when present, else the same input generated
   in memory the way bench/gen_inputs.py makes it;
-- every pair in bench/features/: NAME.v0.th and NAME.v1.th print the same output, written the v0
-  way and the v1 way, to measure what the v1 features cost at run time.
+- every pair in bench/features/: NAME.v0.th and NAME.v1.th do the same work, written the v0 way
+  and the v1 way, to measure what the v1 features cost at run time. NAME.in, when present, is
+  their input, and NAME.out their expected output (NAME.py computes it in Python).
 
 Builds: `base` is the v0 program compiled by --baseline (for example main's compiler), `v0` the
 v0 program compiled by this checkout's target/release/thorn, and `v1` the same compiler with --v1
 (a task's own sol.th, a pair's NAME.v1.th). With --baseline-v1, `base1` is the v1 program compiled
-by the baseline with --v1, to compare two versions of v1.
+by the baseline with --v1, to compare two versions of v1. --no-baseline-for skips the baseline for
+a pair it would take too long on.
 
-Every build of a program must print the same output, and a task's output must match tests/3.out
-when that exists. Like bench/measure.py, this times whole processes after a warmup, in a fresh
-random order each round, and refuses to start on a busy machine. On a shared machine, pin it to
-one idle core: `nice -n 10 taskset -c 5 python bench/compare.py ...`.
+With --rc-variants, each task's v0 program is compiled from this checkout's C (`thorn emit-c`) four
+ways, with the C compiler and flags `thorn build` uses: `plain` as generated; `plain2`, the same
+again, as a control for the noise between two identical programs; and `atomic` and `lean`, which
+docs/decisions/data/rc-variants.pl rewrites to make every reference-count update atomic, or to use
+Lean 4's thread-local fast path.
+
+Every build of a program must print the same output, and it must match the expected output when
+there is one. Like bench/measure.py, this times whole processes after a warmup, in a fresh random
+order each round, and refuses to start on a busy machine. On a shared machine, pin it to one idle
+core: `nice -n 10 taskset -c 5 python bench/compare.py ...`.
 """
 from __future__ import annotations
 
@@ -41,16 +51,35 @@ import measure
 import run
 
 FEATURES = run.ROOT / "bench" / "features"
+RC_VARIANTS = run.ROOT / "docs" / "decisions" / "data" / "rc-variants.pl"
+# build name -> how its C is made (rc mode)
+RC_BUILDS = (("plain", "plain"), ("plain2", "plain"), ("atomic", "atomic"), ("lean", "lean"))
 
 
-def build(thorn: str, src: Path, v1: bool, work: Path, name: str) -> Path:
-    out = work / f"{name}{run.EXE}"
-    cmd = [thorn, "build", *(["--v1"] if v1 else []), src.name, "-o", str(out)]
-    # a fresh cache per build, so the C compiler really runs for each compiler under test
-    env = {**os.environ, "THORN_CACHE": str(work / f"{name}-cache")}
-    proc = subprocess.run(cmd, cwd=src.parent, capture_output=True, text=True, errors="replace", env=env)
-    if proc.returncode != 0 or not out.is_file():
+def checked(cmd: list[str], cwd: Path | None = None, env: dict | None = None) -> str:
+    proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace", env=env)
+    if proc.returncode != 0:
         raise SystemExit(f"{' '.join(cmd)} failed:\n{proc.stderr[-2000:]}")
+    return proc.stdout
+
+
+def build(thorn: str, src: Path, v1: bool, variant: str | None, work: Path, name: str) -> Path:
+    """`thorn build`, or with a variant, thorn's C rewritten and compiled the way `thorn build` does."""
+    out = work / f"{name}{run.EXE}"
+    mode = ["--v1"] if v1 else []
+    if variant is None:
+        # a fresh cache per build, so the C compiler really runs for each compiler under test
+        env = {**os.environ, "THORN_CACHE": str(work / f"{name}-cache")}
+        checked([thorn, "build", *mode, src.name, "-o", str(out)], cwd=src.parent, env=env)
+    else:
+        c = work / f"{name}.c"
+        checked([thorn, "emit-c", *mode, src.name, "-o", str(c)], cwd=src.parent)
+        if variant != "plain":
+            c.write_text(checked(["perl", str(RC_VARIANTS), variant, str(c)]), encoding="utf-8", newline="\n")
+        # the command thorn's driver runs (compiler/src/driver.rs)
+        checked([*cc_argv(), "-O2", "-std=gnu11", "-w", "-o", str(out), str(c), *([] if os.name == "nt" else ["-lm"])])
+    if not out.is_file():
+        raise SystemExit(f"building {src} made no executable")
     return out
 
 
@@ -63,8 +92,9 @@ def execute(exe: Path, stdin: bytes) -> tuple[float, bytes]:
     return elapsed * 1000, proc.stdout
 
 
-def programs(baseline: str | None, baseline_v1: bool, selected: list[str] | None):
-    """(name, input bytes, expected output or None, {build: (thorn, source, v1)})"""
+def programs(baseline: str | None, baseline_v1: bool, selected: list[str] | None, no_baseline: set[str],
+             rc: bool):
+    """(name, input bytes, expected output or None, {build: (thorn, source, v1, C variant or None)})"""
     thorn = run.thorn_bin()
     out = []
     for task in run.tasks(None):
@@ -76,19 +106,24 @@ def programs(baseline: str | None, baseline_v1: bool, selected: list[str] | None
             stdin = gen(random.Random(f"{task.name}/large"), "large").encode()
         want = fixture.with_suffix(".out")
         sol = task / "sol.th"
-        builds = {"v0": (thorn, sol, False), "v1": (thorn, sol, True)}
-        if baseline:
-            builds = {"base": (baseline, sol, False), **({"base1": (baseline, sol, True)} if baseline_v1 else {}),
-                      **builds}
+        if rc:
+            builds = {b: (thorn, sol, False, variant) for b, variant in RC_BUILDS}
+        else:
+            builds = {"v0": (thorn, sol, False, None), "v1": (thorn, sol, True, None)}
+            if baseline and task.name not in no_baseline:
+                builds = {"base": (baseline, sol, False, None),
+                          **({"base1": (baseline, sol, True, None)} if baseline_v1 else {}), **builds}
         out.append((task.name, stdin, want.read_text(encoding="utf-8") if want.is_file() else None, builds))
-    for v0 in sorted(FEATURES.glob("*.v0.th")):
-        name = "feature/" + v0.name.removesuffix(".v0.th")
-        v1 = v0.with_name(v0.name.replace(".v0.", ".v1."))
-        builds = {"v0": (thorn, v0, False), "v1": (thorn, v1, True)}
-        if baseline:
-            builds = {"base": (baseline, v0, False), **({"base1": (baseline, v1, True)} if baseline_v1 else {}),
-                      **builds}
-        out.append((name, b"", None, builds))
+    for v0 in [] if rc else sorted(FEATURES.glob("*.v0.th")):
+        pair = v0.name.removesuffix(".v0.th")
+        v1 = v0.with_name(pair + ".v1.th")
+        builds = {"v0": (thorn, v0, False, None), "v1": (thorn, v1, True, None)}
+        if baseline and pair not in no_baseline:
+            builds = {"base": (baseline, v0, False, None),
+                      **({"base1": (baseline, v1, True, None)} if baseline_v1 else {}), **builds}
+        stdin, want = v0.with_name(pair + ".in"), v0.with_name(pair + ".out")
+        out.append(("feature/" + pair, stdin.read_bytes() if stdin.is_file() else b"",
+                    want.read_text(encoding="utf-8") if want.is_file() else None, builds))
     if selected:
         out = [p for p in out if any(p[0].startswith(s) or p[0] == "feature/" + s for s in selected)]
     return out
@@ -101,12 +136,19 @@ def commit(path: Path) -> str | None:
     return r.stdout.strip() if r.returncode == 0 else None
 
 
-def c_compiler() -> str | None:
+def cc_argv() -> list[str]:
     """The C compiler thorn build picks: THORN_CC, else the first of clang, gcc and cc."""
     for cc in (os.environ.get("THORN_CC"), "clang", "gcc", "cc"):
         if cc and shutil.which(cc.split()[0]):
-            return measure.command_version(cc.split())
-    return None
+            return cc.split()
+    raise SystemExit("no C compiler found: install clang or gcc, or set THORN_CC")
+
+
+def c_compiler() -> str | None:
+    try:
+        return measure.command_version(cc_argv())
+    except SystemExit:
+        return None
 
 
 def geomean(xs: list[float]) -> float:
@@ -121,6 +163,10 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=34501)
     ap.add_argument("--max-idle-busy", type=float, default=20,
                     help="maximum allowed median idle-probe busy percent; zero disables the guard")
+    ap.add_argument("--no-baseline-for", action="append", default=[], metavar="PAIR",
+                    help="a feature pair (or task) not to compile with the baseline (repeatable)")
+    ap.add_argument("--rc-variants", action="store_true",
+                    help="time each task's reference counting plain, plain again, atomic and Lean-style")
     ap.add_argument("--output", type=Path)
     ap.add_argument("-p", "--program", action="append", help="task prefix or feature name (repeatable)")
     args = ap.parse_args()
@@ -128,15 +174,18 @@ def main() -> None:
         ap.error("use at least three measured rounds")
     if args.baseline_v1 and not args.baseline:
         ap.error("--baseline-v1 needs --baseline")
+    if args.rc_variants and args.baseline:
+        ap.error("--rc-variants compares builds of this checkout only")
     with tempfile.TemporaryDirectory(prefix="thorn-compare-") as tmp:
         work = Path(tmp)
-        progs = programs(args.baseline, args.baseline_v1, args.program)
+        progs = programs(args.baseline, args.baseline_v1, args.program, set(args.no_baseline_for),
+                         args.rc_variants)
         if not progs:
             ap.error("no matching programs")
         exes = {}
         for i, (name, _, _, builds) in enumerate(progs):
-            for b, (thorn, src, v1) in builds.items():
-                exes[name, b] = build(thorn, src, v1, work, f"p{i}-{b}")
+            for b, (thorn, src, v1, variant) in builds.items():
+                exes[name, b] = build(thorn, src, v1, variant, work, f"p{i}-{b}")
         idle = [measure.idle_reading() for _ in range(3)]
         samples = [n for n in idle if n is not None]
         if args.max_idle_busy and (not samples or statistics.median(samples) > args.max_idle_busy):
@@ -144,9 +193,10 @@ def main() -> None:
         rng = random.Random(args.seed)
         results = {}
         start_utc = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-        names = list(progs[0][3])
-        ratios = [(a, b) for a, b in (("v0", "base"), ("v1", "base"), ("v1", "base1"), ("v1", "v0"))
-                  if a in names and b in names]
+        names = list(dict.fromkeys(b for p in progs for b in p[3]))
+        candidates = ((("plain2", "plain"), ("atomic", "plain"), ("lean", "plain")) if args.rc_variants
+                      else (("v0", "base"), ("v1", "base"), ("v1", "base1"), ("v1", "v0")))
+        ratios = [(a, b) for a, b in candidates if a in names and b in names]
         print(f"{'program':26} " + " ".join(f"{b + ' ms':>9}" for b in names) + " "
               + " ".join(f"{a + '/' + b:>8}" for a, b in ratios))
         for name, stdin, want, builds in progs:
@@ -166,15 +216,18 @@ def main() -> None:
             med = {b: statistics.median(v) for b, v in rows.items()}
             results[name] = {"wall_ms": rows, "median_ms": med,
                              "system_busy_pct_during": measure.busy(before, measure.system_ticks())}
-            print(f"{name:26} " + " ".join(f"{med[b]:9.2f}" for b in names) + " "
-                  + " ".join(f"{med[a] / med[b]:8.3f}" for a, b in ratios), flush=True)
+            print(f"{name:26} " + " ".join(f"{med[b]:9.2f}" if b in med else f"{'-':>9}" for b in names) + " "
+                  + " ".join(f"{med[a] / med[b]:8.3f}" if a in med and b in med else f"{'-':>8}"
+                             for a, b in ratios), flush=True)
         tasks = [r for n, r in results.items() if not n.startswith("feature/")]
-        summary = {f"{a}/{b}": geomean([r["median_ms"][a] / r["median_ms"][b] for r in tasks])
-                   for a, b in ratios} if tasks else {}
+        summary = {f"{a}/{b}": geomean([r["median_ms"][a] / r["median_ms"][b] for r in have])
+                   for a, b in ratios
+                   if (have := [r for r in tasks if a in r["median_ms"] and b in r["median_ms"]])}
         if summary:
             print("tasks, geometric mean of median ratios: "
                   + ", ".join(f"{k} {v:.3f}" for k, v in summary.items()))
-        data = {"schema": 1, "start_utc": start_utc, "seed": args.seed, "rounds": args.rounds,
+        data = {"schema": 1, "mode": "rc-variants" if args.rc_variants else "compilers",
+                "start_utc": start_utc, "seed": args.seed, "rounds": args.rounds,
                 "idle_busy_pct_before": idle, "os": platform.platform(), "cpu": measure.cpu(),
                 "tools": {"thorn_commit": commit(run.ROOT),
                           "baseline_commit": commit(Path(args.baseline).resolve().parent) if args.baseline else None,
