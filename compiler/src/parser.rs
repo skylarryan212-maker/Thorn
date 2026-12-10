@@ -151,14 +151,20 @@ impl<'a, 'b> Parser<'a, 'b> {
             format!("expected {what}, found {}", describe(self.peek())),
         );
         match self.python_spelling() {
-            Some(help) => d.help(help),
+            // in v0 mode, say that the Thorn form is v1's
+            Some((help, true)) if !self.v1 => {
+                d.help(format!("{help} (Thorn v1: compile with `--v1`)"))
+            }
+            Some((help, _)) => d.help(help),
             None => d,
         }
     }
 
     /// The Thorn spelling of Python, Rust or other syntax that a parse error ran into: models
-    /// reach for these.
-    fn python_spelling(&self) -> Option<&'static str> {
+    /// reach for these. The flag marks a spelling that needs Thorn v1.
+    fn python_spelling(&self) -> Option<(&'static str, bool)> {
+        const V1: bool = true;
+        const ANY: bool = false;
         let word = |t: &Tok, w: &str| matches!(t, Tok::Ident(s) if s == w);
         let words = |t: &Tok, ws: &[&str]| ws.iter().any(|w| word(t, w));
         let here = self.peek();
@@ -170,51 +176,66 @@ impl<'a, 'b> Parser<'a, 'b> {
             || words(prev, &["catch", "except"])
             || words(here, &["catch", "except"])
         {
-            Some(no_try)
+            Some((no_try, V1))
         } else if matches!(here, Tok::Ident(_))
             && words(prev, &["def", "fn", "fun", "func", "function"])
         {
-            Some("Thorn defines a function as `f(x)=x*2`, or with its body on the indented lines after `f(x)=`")
+            Some(("Thorn defines a function as `f(x)=x*2`, or with its body on the indented lines after `f(x)=`", ANY))
         } else if matches!(here, Tok::Ident(_))
             && words(prev, &["let", "var", "val", "const", "auto"])
         {
-            Some("Thorn needs no `let`, `var` or `const`: a variable starts when it is first set, `x=1`")
+            Some(("Thorn needs no `let`, `var` or `const`: a variable starts when it is first set, `x=1`", ANY))
         } else if matches!(here, Tok::Question)
             && matches!(prev, Tok::Ident(_) | Tok::RBrack | Tok::RParen)
             || matches!(here, Tok::Pipe) && words(self.peek_at(1), &["None", "null", "nil"])
         {
-            Some(no_optional)
+            Some((no_optional, V1))
         } else if matches!(here, Tok::LParen | Tok::LBrack)
             && words(prev, &["fn", "Fn", "func", "function", "Callable"])
         {
-            Some("Thorn writes a function type as `int->int`, or `(int,str)->bool` for two parameters")
+            Some(("Thorn writes a function type as `int->int`, or `(int,str)->bool` for two parameters", V1))
         } else if matches!(here, Tok::Amp) && matches!(prev, Tok::Colon) {
-            Some("`&` goes before the parameter's name: `f(&xs:[int])`")
+            Some(("`&` goes before the parameter's name: `f(&xs:[int])`", V1))
         } else if ["and", "or", "not"]
             .iter()
             .any(|w| word(here, w) || word(prev, w))
         {
-            Some("Thorn writes `and`, `or` and `not` as `&&`, `||` and `!` (`not in` is `!in`)")
+            Some((
+                "Thorn writes `and`, `or` and `not` as `&&`, `||` and `!` (`not in` is `!in`)",
+                ANY,
+            ))
         } else if matches!(here, Tok::If) {
-            Some("Thorn writes `a if c else b` as `c?a:b`")
+            Some(("Thorn writes `a if c else b` as `c?a:b`", ANY))
         } else if word(prev, "lambda") {
-            Some("Thorn writes `lambda x: e` as `{x->e}`, or `{_*2}` for one argument")
+            Some((
+                "Thorn writes `lambda x: e` as `{x->e}`, or `{_*2}` for one argument",
+                ANY,
+            ))
         } else if word(prev, "try") {
-            Some("Thorn passes an error up with `?` after the call, `f(x)?`, or gives a fallback with `f(x)??d`")
+            Some(("Thorn passes an error up with `?` after the call, `f(x)?`, or gives a fallback with `f(x)??d`", V1))
         } else if word(prev, "raise") || word(prev, "throw") {
-            Some("Thorn returns an error as a value, `return Err(\"...\")`, from a function that returns `T!E`; `panic(msg)` stops the program for a bug")
+            Some(("Thorn returns an error as a value, `return Err(\"...\")`, from a function that returns `T!E`; `panic(msg)` stops the program for a bug", V1))
         } else if word(here, "as") {
-            Some("Thorn converts with a call: `int(x)`, `float(x)`, `u8(x)`")
+            Some((
+                "Thorn converts with a call: `int(x)`, `float(x)`, `u8(x)`",
+                ANY,
+            ))
         } else if word(prev, "mut") {
-            Some("Thorn writes `&mut x` as `&x`")
+            Some(("Thorn writes `&mut x` as `&x`", V1))
         } else if word(prev, "import") || word(prev, "from") {
-            Some("Thorn writes `import geo` as `use geo`, then names its things `geo.area`")
+            Some((
+                "Thorn writes `import geo` as `use geo`, then names its things `geo.area`",
+                V1,
+            ))
         } else if word(prev, "pub") {
-            Some("a name is public unless it starts with `_`: remove `pub`")
+            Some((
+                "a name is public unless it starts with `_`: remove `pub`",
+                V1,
+            ))
         } else if matches!(here, Tok::Colon) && matches!(self.peek_at(1), Tok::Colon) {
-            Some("Thorn writes `geo::area` as `geo.area`")
+            Some(("Thorn writes `geo::area` as `geo.area`", V1))
         } else if matches!(here, Tok::Lt) && matches!(prev, Tok::Ident(_)) {
-            Some("Thorn writes types without `<...>`: `int!str` for a result, `[int]` for a list, `{str:int}` for a map")
+            Some(("Thorn writes types without `<...>`: `int!str` for a result, `[int]` for a list, `{str:int}` for a map", ANY))
         } else {
             None
         }
@@ -1366,6 +1387,18 @@ mod tests {
             StmtKind::Assign { value, .. } => value.kind.clone(),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn foreign_spellings_say_when_they_need_v1() {
+        let help = |src: &str, v1: bool| parse(src, v1).unwrap_err().help.unwrap_or_default();
+        let v1_note = "(Thorn v1: compile with `--v1`)";
+        assert!(help("try:\n print(1)\n", false).ends_with(v1_note));
+        assert!(help("import geo\n", false).ends_with(v1_note));
+        assert!(!help("try:\n print(1)\n", true).contains("--v1"));
+        assert!(help("def f(x):\n return x\n", false).starts_with("Thorn defines a function"));
+        assert!(!help("def f(x):\n return x\n", false).contains("--v1"));
+        assert!(!help("x=1 if y else 2\n", false).contains("--v1"));
     }
 
     #[test]
