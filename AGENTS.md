@@ -191,7 +191,7 @@ docs/research/         syntax probe measurements
 
 ### Known gaps
 
-- **The main metric is unmeasured.** No model has been asked to write Thorn yet. Phase 1 measured source tokens and speed only.
+- **The main metric is measured only for short tasks, and Thorn lost there.** In the scoped [Phase 2 run](bench/report/agent-eval.md), one OpenAI model (GPT-6.2 Sol) solved all 50 task-language cells. Thorn's final source was 36.5% smaller than Rust's, but Thorn cost 20.7% more native tokens per correct program. Almost all of the gap (27,198 of 27,738 tokens) was input, mostly the 2,801-token guide given with each Thorn task. Other models, repairs and long sessions are unmeasured; see [issue #12](https://github.com/skylarryan212-maker/Thorn/issues/12).
 - **The spec is a fixed cost.** At about 2,800 tokens, it is nearly as large as all 22 Thorn programs together.
   - Thorn saves about 100 tokens per program against Python, so the spec pays for itself only when a session reads or writes much more code than one small program.
   - The evaluation must therefore include large and multi-step work.
