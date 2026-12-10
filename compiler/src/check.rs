@@ -3540,6 +3540,27 @@ impl<'p> Checker<'p> {
                 let a = match &p.ty {
                     Some(pt) => {
                         let want = self.type_expr(pt)?;
+                        if p.inout && self.t.num_info(self.t.shallow(want)).is_some() {
+                            // the function writes a value of the parameter's type back into the
+                            // caller's place, so the place must have exactly that type
+                            let at = self.t.shallow(a.ty);
+                            if self.t.num_info(at).is_some() && at != self.t.shallow(want) {
+                                return Err(Diag::new(
+                                    a.span,
+                                    format!(
+                                        "`{name}` changes its `&{}` parameter as {}, so the variable passed must be {} too, not {}",
+                                        p.name,
+                                        self.shown(want),
+                                        self.shown(want),
+                                        self.shown(at)
+                                    ),
+                                )
+                                .help(format!(
+                                    "a `&` argument is not converted: give the variable the type {} where it is made",
+                                    self.shown(want)
+                                )));
+                            }
+                        }
                         let exact = matches!(self.t.kind(self.t.shallow(a.ty)), TyKind::Closure(_));
                         if exact && self.t.fn_parts(want).is_some() {
                             self.box_fn(cx, a, want, &format!("argument `{}` of `{name}`", p.name))?
