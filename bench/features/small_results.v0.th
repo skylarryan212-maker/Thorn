@@ -1,4 +1,5 @@
 # Like results, with small numbers: v0 sentinels in int.
+n=int(stdin.trim)
 f(x)=x%5==4?-1:x*2
 g(x)=
  v=f(x)
@@ -8,7 +9,7 @@ k(x)=
  v=h(x)
  v<0?-1:v*3%256
 s=0
-for i in range(3000000):
+for i in range(n):
  r=g(i%1000)
  s+=r<0?0:r
  q=k(i%200)
