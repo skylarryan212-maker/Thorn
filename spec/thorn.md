@@ -85,6 +85,7 @@ when their result is unused.
 x=1                      # define or assign a local
 x+=2                     # also -= *= /= //= %=
 a,b=b,a%b                # tuple assignment
+xs[i],xs[j]=xs[j],xs[i]  # places too
 n,w=line.split           # unpack a list (it must hold exactly that many items)
 p.x=3;xs[0]=4;m[k]+=1    # assign into a record, list or map (m[k] op= v starts from 0, "", [] ...)
 if x>0:print("pos")
@@ -102,7 +103,7 @@ function, top-level variables can be read but not assigned.
 ## Functions
 
 ```
-sq(x)=x*x                          # one-line body
+sq(x)=x*x                          # one-line body: an expression or a statement
 gcd(a,b)=                          # block body: its last expression is the result
  while b:a,b=b,a%b
  a

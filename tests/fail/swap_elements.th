@@ -1,4 +1,0 @@
-# error: swapping through a name: `t=xs[i]`, `xs[i]=xs[j]`, `xs[j]=t`
-xs=[1,2]
-xs[0],xs[1]=xs[1],xs[0]
-print(xs)

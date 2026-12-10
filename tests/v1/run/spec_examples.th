@@ -24,7 +24,13 @@ swap(&a,&c)=
 a=1
 c=2
 swap(&a,&c)
-print(ys,p,a,c)
+inc(&n)=n+=1
+inc(&a)
+zs=[1,2,3]
+i=0
+j=2
+zs[i],zs[j]=zs[j],zs[i]
+print(ys,p,a,c,zs)
 # Lambdas and function values
 mk(k)={_*k}
 fs=[{_+1},{_*2}]

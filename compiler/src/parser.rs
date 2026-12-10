@@ -303,13 +303,25 @@ impl<'a, 'b> Parser<'a, 'b> {
                 }],
             }
         } else {
+            let start = self.pos;
             let e = self.expr_or_tuple()?;
-            self.end_of_line()?;
-            Block {
-                stmts: vec![Stmt {
-                    span: e.span,
-                    kind: StmtKind::Expr(e),
-                }],
+            if self.v1 && assign_op(self.peek()).is_some() {
+                // v1: a one-line body may also be a statement, `inc(&n)=n+=1`
+                self.pos = start;
+                let mut stmts = vec![self.simple_stmt()?];
+                while self.eat(&Tok::Semi) && self.peek() != &Tok::Newline {
+                    stmts.push(self.simple_stmt()?);
+                }
+                self.end_of_line()?;
+                Block { stmts }
+            } else {
+                self.end_of_line()?;
+                Block {
+                    stmts: vec![Stmt {
+                        span: e.span,
+                        kind: StmtKind::Expr(e),
+                    }],
+                }
             }
         };
         Ok(FnDef {
@@ -646,11 +658,11 @@ impl<'a, 'b> Parser<'a, 'b> {
             ));
         }
         if self.peek() == &Tok::Comma {
-            // `a,b=...`
-            let mut targets = vec![self.name_of(&target)?];
+            // `a,b=...`; v1 also assigns places together, `xs[i],xs[j]=xs[j],xs[i]`
+            let mut targets = vec![self.many_target(target)?];
             while self.eat(&Tok::Comma) {
                 let e = self.expr()?;
-                targets.push(self.name_of(&e)?);
+                targets.push(self.many_target(e)?);
             }
             self.expect(&Tok::Assign, "`=` after the assignment targets")?;
             let (value, compound) = self.rhs()?;
@@ -688,9 +700,11 @@ impl<'a, 'b> Parser<'a, 'b> {
         ))
     }
 
-    fn name_of(&self, e: &Expr) -> Result<(String, Span)> {
+    /// One target of `a,b=...`: a name, or in v1 also a place.
+    fn many_target(&self, e: Expr) -> Result<Expr> {
         match &e.kind {
-            ExprKind::Name(n) => Ok((n.clone(), e.span)),
+            ExprKind::Name(_) => Ok(e),
+            _ if self.v1 => check_place(&e).map(|_| e),
             _ => Err(Diag::new(
                 e.span,
                 "only plain names can be assigned together (`a,b=...`)",

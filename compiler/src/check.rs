@@ -1452,15 +1452,24 @@ impl<'p> Checker<'p> {
                     };
                     out.push(TStmt::If(vec![(cond, body)], None));
                 }
-                for (i, ((name, span), ity)) in targets.iter().zip(items).enumerate() {
-                    let base = Box::new(self.mk(ty, *span, TExprKind::Local(tmp)));
+                // the value is computed first, then each target is assigned in order
+                for (i, (target, ity)) in targets.iter().zip(items).enumerate() {
+                    let span = target.span;
+                    let base = Box::new(self.mk(ty, span, TExprKind::Local(tmp)));
                     let get = if is_list {
-                        let idx = Box::new(self.mk(Ty::INT, *span, TExprKind::Int(i as i128)));
-                        self.mk(ity, *span, TExprKind::Index(base, idx))
+                        let idx = Box::new(self.mk(Ty::INT, span, TExprKind::Int(i as i128)));
+                        self.mk(ity, span, TExprKind::Index(base, idx))
                     } else {
-                        self.mk(ity, *span, TExprKind::TupleGet(base, i as u32))
+                        self.mk(ity, span, TExprKind::TupleGet(base, i as u32))
                     };
-                    self.assign_name(cx, name, *span, get, out)?;
+                    match &target.kind {
+                        ExprKind::Name(name) => self.assign_name(cx, name, span, get, out)?,
+                        _ => {
+                            let place = self.place(cx, target)?;
+                            let v = self.coerce_to(cx, place.ty, get, "assignment")?;
+                            out.push(TStmt::Assign(place, v));
+                        }
+                    }
                 }
             }
             StmtKind::While { cond, body } => {
@@ -4561,7 +4570,10 @@ pub(crate) fn visit_stmt<'e>(s: &'e ast::Stmt, f: &mut dyn FnMut(&'e Expr)) {
             visit_expr(target, f);
             visit_expr(value, f);
         }
-        StmtKind::Destructure { value, .. } => visit_expr(value, f),
+        StmtKind::Destructure { targets, value } => {
+            targets.iter().for_each(|t| visit_expr(t, f));
+            visit_expr(value, f);
+        }
         StmtKind::While { cond, body } => {
             visit_expr(cond, f);
             body.stmts.iter().for_each(|s| visit_stmt(s, f));
@@ -4668,7 +4680,10 @@ fn visit_block_nolambda<'e>(
                 ex(target);
                 ex(value);
             }
-            StmtKind::Destructure { value, .. } => ex(value),
+            StmtKind::Destructure { targets, value } => {
+                targets.iter().for_each(&mut ex);
+                ex(value);
+            }
             StmtKind::While { cond, body } => {
                 ex(cond);
                 visit_block_nolambda(body, f, s);
@@ -4818,7 +4833,10 @@ fn fn_free_names(f: &FnDef) -> HashSet<String> {
                 expr(target, bound, out);
                 expr(value, bound, out);
             }
-            StmtKind::Destructure { value, .. } => expr(value, bound, out),
+            StmtKind::Destructure { targets, value } => {
+                targets.iter().for_each(|t| expr(t, bound, out));
+                expr(value, bound, out);
+            }
             StmtKind::While { cond, body } => {
                 expr(cond, bound, out);
                 body.stmts.iter().for_each(|s| stmt(s, bound, out));
@@ -4861,8 +4879,10 @@ fn collect_assigned(s: &ast::Stmt, out: &mut HashSet<String>) {
             out.insert(n.clone());
         }
         StmtKind::Destructure { targets, .. } => {
-            for (n, _) in targets {
-                out.insert(n.clone());
+            for t in targets {
+                if let ExprKind::Name(n) = &t.kind {
+                    out.insert(n.clone());
+                }
             }
         }
         StmtKind::For { vars, body, .. } => {

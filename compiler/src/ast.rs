@@ -108,9 +108,9 @@ pub enum StmtKind {
         op: Option<BinOp>,
         value: Expr,
     },
-    /// `a, b = value`
+    /// `a, b = value`; in v1 the targets may also be places, `xs[i], xs[j] = value`
     Destructure {
-        targets: Vec<(String, Span)>,
+        targets: Vec<Expr>,
         value: Expr,
     },
     While {

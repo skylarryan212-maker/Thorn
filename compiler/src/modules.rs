@@ -478,7 +478,14 @@ impl Rewriter<'_> {
                     _ => self.expr(target),
                 }
             }
-            StmtKind::Destructure { value, .. } => self.expr(value),
+            StmtKind::Destructure { targets, value } => {
+                for t in targets.iter_mut() {
+                    if !matches!(t.kind, ExprKind::Name(_)) {
+                        self.expr(t)?;
+                    }
+                }
+                self.expr(value)
+            }
             StmtKind::While { cond, body } => {
                 self.expr(cond)?;
                 self.block(body)
@@ -739,7 +746,12 @@ fn block_bindings(b: &Block, out: &mut Vec<(String, Span)>) {
                 expr_bindings(value, out);
             }
             StmtKind::Destructure { targets, value } => {
-                out.extend(targets.iter().cloned());
+                for t in targets {
+                    match &t.kind {
+                        ExprKind::Name(n) => out.push((n.clone(), t.span)),
+                        _ => expr_bindings(t, out),
+                    }
+                }
                 expr_bindings(value, out);
             }
             StmtKind::While { cond, body } => {
