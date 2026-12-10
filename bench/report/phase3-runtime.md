@@ -2,21 +2,26 @@
 
 Two questions: does the Phase 3 compiler slow down existing programs, and what do the v1 features
 cost at run time compared with the v0 code they replace? Both are answered by
-[bench/compare.py](../compare.py) with the raw rounds in [phase3-compare.json](phase3-compare.json)
-and [phase3-compare-fixes.json](phase3-compare-fixes.json).
+[bench/compare.py](../compare.py), with every round of every run in
+[phase3-compare.json](phase3-compare.json) and [phase3-compare-fixes.json](phase3-compare-fixes.json).
 
-**Setup.** One Intel Core Ultra 7 265KF under Linux 7.0, GCC 15.2.0 as Thorn's C compiler. The
-machine is shared, so every run was pinned to one core that was idle at the time
-(`nice -n 10 taskset -c 5`), after the script's idle check (1–4% busy before each run, at most 10%
-during any program). Times are whole processes, median of 11 rounds in a fresh random order
-each round, after a warmup run that also checks that every build prints the same output. Process
-start-up is about 2 ms of each time (01-fizzbuzz does almost nothing else), so ratios for the
-shortest programs understate the difference in the work itself.
+**Setup.**
+- **Machine.** One Intel Core Ultra 7 265KF under Linux 7.0, with GCC 15.2.0 as Thorn's C compiler,
+  using Ubuntu's default flags (see `results_deep` below).
+- **Timing.** The machine is shared, so every run was pinned to one core that was idle at the time
+  (`nice -n 10 taskset -c 5`). Before each run, the script's idle check found the machine 1.2–2.2%
+  busy; during any program it was at most 8.5% busy. Times are whole processes, the median of 11
+  rounds, each round in a fresh random order, after a warmup run.
+- **Compilers.** `base` is main at `9be90f7`; `v0` and `v1` are this branch at `c14f564`, without and
+  with `--v1`. The JSON marks that commit `-dirty` because documents were being edited in the
+  working tree; the compiler's sources were committed.
+- **Inputs.** The task inputs are the large inputs that `bench/gen_inputs.py` generates, made in
+  memory by `compare.py`; the released fixtures and their expected outputs were not downloaded, so a
+  task's output was checked only for agreement between the builds. Each feature pair's output was
+  checked against a separate Python program.
 
-Compilers: `base` is main at `9be90f7`; `v0` and `v1` are this branch at `365d2b6`, without and with
-`--v1`. The task inputs are the large inputs that `bench/gen_inputs.py` generates (the released
-fixtures were not downloaded); `compare.py` makes them in memory. These numbers compare Thorn
-with itself; [timings.md](timings.md) remains the comparison with other languages.
+These numbers compare Thorn with itself; [timings.md](timings.md) remains the comparison with other
+languages.
 
 ## Existing programs are not slower
 
@@ -24,65 +29,114 @@ All 22 benchmark solutions, compiled by main and by this branch:
 
 | Measure | Geometric mean of the 22 median ratios |
 |---|---:|
-| branch v0 / main | 1.000 |
+| branch v0 / main | 1.005 |
 | branch v1 / main | 1.003 |
-| branch v1 / branch v0 | 1.003 |
+| branch v1 / branch v0 | 0.998 |
 
-Every task is within 3.5% of main. For 19 of the 22, the program's own generated C is identical to
-main's and only the runtime header differs; the other three return a parameter they changed, which
-this branch moves instead of copying (commit `ada14f8`). The largest difference, 12-roman at
-+3.2%, is in a 5 ms process with identical program code.
+Every task is within 4% of main; the largest difference is 19-life at +3.8% in v0 mode, and the same
+program in v1 mode is at +1.2%. The generated C now differs from main's in almost every program,
+because the fix for the use-after-free that the design review found (`8e0ff6c`) clears each
+temporary whose reference moves out. The timings show no cost from it.
 
 ## What the v1 features cost
 
-Six pairs in [bench/features](../features) print the same output, one written the v0 way and one the
-v1 way. Each output was checked against a separate Python computation.
+Nine pairs in [bench/features](../features/README.md) do the same work, one written the v0 way and
+one the v1 way. Eight run for 0.15 to 0.5 s, so process start-up does not hide the difference;
+`inplace` keeps its first size, 20,000 pushes, to show main's quadratic copying.
 
 | Pair | v0 code | v1 code | main v0 ms | branch v0 ms | branch v1 ms | v1 / v0 |
 |---|---|---|---:|---:|---:|---:|
-| wrapping | 32-bit hash with `%4294967296` | `u32` with `*%` | 6.22 | 6.24 | 3.19 | **0.51** |
-| small_results | sentinels in `int` | `i32!i32`, `u8!u8` and `?` | 10.77 | 10.71 | 6.59 | **0.62** |
-| parse | `w.isdigit?int(w):0` | `int(w)??0` | 10.54 | 9.90 | 7.56 | **0.76** |
-| results | sentinel `-1` through two calls | `int!str` and `?` through two calls | 3.00 | 3.01 | 2.91 | **0.97** |
-| dispatch | branch on an operation code | list of function values | 5.31 | 5.29 | 5.31 | **1.00** |
-| inplace | `xs=add(xs,v)` returning the list | `add(&xs,v)` | 173.20 | 1.56 | 1.62 | **1.04** |
+| small_results | sentinels in `int` | `i32!i32`, `u8!u8`, `?` and wrapping | 389.85 | 390.18 | 256.77 | **0.66** |
+| parse | `w.isdigit?int(w):0` | `int(w)??0` | 508.43 | 499.77 | 337.11 | **0.67** |
+| wrapping | 32-bit hash masked with `&0xFFFFFFFF` | `u32` with `*%` | 283.70 | 284.06 | 228.37 | **0.80** |
+| results | sentinel `-1` through two inlined calls | `int!str` and `?` | 188.96 | 188.86 | 152.58 | **0.81** |
+| inplace_large | `xs=add(xs,v)` returning the list | `add(&xs,v)` | not run | 231.69 | 230.90 | **1.00** |
+| dispatch | branch on an operation code, each call taking the last result | list of function values | 254.57 | 254.14 | 257.10 | **1.01** |
+| inplace | the same as inplace_large, 20,000 pushes | the same | 173.33 | 1.60 | 1.63 | **1.02** |
+| results_deep | sentinel `-1` through 8 recursive calls | `int!str` and `?` | 191.51 | 192.33 | 229.92 | **1.20** |
+| dispatch_calls | branch on an operation code, independent calls | list of function values | 211.88 | 211.78 | 301.25 | **1.42** |
 
-- No feature is slower than the v0 code it replaces by more than the noise between rounds.
-- `inplace` shows the largest change, and it is in v0: on main, a function that changes a list
+- **Where the v1 code does less work, it is faster.** `int(w)??0` parses once where the v0 idiom
+  scans the word twice; `*%` on a `u32` needs no mask. `small_results` mixes results with narrow
+  types and wrapping, so its ratio isolates neither.
+- **Two features cost time, and the code around them decides how much.** A call through a function
+  value is indirect and cannot be inlined: 1.01 when each call waits for the last one's result, 1.42
+  when the calls are independent. Results passed up through real calls cost 1.20 (next section).
+  A pair shows one feature written one way in one loop; do not read its ratio as the cost of a
+  whole program.
+- **`inplace`** shows the largest change, and it is in v0. On main, a function that changes a list
   parameter and returns it copied the list on every call, so building 20,000 items was quadratic.
-  This branch passes the caller's value in place when the caller assigns the result back to the
-  same variable, so the v0 program is 111 times faster and as fast as v1's `&`.
+  This branch hands the caller's value over when the result is assigned back to the same variable,
+  so the v0 program is 108 times faster and as fast as v1's `&`. At 500,000 lists of 1,000 items
+  (`inplace_large`), main's quadratic copying would take hours, so that pair was not run on main.
+
+### Tokens in the pairs
+
+The pairs are written to be timed, not to be short, and the v1 programs of the three result pairs
+declare their types (`f(x:int):int!str`) so that the C they compile to is fixed; inference gives the
+same types without them. Counted with the seven pinned tokenizers, as written, the v1 program is
+smaller in six of the nine pairs (`inplace` −11.4%, `inplace_large` −7.9%, `wrapping` −2.7%,
+`dispatch` −1.4%, `dispatch_calls` −1.3%, `parse` −0.5%) and larger in the result pairs: `results`
++7.4%, `results_deep` +3.1%, `small_results` +33.9%. Without the declared types, and with the same
+output, `results` is 2.5% and `results_deep` 1.8% smaller than v0, and `small_results` is still 10.0%
+larger, because its narrow numbers need conversions such as `i32(i%1000)`. These are loops of a few
+lines; [phase3-pilot.md](phase3-pilot.md) measures whole programs that models wrote.
+
+### Where `results_deep`'s cost comes from
+
+The v1 function returns its 16-byte `int!str` in two registers, as the v0 function returns its
+`int`. It does two more things on every call. It clears a 16-byte temporary on the stack, because
+the generated C zeroes temporaries with `memset`. And taking that temporary's address gives the
+function a stack-protector check, which Ubuntu's GCC adds by default (`-fstack-protector-strong`);
+the v0 function gets neither. Built from the same generated C, 11 rounds on the same core:
+
+| Flags | v0 ms | v1 ms | v1 / v0 |
+|---|---:|---:|---:|
+| `thorn build`'s (`-O2`, with Ubuntu's defaults) | 192.01 | 230.77 | 1.20 |
+| plus `-fno-stack-protector` | 192.44 | 211.36 | 1.10 |
+| plus `-fcf-protection=none -fno-stack-clash-protection` | 192.21 | 213.75 | 1.11 |
+
+The stack protector is half of the cost. Clearing only the temporaries that a later path could
+release, without taking their address, would remove both halves; that is Phase 4 work. Turning the
+stack protector off is not proposed: it is defense in depth for bugs in the compiler and runtime,
+and dropping it is a decision for the Phase 4 review.
 
 ## Two costs found and removed
 
-The first measurement of these pairs found two hidden costs in the v1 prototype (commit
-`338e520` removes both):
+The first measurement of these pairs found two hidden costs in the v1 prototype, which commit
+`338e520` removes. Timed again on the pairs at their current sizes, the v1 programs as compiled
+before the fixes (`cd3ac38`) and after:
 
-| Pair | v1 before (`cd3ac38`) ms | v1 after ms | after / before |
+| Pair | v1 before ms | v1 after ms | after / before |
 |---|---:|---:|---:|
-| small_results | 58.51 | 6.70 | 0.115 |
-| results | 11.95 | 2.90 | 0.243 |
-| parse | 16.64 | 7.61 | 0.457 |
-| dispatch, inplace, wrapping | | | 1.011, 1.007, 0.996 |
+| small_results | 2,795.29 | 254.35 | 0.091 |
+| results | 1,044.55 | 152.97 | 0.146 |
+| parse | 844.96 | 336.22 | 0.398 |
+| the other six | | | 0.993 to 1.030 |
 
 1. **The result tag stalled the CPU.** A result was `{ bool ok; union u; }`. With padding after the
    one-byte tag, GCC kept results in memory and read the tag back as part of a wider word: a
-   store-forwarding stall on every call. The tag is now as wide as the payload's alignment, so the
+   store-forwarding stall on every result. The tag is now as wide as the payload's alignment, so the
    struct has no padding, keeps its size, and stays in registers.
 2. **`??` built messages nobody read.** A failed conversion formatted and allocated its error
    message, which `??` then dropped. Under `??` the failing call now records only that it failed.
    Under `?` and `match`, which can read the message, nothing changed.
 
-The disassembly showed the cause of the first; disabling vectorization showed that it was not a
-difference in loop vectorization. The same check on enums, whose tag is also followed by padding,
-found no such cost (within 3%), so enums are unchanged.
+Before the fixes, `results` took 5.5 times and `small_results` 7.3 times as long as the v0 sentinel
+code, and `int(w)??0` 1.7 times as long as the v0 check. The first fix was found by reading the
+disassembly; neither that reading nor the checks that ruled out other causes (loop vectorization,
+the same padding in enums) are archived, so the table above is the evidence for the fixes.
 
 ## Reproduce
 
 ```sh
 cargo build --release
 git worktree add ../thorn-main 9be90f7 && (cd ../thorn-main && cargo build --release)
+git worktree add ../thorn-prefix cd3ac38 && (cd ../thorn-prefix && cargo build --release)
 nice -n 10 taskset -c 5 python bench/compare.py --baseline ../thorn-main/target/release/thorn \
-  --output bench/.work/compare.json
-# the fixes: build cd3ac38 the same way and add --baseline-v1 -p results -p parse ...
+  --no-baseline-for inplace_large --output bench/.work/compare.json
+nice -n 10 taskset -c 5 python bench/compare.py --baseline ../thorn-prefix/target/release/thorn \
+  --baseline-v1 -p feature/ --output bench/.work/compare-fixes.json
+# results_deep with other flags: thorn emit-c [--v1] bench/features/results_deep.v{0,1}.th,
+# then gcc -O2 -std=gnu11 -w [-fno-stack-protector ...] -o out file.c -lm, input results_deep.in
 ```

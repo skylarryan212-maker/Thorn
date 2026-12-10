@@ -20,6 +20,10 @@ size is read at run time so the C compiler cannot fold the loop away.
 | `inplace_large` | the same | the same | n = 500,000 rounds of 1,000 pushes |
 | `wrapping` | 32-bit FNV-1a in `int`, kept in range with `&0xFFFFFFFF` | `u32` with the wrapping multiply `*%` | n = 3,000 rounds of 100,000 bytes |
 
+The v1 programs of the result pairs declare their types, which inference would also find, so that the
+C they compile to is fixed. [phase3-runtime.md](../report/phase3-runtime.md#tokens-in-the-pairs) gives
+every pair's token counts, with and without those declarations.
+
 What a pair measures is narrow: one feature, written one way, in a loop. `dispatch` and
 `dispatch_calls` show how much the answer depends on the code around the feature. Read the ratios with
 the programs beside them, and do not generalize from one pair to a whole program.
