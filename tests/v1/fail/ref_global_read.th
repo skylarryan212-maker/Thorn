@@ -1,4 +1,4 @@
-# error: `put` reads the top-level variable `grid` itself, so `&grid` would let it see `grid` half-changed
+# error: `put` can run `total`, and `total` reads the top-level variable `grid`, so `&grid` would let it see `grid` half-changed
 grid=[0,0,0]
 total()=sum(grid)
 put(&g,i,v)=

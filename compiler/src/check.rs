@@ -4134,7 +4134,8 @@ pub(crate) fn lit_fits(t: &TypeTable, n: i128, ty: Ty, span: Span) -> Result<()>
 fn check_global_refs(fns: &[TFn], globals: &[(String, Ty)]) -> Result<()> {
     let n = fns.len();
     let mut direct: Vec<HashSet<GlobalId>> = vec![HashSet::new(); n];
-    let mut calls: Vec<Vec<FnId>> = vec![Vec::new(); n];
+    // what each function can run, and whether only through a function value
+    let mut calls: Vec<Vec<(FnId, bool)>> = vec![Vec::new(); n];
     let mut refs: Vec<(FnId, GlobalId, Span)> = Vec::new();
     let mut boxed: Vec<FnId> = Vec::new();
     let mut dynamic = vec![false; n];
@@ -4146,7 +4147,7 @@ fn check_global_refs(fns: &[TFn], globals: &[(String, Ty)]) -> Result<()> {
                     direct[i].insert(*g);
                 }
                 TExprKind::Call(fid, args) => {
-                    calls[i].push(*fid);
+                    calls[i].push((*fid, false));
                     for a in args {
                         if let TExprKind::Ref(p) = &a.kind {
                             if let Root::Global(g) = p.root() {
@@ -4155,21 +4156,23 @@ fn check_global_refs(fns: &[TFn], globals: &[(String, Ty)]) -> Result<()> {
                         }
                     }
                 }
-                TExprKind::CallClosure(fid, ..) => calls[i].push(*fid),
+                TExprKind::CallClosure(fid, ..) => calls[i].push((*fid, false)),
                 // a function value can run any function made into one
                 TExprKind::MakeFn(fid, _) => boxed.push(*fid),
                 TExprKind::CallFn(..) => dynamic[i] = true,
-                TExprKind::Builtin(b, _) => calls[i].extend(b.lambda()),
+                TExprKind::Builtin(b, _) => calls[i].extend(b.lambda().map(|f| (f, false))),
                 _ => {}
             }
         });
     }
     for (i, d) in dynamic.into_iter().enumerate() {
         if d {
-            calls[i].extend(boxed.iter().copied());
+            calls[i].extend(boxed.iter().map(|&f| (f, true)));
         }
     }
     for (callee, g, span) in refs {
+        // how each function was reached: from which one, and whether through a function value
+        let mut from: Vec<Option<(FnId, bool)>> = vec![None; n];
         let mut seen = vec![false; n];
         let mut stack = vec![callee];
         while let Some(f) = stack.pop() {
@@ -4178,18 +4181,34 @@ fn check_global_refs(fns: &[TFn], globals: &[(String, Ty)]) -> Result<()> {
             }
             if direct[f as usize].contains(&g) {
                 let gn = &globals[g as usize].0;
-                return Err(Diag::new(
-                    span,
-                    format!(
-                        "`{}` reads the top-level variable `{gn}` itself, so `&{gn}` would let it see `{gn}` half-changed",
-                        source_name(&fns[callee as usize].name)
-                    ),
-                )
-                .help(format!(
+                let cn = source_name(&fns[callee as usize].name);
+                let mut through_value = false;
+                let mut at = f;
+                while let Some((prev, dynamic)) = from[at as usize] {
+                    through_value |= dynamic;
+                    at = prev;
+                }
+                let msg = if f == callee {
+                    format!("`{cn}` reads the top-level variable `{gn}` itself, so `&{gn}` would let it see `{gn}` half-changed")
+                } else {
+                    let rn = source_name(&fns[f as usize].name);
+                    let how = if through_value {
+                        " through a function value"
+                    } else {
+                        ""
+                    };
+                    format!("`{cn}` can run `{rn}`{how}, and `{rn}` reads the top-level variable `{gn}`, so `&{gn}` would let it see `{gn}` half-changed")
+                };
+                return Err(Diag::new(span, msg).help(format!(
                     "pass `{gn}` as an argument to the functions that read it, or return the new value: `{gn}=f({gn})`"
                 )));
             }
-            stack.extend(calls[f as usize].iter().copied());
+            for &(next, dynamic) in &calls[f as usize] {
+                if !seen[next as usize] && from[next as usize].is_none() && next != callee {
+                    from[next as usize] = Some((f, dynamic));
+                }
+                stack.push(next);
+            }
         }
     }
     Ok(())
