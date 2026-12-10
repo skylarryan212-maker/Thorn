@@ -361,10 +361,15 @@ impl<'a, 'b> Parser<'a, 'b> {
     }
 
     fn type_expr(&mut self) -> Result<TypeExpr> {
-        let t = self.type_atom()?;
+        let mut t = self.type_atom()?;
         if self.v1 && self.eat(&Tok::Bang) {
             let e = self.type_atom()?;
-            return Ok(TypeExpr::Result(Box::new(t), Box::new(e)));
+            t = TypeExpr::Result(Box::new(t), Box::new(e));
+        }
+        // v1: `int->str`, a function of one parameter (`(a,b)->r` is parsed in `type_atom`)
+        if self.v1 && self.eat(&Tok::Arrow) {
+            let ret = self.type_expr()?;
+            return Ok(TypeExpr::Fn(vec![t], Box::new(ret)));
         }
         Ok(t)
     }
@@ -403,13 +408,24 @@ impl<'a, 'b> Parser<'a, 'b> {
             Tok::LParen => {
                 self.bump();
                 let mut items = Vec::new();
+                let mut comma = false;
                 while self.peek() != &Tok::RParen {
                     items.push(self.type_expr()?);
-                    if !self.eat(&Tok::Comma) {
+                    comma = self.eat(&Tok::Comma);
+                    if !comma {
                         break;
                     }
                 }
                 self.expect(&Tok::RParen, "`)`")?;
+                if self.v1 && self.eat(&Tok::Arrow) {
+                    // `(a,b)->r`, `()->r`: a function type
+                    let ret = self.type_expr()?;
+                    return Ok(TypeExpr::Fn(items, Box::new(ret)));
+                }
+                if self.v1 && items.len() == 1 && !comma {
+                    // `(int->int)!str`: parentheses group
+                    return Ok(items.pop().expect("one item"));
+                }
                 Ok(TypeExpr::Tuple(items))
             }
             _ => Err(self.unexpected("a type")),

@@ -56,6 +56,7 @@ pub fn generate(p: TProgram, src: &Source) -> String {
         lit_ids: HashMap::new(),
         specs: String::new(),
         spec_count: 0,
+        fnvals: String::new(),
     };
     g.run(p.main)
 }
@@ -82,6 +83,9 @@ struct Gen<'a> {
     lit_ids: HashMap<String, usize>,
     specs: String,
     spec_count: usize,
+    /// Function values' wrappers and makers (v1): they call instances, so they follow the
+    /// instances' prototypes.
+    fnvals: String,
 }
 
 /// What a list-consuming builtin walks: a list value (C expression and type) or a range of ints.
@@ -192,6 +196,10 @@ impl<'a> Gen<'a> {
                 self.ensure(*o);
                 self.ensure(*e);
             }
+            TyKind::Fn(ps, r) => {
+                ps.iter().for_each(|&p| self.ensure(p));
+                self.ensure(*r);
+            }
             TyKind::Record(r) => {
                 let fields: Vec<Ty> = self.t.records[*r as usize]
                     .fields
@@ -258,7 +266,101 @@ impl<'a> Gen<'a> {
                 self.emit_struct(t);
             }
             TyKind::Enum(e) => self.emit_enum(t, e),
+            TyKind::Fn(..) => {
+                writeln!(self.fwd, "typedef struct {c} {c};").unwrap();
+                self.emit_fn_type(t);
+            }
             _ => {}
+        }
+    }
+
+    /// A function value (v1): the code to run and what it captured. Calls pass the environment
+    /// first, then the arguments, borrowed.
+    fn emit_fn_type(&mut self, t: Ty) {
+        if !self.struct_done.insert(t) {
+            return;
+        }
+        let (c, k) = (self.cty(t), self.key(t));
+        let TyKind::Fn(ps, r) = self.kind(t) else {
+            unreachable!()
+        };
+        let mut params = vec!["RtFnEnv *".to_string()];
+        params.extend(ps.iter().map(|&p| self.cty(p)));
+        writeln!(
+            self.structs,
+            "struct {c} {{ {} (*fn)({}); RtFnEnv *env; }};",
+            self.cty(r),
+            params.join(", ")
+        )
+        .unwrap();
+        writeln!(
+            self.protos,
+            "static inline {c} retain_{k}({c} x) {{ rt_fn_retain(x.env); return x; }}\nstatic inline void release_{k}({c} x) {{ rt_fn_release(x.env); }}\nstatic inline void repr_{k}(Str *sb, {c} x) {{ (void)x; sb_adds(sb, \"<function>\"); }}\nstatic inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
+        )
+        .unwrap();
+    }
+
+    /// The code a function value made from instance `fid` (of the exact function `clo`) runs:
+    /// it unpacks the captured values and calls the instance. Values that the instance keeps get
+    /// a reference of their own, since a function value's arguments are borrowed.
+    fn ensure_fn_wrapper(&mut self, fid: FnId, clo: Ty, fty: Ty) {
+        if !self.lazy_done.insert(format!("fnwrap{fid}")) {
+            return;
+        }
+        let f = &self.fns[fid as usize];
+        let ncaps = match self.kind(clo) {
+            TyKind::Closure(c) => self.t.closures[c as usize].captures.len(),
+            _ => 0,
+        };
+        let (cc, ck, fc) = (self.cty(clo), self.key(clo), self.cty(fty));
+        let mut params = vec!["RtFnEnv *e".to_string()];
+        let mut args = Vec::new();
+        let mut pre = String::new();
+        if f.env.is_some() {
+            if ncaps > 0 {
+                args.push(format!("&((fnbox_{ck} *)e)->env"));
+            } else {
+                pre = format!(" (void)e; {cc} env0 = {{0}};");
+                args.push("&env0".into());
+            }
+        } else {
+            pre = " (void)e;".into();
+        }
+        for (i, &p) in f.params.iter().enumerate() {
+            let ty = f.locals[p as usize].1;
+            params.push(format!("{} a{i}", self.cty(ty)));
+            args.push(if self.consumed[fid as usize][i] {
+                format!("retain_{}(a{i})", self.key(ty))
+            } else {
+                format!("a{i}")
+            });
+        }
+        let call = format!("{}({})", f.name, args.join(", "));
+        let body = if self.is_void(f.ret) {
+            format!("{call};")
+        } else {
+            format!("return {call};")
+        };
+        writeln!(
+            self.fnvals,
+            "static {} fnwrap_{fid}({}) {{{pre} {body} }}",
+            self.cty(f.ret),
+            params.join(", ")
+        )
+        .unwrap();
+        if ncaps > 0 {
+            if self.lazy_done.insert(format!("fnbox{ck}")) {
+                writeln!(
+                    self.helpers,
+                    "typedef struct {{ RtFnEnv h; {cc} env; }} fnbox_{ck};\nstatic void fndrop_{ck}(RtFnEnv *e) {{ release_{ck}(((fnbox_{ck} *)e)->env); }}"
+                )
+                .unwrap();
+            }
+            writeln!(
+                self.fnvals,
+                "static {fc} fnmake_{fid}({cc} env) {{ fnbox_{ck} *b = (fnbox_{ck} *)rt_alloc(sizeof *b); b->h.rc = 1; b->h.drop = fndrop_{ck}; b->env = env; return ({fc}){{fnwrap_{fid}, &b->h}}; }}"
+            )
+            .unwrap();
         }
     }
 
@@ -415,11 +517,12 @@ impl<'a> Gen<'a> {
 
     /// A struct type that `t` holds by value must be complete before `t`.
     fn emit_by_value(&mut self, t: Ty) {
-        if matches!(
-            self.kind(t),
-            TyKind::Tuple(_) | TyKind::Record(_) | TyKind::Closure(_) | TyKind::Result(..)
-        ) {
-            self.emit_struct(t);
+        match self.kind(t) {
+            TyKind::Tuple(_) | TyKind::Record(_) | TyKind::Closure(_) | TyKind::Result(..) => {
+                self.emit_struct(t)
+            }
+            TyKind::Fn(..) => self.emit_fn_type(t),
+            _ => {}
         }
     }
 
@@ -814,6 +917,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         out += &self.specs;
         out += &globals;
         out += &fn_protos;
+        out += &self.fnvals;
         out += "static void thorn_main(void);\n";
         out += &self.code;
         write!(
@@ -1894,6 +1998,30 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 let code = format!("(({}){{{}}})", self.cty(e.ty), parts.join(", "));
                 self.new_owned(fx, e.ty, &code)
             }
+            TExprKind::MakeFn(fid, inner) => {
+                self.ensure_fn_wrapper(*fid, inner.ty, e.ty);
+                let ncaps = match self.kind(inner.ty) {
+                    TyKind::Closure(c) => self.t.closures[c as usize].captures.len(),
+                    _ => 0,
+                };
+                let v = self.expr(fx, inner);
+                if ncaps == 0 {
+                    // nothing captured: no environment to allocate
+                    return Val::b(format!("(({}){{fnwrap_{fid}, NULL}})", self.cty(e.ty)));
+                }
+                let env = self.take(fx, v, inner.ty);
+                self.new_owned(fx, e.ty, &format!("fnmake_{fid}({env})"))
+            }
+            TExprKind::CallFn(callee, args) => {
+                let fv = self.operand_before(fx, callee, args);
+                let fv = self.addressable(fx, fv, callee.ty);
+                let vals = self.operands(fx, args);
+                let mut a = vec![format!("{}.env", fv.c)];
+                a.extend(vals.into_iter().map(|v| v.c));
+                let call = format!("{}.fn({})", fv.c, a.join(", "));
+                self.call_result(fx, e.ty, call)
+            }
+            TExprKind::EnvSelf => Val::b("(*env)"),
             TExprKind::CallClosure(fid, clo, args) => {
                 let cv = self.expr(fx, clo);
                 let cv = self.addressable(fx, cv, clo.ty);
@@ -3455,10 +3583,11 @@ fn walk_expr(e: &TExpr, f: &mut dyn FnMut(&TExpr)) {
             walk_expr(a, f);
             walk_expr(b, f)
         }
-        TExprKind::CallClosure(_, c, args) => {
+        TExprKind::CallClosure(_, c, args) | TExprKind::CallFn(c, args) => {
             walk_expr(c, f);
             args.iter().for_each(|i| walk_expr(i, f))
         }
+        TExprKind::MakeFn(_, x) => walk_expr(x, f),
         TExprKind::Slice(b, lo, hi) => {
             walk_expr(b, f);
             lo.iter().for_each(|x| walk_expr(x, f));

@@ -809,6 +809,30 @@ static Str rt_chr(int64_t cp, int line) {
     return str_new(b, n);
 }
 
+/* ------------------------------------------------------------------ function values (v1) */
+
+/* What a function value captured, on the heap: reference counted, and released by the drop
+   function of the function that made it. A function value that captured nothing has none. */
+typedef struct RtFnEnv {
+    int64_t rc;
+    void (*drop)(struct RtFnEnv *);
+} RtFnEnv;
+static inline void rt_fn_retain(RtFnEnv *e) {
+    if (e) {
+        RT_CHECK_LIVE(e->rc);
+        e->rc++;
+    }
+}
+static inline void rt_fn_release(RtFnEnv *e) {
+    if (e) {
+        RT_CHECK_LIVE(e->rc);
+        if (--e->rc == 0) {
+            e->drop(e);
+            rt_free(e);
+        }
+    }
+}
+
 /* ------------------------------------------------------------------ number <-> text */
 
 static int rt_fmt_u64(char *buf, uint64_t v) {

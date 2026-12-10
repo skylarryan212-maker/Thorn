@@ -81,6 +81,8 @@ pub enum TypeExpr {
     Tuple(Vec<TypeExpr>),
     /// `T!E` (v1): a `T`, or an error `E`.
     Result(Box<TypeExpr>, Box<TypeExpr>),
+    /// `(A,B)->R` or `A->R` (v1): a function value.
+    Fn(Vec<TypeExpr>, Box<TypeExpr>),
 }
 
 #[derive(Debug, Clone, Default)]

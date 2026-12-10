@@ -689,6 +689,12 @@ impl Rewriter<'_> {
                 }
                 Ok(())
             }
+            TypeExpr::Fn(params, ret) => {
+                for p in params {
+                    self.ty(p)?;
+                }
+                self.ty(ret)
+            }
         }
     }
 }

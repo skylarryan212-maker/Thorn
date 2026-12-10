@@ -190,8 +190,12 @@ impl<'p> Checker<'p> {
         false
     }
 
+    /// An exact function or (v1) a function value.
     fn is_closure(&self, t: Ty) -> bool {
-        matches!(self.t.kind(self.t.shallow(t)), TyKind::Closure(_))
+        matches!(
+            self.t.kind(self.t.shallow(t)),
+            TyKind::Closure(_) | TyKind::Fn(..)
+        )
     }
 
     /// Instantiate a lambda argument for the given parameter types; returns (instance, result type).
@@ -211,9 +215,28 @@ impl<'p> Checker<'p> {
                 format!("`{name}` expects a lambda here, e.g. `{name}{{_*2}}`"),
             ));
         }
+        if let Some((ps, _)) = self.t.fn_parts(f.ty) {
+            // a function value: the builtin calls it through an adapter instance
+            if ps.len() != params.len() {
+                return Err(Diag::new(
+                    f.span,
+                    format!(
+                        "`{name}` calls this function with {} argument(s), but {} takes {}",
+                        params.len(),
+                        self.t.display(f.ty),
+                        ps.len()
+                    ),
+                ));
+            }
+            for (&p, &want) in ps.iter().zip(params) {
+                self.unify_at(p, want, f.span, &format!("argument of `{name}`"))?;
+            }
+            let (fid, ret) = self.fn_adapter(f.ty);
+            return Ok(self.need(cx, ret, f.span)?.map(|r| (fid, r)));
+        }
         let mut tys = Vec::new();
         for &p in params {
-            match self.need_deep(cx, p, f.span)? {
+            match self.need_known(cx, p, f.span)? {
                 Some(t) => tys.push(t),
                 None => return Ok(None),
             }

@@ -140,6 +140,9 @@ pub enum TyKind {
     Record(u32),
     Enum(u32),
     Closure(u32),
+    /// A function value (v1): any function with these parameter and return types. It holds the
+    /// function's code and captured values, and calls go through it.
+    Fn(Vec<Ty>, Ty),
     Var(u32),
 }
 
@@ -152,6 +155,11 @@ pub struct VarState {
     /// A literal stored in a variable (v1): `int` or `float` only, as in v0, so `s=0;s+=b` with a
     /// `u8` `b` makes an `int` sum rather than a `u8` one that overflows at 255.
     pub stored: bool,
+    /// A site where a function becomes a value (v1): a lambda, a named function used as a value,
+    /// or a variable read whose value is a function. Bound to that exact function, which costs
+    /// nothing to pass and call; when a different function meets it, the binding changes to a
+    /// function type (`Fn`) and the site makes a function value instead.
+    pub site: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -184,6 +192,10 @@ pub enum ClosureOrigin {
 pub struct ClosureDef {
     pub origin: ClosureOrigin,
     pub captures: Vec<(String, Ty)>,
+    /// How many arguments it takes. `flex`: a lambda that names no parameter and does not use
+    /// `_`, which also accepts (and ignores) one argument.
+    pub arity: usize,
+    pub flex: bool,
 }
 
 /// What a type can do, beyond being stored and passed around.
@@ -205,6 +217,9 @@ pub struct TypeTable {
     closure_intern: HashMap<(ClosureOrigin, Vec<Ty>), u32>,
     /// Incremented on every variable binding; used to detect progress between checker passes.
     pub bind_count: u64,
+    /// Incremented when a function site turns into a function value: code checked before that
+    /// saw the exact function, so the checker checks everything again.
+    pub promotions: u64,
 }
 
 pub enum Mismatch {
@@ -261,6 +276,73 @@ impl TypeTable {
 
     pub fn result(&mut self, ok: Ty, err: Ty) -> Ty {
         self.mk(TyKind::Result(ok, err))
+    }
+
+    pub fn func(&mut self, params: Vec<Ty>, ret: Ty) -> Ty {
+        self.mk(TyKind::Fn(params, ret))
+    }
+
+    /// The parameter and return types when `t` is a function type.
+    pub fn fn_parts(&self, t: Ty) -> Option<(Vec<Ty>, Ty)> {
+        match self.kind(self.shallow(t)) {
+            TyKind::Fn(ps, r) => Some((ps.clone(), *r)),
+            _ => None,
+        }
+    }
+
+    /// A new site variable bound to the exact function `clo` (see `VarState::site`).
+    pub fn site_var(&mut self, clo: Ty) -> Ty {
+        let t = self.var(false, false);
+        let TyKind::Var(v) = *self.kind(t) else {
+            unreachable!()
+        };
+        self.vars[v as usize].site = true;
+        self.bind(v, clo);
+        t
+    }
+
+    /// Point the site variable `site` at a new exact function: its captured values have types
+    /// that are known better now. Code checked before saw the old one, so it counts as a
+    /// promotion: the checker checks everything again.
+    pub fn rebind_site(&mut self, site: Ty, to: Ty) {
+        let TyKind::Var(v) = *self.kind(site) else {
+            unreachable!("a site is a variable")
+        };
+        self.bind(v, to);
+        self.promotions += 1;
+    }
+
+    /// Like `resolve`, but an exact function inside a list, map, set, tuple or result keeps the
+    /// site that made it. An instance that gets such a value can then turn the caller's site
+    /// into a function value, e.g. when it pushes a different function into the list.
+    pub fn resolve_keeping_sites(&mut self, t: Ty) -> Ty {
+        self.resolve_k(t, false)
+    }
+
+    fn resolve_k(&mut self, t: Ty, nested: bool) -> Ty {
+        let h = self.head(t);
+        if nested && self.bound_site(h).is_some() {
+            return h;
+        }
+        let t = self.shallow(h);
+        let kind = self.kind(t).clone();
+        let rebuilt = match kind {
+            TyKind::List(e) => TyKind::List(self.resolve_k(e, true)),
+            TyKind::Map(k, v) => TyKind::Map(self.resolve_k(k, true), self.resolve_k(v, true)),
+            TyKind::Set(e) => TyKind::Set(self.resolve_k(e, true)),
+            TyKind::Tuple(items) => {
+                TyKind::Tuple(items.into_iter().map(|i| self.resolve_k(i, true)).collect())
+            }
+            TyKind::Result(o, e) => {
+                TyKind::Result(self.resolve_k(o, true), self.resolve_k(e, true))
+            }
+            TyKind::Fn(ps, r) => TyKind::Fn(
+                ps.into_iter().map(|p| self.resolve_k(p, true)).collect(),
+                self.resolve_k(r, true),
+            ),
+            _ => return t,
+        };
+        self.mk(rebuilt)
     }
 
     /// The success and error types when `t` is a result.
@@ -339,6 +421,7 @@ impl TypeTable {
             numeric,
             float,
             stored: false,
+            site: false,
         });
         // Vars are never shared through the intern table, so each one gets its own handle.
         let t = Ty(self.kinds.len() as u32);
@@ -346,7 +429,12 @@ impl TypeTable {
         t
     }
 
-    pub fn closure(&mut self, origin: ClosureOrigin, captures: Vec<(String, Ty)>) -> Ty {
+    pub fn closure(
+        &mut self,
+        origin: ClosureOrigin,
+        captures: Vec<(String, Ty)>,
+        (arity, flex): (usize, bool),
+    ) -> Ty {
         let key = (
             origin.clone(),
             captures.iter().map(|c| c.1).collect::<Vec<_>>(),
@@ -355,7 +443,12 @@ impl TypeTable {
             Some(&id) => id,
             None => {
                 let id = self.closures.len() as u32;
-                self.closures.push(ClosureDef { origin, captures });
+                self.closures.push(ClosureDef {
+                    origin,
+                    captures,
+                    arity,
+                    flex,
+                });
                 self.closure_intern.insert(key, id);
                 id
             }
@@ -403,6 +496,10 @@ impl TypeTable {
                 TyKind::Tuple(items.into_iter().map(|i| self.resolve(i)).collect())
             }
             TyKind::Result(o, e) => TyKind::Result(self.resolve(o), self.resolve(e)),
+            TyKind::Fn(ps, r) => TyKind::Fn(
+                ps.into_iter().map(|p| self.resolve(p)).collect(),
+                self.resolve(r),
+            ),
             _ => return t,
         };
         self.mk(rebuilt)
@@ -418,6 +515,20 @@ impl TypeTable {
                 self.is_concrete(*k) && self.is_concrete(*v)
             }
             TyKind::Tuple(items) => items.iter().all(|&i| self.is_concrete(i)),
+            TyKind::Fn(ps, r) => ps.iter().all(|&p| self.is_concrete(p)) && self.is_concrete(*r),
+            _ => true,
+        }
+    }
+
+    /// True when nothing in `t` is unknown except inside function types, whose parameter and
+    /// result types may stay open until the function is called.
+    pub fn is_known(&self, t: Ty) -> bool {
+        let t = self.shallow(t);
+        match self.kind(t) {
+            TyKind::Var(_) => false,
+            TyKind::List(e) | TyKind::Set(e) => self.is_known(*e),
+            TyKind::Map(k, v) | TyKind::Result(k, v) => self.is_known(*k) && self.is_known(*v),
+            TyKind::Tuple(items) => items.iter().all(|&i| self.is_known(i)),
             _ => true,
         }
     }
@@ -435,6 +546,10 @@ impl TypeTable {
                 self.default_all(v);
             }
             TyKind::Tuple(items) => items.into_iter().for_each(|i| self.default_all(i)),
+            TyKind::Fn(ps, r) => {
+                ps.into_iter().for_each(|p| self.default_all(p));
+                self.default_all(r);
+            }
             _ => {}
         }
     }
@@ -457,6 +572,10 @@ impl TypeTable {
                 self.default_numeric(v);
             }
             TyKind::Tuple(items) => items.into_iter().for_each(|i| self.default_numeric(i)),
+            TyKind::Fn(ps, r) => {
+                ps.into_iter().for_each(|p| self.default_numeric(p));
+                self.default_numeric(r);
+            }
             _ => {}
         }
     }
@@ -468,11 +587,114 @@ impl TypeTable {
             TyKind::List(e) | TyKind::Set(e) => self.occurs(v, *e),
             TyKind::Map(k, x) | TyKind::Result(k, x) => self.occurs(v, *k) || self.occurs(v, *x),
             TyKind::Tuple(items) => items.iter().any(|&i| self.occurs(v, i)),
+            TyKind::Fn(ps, r) => ps.iter().any(|&p| self.occurs(v, p)) || self.occurs(v, *r),
             _ => false,
         }
     }
 
+    /// Follow bindings, but stop at a site variable still bound to its exact function, so a
+    /// variable bound to the site follows it when it turns into a function type.
+    fn head(&self, mut t: Ty) -> Ty {
+        while let TyKind::Var(v) = self.kind(t) {
+            let s = &self.vars[*v as usize];
+            match s.binding {
+                Some(b) if s.site && matches!(self.kind(b), TyKind::Closure(_)) => return t,
+                Some(b) => t = b,
+                None => return t,
+            }
+        }
+        t
+    }
+
+    /// The exact function a site variable is bound to, when `t` is such a variable.
+    fn bound_site(&self, t: Ty) -> Option<(u32, Ty)> {
+        let TyKind::Var(v) = *self.kind(t) else {
+            return None;
+        };
+        let s = &self.vars[v as usize];
+        match s.binding {
+            Some(b) if s.site && matches!(self.kind(b), TyKind::Closure(_)) => Some((v, b)),
+            _ => None,
+        }
+    }
+
+    /// How many arguments the exact function `clo` takes, and whether it also takes one.
+    pub fn arity(&self, clo: Ty) -> (usize, bool) {
+        match self.kind(self.shallow(clo)) {
+            TyKind::Closure(c) => {
+                let d = &self.closures[*c as usize];
+                (d.arity, d.flex)
+            }
+            _ => (0, false),
+        }
+    }
+
+    /// Whether the exact function `clo` can be called with `n` arguments.
+    fn takes(&self, clo: Ty, n: usize) -> bool {
+        let (a, flex) = self.arity(clo);
+        a == n || flex && n == 1
+    }
+
+    /// Turn site `v` into the function type `f`. Code checked so far saw the exact function.
+    fn promote(&mut self, v: u32, f: Ty) {
+        self.bind(v, f);
+        self.promotions += 1;
+    }
+
+    /// Unify when either side is a site still bound to its exact function: the same function
+    /// unifies as it is; a different function, or a function type, turns the sites into one
+    /// function type. None when neither side is such a site.
+    fn unify_sites(&mut self, a: Ty, b: Ty) -> Option<Result<(), Mismatch>> {
+        let (sa, sb) = (self.bound_site(a), self.bound_site(b));
+        let ((v, clo), site, other) = match (sa, sb) {
+            (None, None) => return None,
+            (Some((v, x)), Some((w, y))) => {
+                if x == y {
+                    return Some(Ok(()));
+                }
+                let ((ax, fx), (ay, fy)) = (self.arity(x), self.arity(y));
+                let n = if ax == ay {
+                    ax
+                } else if fx && ay == 1 || fy && ax == 1 {
+                    1
+                } else {
+                    return Some(Err(Mismatch::Types(x, y)));
+                };
+                let params = (0..n).map(|_| self.var(false, false)).collect();
+                let ret = self.var(false, false);
+                let f = self.func(params, ret);
+                self.promote(v, f);
+                self.promote(w, f);
+                return Some(Ok(()));
+            }
+            (Some(s), None) => (s, a, b),
+            (None, Some(s)) => (s, b, a),
+        };
+        let o = self.shallow(other);
+        Some(match self.kind(o).clone() {
+            TyKind::Never => Ok(()),
+            TyKind::Var(u) if self.vars[u as usize].numeric => Err(Mismatch::Numeric(clo)),
+            TyKind::Var(u) => {
+                // an unknown type meets the function: it follows the site from now on
+                self.bind(u, site);
+                Ok(())
+            }
+            TyKind::Fn(ps, _) if self.takes(clo, ps.len()) => {
+                self.promote(v, o);
+                Ok(())
+            }
+            _ => Err(Mismatch::Types(clo, o)),
+        })
+    }
+
     pub fn unify(&mut self, a: Ty, b: Ty) -> Result<(), Mismatch> {
+        let (a, b) = (self.head(a), self.head(b));
+        if a == b {
+            return Ok(());
+        }
+        if let Some(r) = self.unify_sites(a, b) {
+            return r;
+        }
         let (a, b) = (self.shallow(a), self.shallow(b));
         if a == b {
             return Ok(());
@@ -533,6 +755,12 @@ impl TypeTable {
                 }
                 Ok(())
             }
+            (TyKind::Fn(xs, r1), TyKind::Fn(ys, r2)) if xs.len() == ys.len() => {
+                for (x, y) in xs.into_iter().zip(ys) {
+                    self.unify(x, y)?;
+                }
+                self.unify(r1, r2)
+            }
             _ => Err(Mismatch::Types(a, b)),
         }
     }
@@ -563,6 +791,29 @@ impl TypeTable {
             TyKind::Record(r) => self.records[*r as usize].name.clone(),
             TyKind::Enum(e) => self.enums[*e as usize].name.clone(),
             TyKind::Closure(_) => "function".into(),
+            TyKind::Fn(ps, r) => {
+                let show = |t: Ty| {
+                    if self.kind(self.shallow(t)) == &TyKind::Unit {
+                        "()".to_string()
+                    } else {
+                        self.display(t)
+                    }
+                };
+                let simple = ps.len() == 1
+                    && !matches!(
+                        self.kind(self.shallow(ps[0])),
+                        TyKind::Fn(..) | TyKind::Tuple(_) | TyKind::Unit | TyKind::Result(..)
+                    );
+                let params = if simple {
+                    show(ps[0])
+                } else {
+                    format!(
+                        "({})",
+                        ps.iter().map(|&p| show(p)).collect::<Vec<_>>().join(",")
+                    )
+                };
+                format!("{params}->{}", show(*r))
+            }
             TyKind::Var(v) if self.vars[*v as usize].float => "float".into(),
             TyKind::Var(v) if self.vars[*v as usize].numeric => "number".into(),
             TyKind::Var(_) => "?".into(),
@@ -594,7 +845,7 @@ impl TypeTable {
         match self.kind(t) {
             // Not known yet: it is checked again once it is, or defaults to int, which can do all.
             TyKind::Var(_) => true,
-            TyKind::Closure(_) => false,
+            TyKind::Closure(_) | TyKind::Fn(..) => false,
             TyKind::Int | TyKind::Float | TyKind::Num(_) | TyKind::Str | TyKind::Bool => true,
             TyKind::Unit | TyKind::Never => cap != Cap::Ord,
             TyKind::List(e) => self.capable(*e, cap, seen),
@@ -636,9 +887,12 @@ impl TypeTable {
             | TyKind::Unit
             | TyKind::Never
             | TyKind::Var(_) => false,
-            TyKind::Str | TyKind::List(_) | TyKind::Map(..) | TyKind::Set(_) | TyKind::Enum(_) => {
-                true
-            }
+            TyKind::Str
+            | TyKind::List(_)
+            | TyKind::Map(..)
+            | TyKind::Set(_)
+            | TyKind::Enum(_)
+            | TyKind::Fn(..) => true,
             TyKind::Tuple(items) => items.iter().any(|&i| self.is_managed(i)),
             TyKind::Result(o, e) => self.is_managed(*o) || self.is_managed(*e),
             TyKind::Record(r) => self.records[*r as usize]

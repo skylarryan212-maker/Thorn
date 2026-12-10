@@ -21,7 +21,16 @@ use std::collections::{HashMap, HashSet};
 enum InstKey {
     Fn(String, Vec<Ty>),
     Lambda(Ty, Vec<Ty>),
+    /// v1: an instance that calls the function value it gets as environment, so builtins that
+    /// take a lambda (`xs.map(f)`) also take a function value.
+    Adapter(Ty),
 }
+
+/// Offset of a function site's hint key from its node's id (see `Checker::site`).
+const SITE_HINT: NodeId = 2_000_000_000;
+
+/// How many times function sites may turn into function values before the checker gives up.
+const MAX_PROMOTIONS: u64 = 10_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum SlotState {
@@ -308,6 +317,14 @@ impl<'p> Checker<'p> {
                 let (o, e) = (self.type_expr(o)?, self.type_expr(e)?);
                 self.t.result(o, e)
             }
+            TypeExpr::Fn(params, ret) => {
+                let params = params
+                    .iter()
+                    .map(|p| self.type_expr(p))
+                    .collect::<Result<Vec<_>>>()?;
+                let ret = self.type_expr(ret)?;
+                self.t.func(params, ret)
+            }
         })
     }
 
@@ -351,6 +368,7 @@ impl<'p> Checker<'p> {
             new_hints: vec![],
             fallible: None,
         };
+        let promotions = self.t.promotions;
         let result = match &key {
             InstKey::Fn(name, _) if name == MAIN => {
                 cx.is_main = true;
@@ -358,9 +376,28 @@ impl<'p> Checker<'p> {
             }
             InstKey::Fn(name, args) => self.check_fn(&mut cx, name, args),
             InstKey::Lambda(clo, args) => self.check_lambda(&mut cx, *clo, args),
+            InstKey::Adapter(fty) => Ok(self.adapter_body(id, *fty)),
         };
         self.depth -= 1;
         let tfn = result?;
+        if self.t.promotions != promotions {
+            // A function site became a function value. Whatever was checked before saw the
+            // exact function there, so everything is checked again.
+            if self.t.promotions > MAX_PROMOTIONS {
+                return Err(Diag::new(
+                    tfn.span,
+                    "too many functions meet in one place to work out their function types",
+                )
+                .help("write the function type where the functions are stored, e.g. `fs:[int->int]=[]`"));
+            }
+            for (i, s) in self.slots.iter_mut().enumerate() {
+                if i != id as usize && s.state == SlotState::Done {
+                    s.state = SlotState::Incomplete;
+                    s.tfn = None;
+                }
+            }
+            cx.incomplete = true;
+        }
         let slot = &mut self.slots[id as usize];
         for (node, ty) in cx.new_hints {
             slot.hints.insert(node, ty);
@@ -600,7 +637,7 @@ impl<'p> Checker<'p> {
                 return Ok(te);
             }
             let te = if self.is_float(ok) {
-                self.coerce_to(ok, te, ctx)?
+                self.coerce_to(cx, ok, te, ctx)?
             } else {
                 self.widen_or_keep(te, ok)
             };
@@ -609,7 +646,7 @@ impl<'p> Checker<'p> {
             return Ok(self.mk(ret, span, TExprKind::MakeOk(Box::new(te))));
         }
         let te = if self.is_float(ret) {
-            self.coerce_to(ret, te, ctx)?
+            self.coerce_to(cx, ret, te, ctx)?
         } else {
             self.widen_or_keep(te, ret)
         };
@@ -696,12 +733,14 @@ impl<'p> Checker<'p> {
         for (p, &a) in def.params.iter().zip(args) {
             let a = if let Some(te) = &p.ty {
                 let want = self.type_expr(te)?;
-                // v1: a value that converts without loss passes too (`f(x:int)` takes a u8)
+                // v1: a value that converts without loss passes too (`f(x:int)` takes a u8),
+                // and so does a function where a function type is written (`f(g:int->int)`)
                 let widens = self.v1
-                    && matches!(
+                    && (matches!(
                         (self.t.num_info(a), self.t.num_info(want)),
                         (Some(x), Some(y)) if x.fits_in(y)
-                    );
+                    ) || matches!(self.t.kind(self.t.shallow(a)), TyKind::Closure(_))
+                        && self.t.fn_parts(want).is_some());
                 if !widens && self.t.unify(a, want).is_err() {
                     let d = Diag::new(
                         span,
@@ -722,7 +761,11 @@ impl<'p> Checker<'p> {
                 a
             };
             self.t.default_numeric(a);
-            arg_tys.push(self.t.resolve(a));
+            arg_tys.push(if self.v1 {
+                self.t.resolve_keeping_sites(a)
+            } else {
+                self.t.resolve(a)
+            });
         }
         let key = InstKey::Fn(name.to_string(), arg_tys);
         if let Some(&id) = self.insts.get(&key) {
@@ -775,7 +818,11 @@ impl<'p> Checker<'p> {
                 let mut arg_tys = Vec::new();
                 for &a in args {
                     self.t.default_numeric(a);
-                    arg_tys.push(self.t.resolve(a));
+                    arg_tys.push(if self.v1 {
+                        self.t.resolve_keeping_sites(a)
+                    } else {
+                        self.t.resolve(a)
+                    });
                 }
                 let key = InstKey::Lambda(clo, arg_tys);
                 if let Some(&id) = self.insts.get(&key) {
@@ -812,6 +859,20 @@ impl<'p> Checker<'p> {
         Ok(Some(t))
     }
 
+    /// Like `need_deep`, but in v1 the parameter and result types of function values may stay
+    /// open: the code that gets the value (an instance, a lambda's captures) decides them by
+    /// calling it. `m={"up":{_.upper}}` then `ks.map{k->m[k]("ab")}` learns `str->str` there.
+    pub(crate) fn need_known(&mut self, cx: &mut Cx, ty: Ty, span: Span) -> Result<Option<Ty>> {
+        if self.v1 {
+            self.t.default_numeric(ty);
+            let r = self.t.resolve_keeping_sites(ty);
+            if self.t.is_known(r) {
+                return Ok(Some(r));
+            }
+        }
+        self.need_deep(cx, ty, span)
+    }
+
     /// Like `need`, but every part of the type must be known (numeric literals default to int).
     pub(crate) fn need_deep(&mut self, cx: &mut Cx, ty: Ty, span: Span) -> Result<Option<Ty>> {
         self.t.default_numeric(ty);
@@ -839,6 +900,27 @@ impl<'p> Checker<'p> {
 
     pub(crate) fn mismatch(&self, span: Span, m: Mismatch, ctx: &str) -> Diag {
         match m {
+            Mismatch::Types(a, b) if self.is_function(a) && self.is_function(b) => {
+                let (x, y) = (self.takes_args(a), self.takes_args(b));
+                if x != y {
+                    return Diag::new(
+                        span,
+                        format!(
+                            "{ctx}: one function takes {}, the other takes {}",
+                            args_count(x),
+                            args_count(y)
+                        ),
+                    )
+                    .help("functions kept in one place must take the same arguments");
+                }
+                Diag::new(span, format!("{ctx}: two different functions meet here")).help(
+                    if self.v1 {
+                        "give the place a function type to hold either, e.g. `f:int->int={_+1}`"
+                    } else {
+                        "each lambda has a type of its own in v0; with `--v1`, functions with the same parameter and result types can share a place"
+                    },
+                )
+            }
             Mismatch::Types(a, b) => {
                 let d = Diag::new(
                     span,
@@ -864,10 +946,25 @@ impl<'p> Checker<'p> {
         }
     }
 
+    fn is_function(&self, t: Ty) -> bool {
+        matches!(
+            self.t.kind(self.t.shallow(t)),
+            TyKind::Closure(_) | TyKind::Fn(..)
+        )
+    }
+
+    /// How many arguments a function or function type takes.
+    fn takes_args(&self, t: Ty) -> usize {
+        match self.t.fn_parts(t) {
+            Some((ps, _)) => ps.len(),
+            None => self.t.arity(t).0,
+        }
+    }
+
     /// An index, count or position: an `int`, or in v1 any integer type that `int` holds.
     pub(crate) fn int_operand(&mut self, e: TExpr, ctx: &str) -> Result<TExpr> {
         if self.v1 {
-            return self.coerce_to(Ty::INT, e, ctx);
+            return self.coerce_plain(Ty::INT, e, ctx);
         }
         self.unify_at(Ty::INT, e.ty, e.span, ctx)?;
         Ok(e)
@@ -1129,7 +1226,19 @@ impl<'p> Checker<'p> {
 
     /// Coerce `value` to the type of an existing slot (`int` → `float` is implicit, and in v1
     /// every conversion that loses no value).
-    fn coerce_to(&mut self, target: Ty, value: TExpr, ctx: &str) -> Result<TExpr> {
+    fn coerce_to(&mut self, cx: &mut Cx, target: Ty, value: TExpr, ctx: &str) -> Result<TExpr> {
+        if self.v1 {
+            let (v, t) = (self.t.shallow(value.ty), self.t.shallow(target));
+            if matches!(self.t.kind(v), TyKind::Closure(_)) && self.t.fn_parts(t).is_some() {
+                // a function meets a function type: it becomes a function value here
+                return self.box_fn(cx, value, t, ctx);
+            }
+        }
+        self.coerce_plain(target, value, ctx)
+    }
+
+    /// `coerce_to` for targets that are never function types (numbers, keys, indexes).
+    fn coerce_plain(&mut self, target: Ty, value: TExpr, ctx: &str) -> Result<TExpr> {
         if self.v1 && self.t.is_stored_var(target) {
             if let Some(i) = self.t.num_info(value.ty) {
                 // `k=7;k=b` with a `u8` `b`: `k` is an `int` (or a `float`), and `b` widens
@@ -1415,7 +1524,7 @@ impl<'p> Checker<'p> {
         }
         let place = self.place(cx, target)?;
         let v = self.value_expr(cx, value)?;
-        let v = self.coerce_to(place.ty, v, "assignment")?;
+        let v = self.coerce_to(cx, place.ty, v, "assignment")?;
         out.push(TStmt::Assign(place, v));
         Ok(())
     }
@@ -1434,7 +1543,7 @@ impl<'p> Checker<'p> {
         }
         if let Some(&id) = cx.scope.get(name) {
             let ty = cx.locals[id as usize].1;
-            let v = self.coerce_to(ty, v, &format!("`{name}`"))?;
+            let v = self.coerce_to(cx, ty, v, &format!("`{name}`"))?;
             out.push(TStmt::Assign(
                 TPlace {
                     ty,
@@ -1455,7 +1564,7 @@ impl<'p> Checker<'p> {
         if cx.is_main && self.global_names.contains(name) {
             if let Some(&g) = self.global_ids.get(name) {
                 let ty = self.globals[g as usize].1;
-                let v = self.coerce_to(ty, v, &format!("`{name}`"))?;
+                let v = self.coerce_to(cx, ty, v, &format!("`{name}`"))?;
                 out.push(TStmt::Assign(
                     TPlace {
                         ty,
@@ -1537,6 +1646,14 @@ impl<'p> Checker<'p> {
         }
         let pty = need!(self, cx, place.ty, span);
         let vt = self.t.shallow(v.ty);
+        if self.t.unbound_var(vt).is_some() && !self.t.is_numeric_var(vt) {
+            // not known yet (a function value's result before its functions are checked)
+            if cx.soft {
+                cx.incomplete = true;
+                return Ok(v);
+            }
+            self.unify_at(pty, vt, span, "compound assignment")?;
+        }
         match op {
             BinOp::Add if pty == Ty::STR => {
                 self.unify_at(Ty::STR, vt, span, "`+=` on a string")?;
@@ -1700,7 +1817,7 @@ impl<'p> Checker<'p> {
                         })
                     }
                     TyKind::Map(k, v) => {
-                        let i = self.coerce_to(k, i, "map key")?;
+                        let i = self.coerce_plain(k, i, "map key")?;
                         Ok(TPlace {
                             ty: v,
                             kind: TPlaceKind::Index(Box::new(base), Box::new(i)),
@@ -2258,6 +2375,13 @@ impl<'p> Checker<'p> {
     // ================================================================ expressions
 
     pub(crate) fn expr(&mut self, cx: &mut Cx, e: &'p Expr) -> Result<TExpr> {
+        let v = self.expr_here(cx, e)?;
+        // every expression that gives an exact function is a site where it can become a
+        // function value
+        self.site(cx, e.id, v)
+    }
+
+    fn expr_here(&mut self, cx: &mut Cx, e: &'p Expr) -> Result<TExpr> {
         let span = e.span;
         match &e.kind {
             ExprKind::Int(n) => {
@@ -2391,24 +2515,11 @@ impl<'p> Checker<'p> {
             ExprKind::Annotate(inner, te) => {
                 let ty = self.type_expr(te)?;
                 let v = self.expr(cx, inner)?;
-                self.coerce_to(ty, v, "the annotated value")
+                self.coerce_to(cx, ty, v, "the annotated value")
             }
             ExprKind::Apply { callee, args } => {
                 let c = self.expr(cx, callee)?;
-                let fty = need!(self, cx, c.ty, callee.span);
-                if !matches!(self.t.kind(fty), TyKind::Closure(_)) {
-                    return Err(Diag::new(
-                        callee.span,
-                        format!("this is a {}, not a function", self.t.display(fty)),
-                    ));
-                }
-                let targs = self.args(cx, args)?;
-                let tys = match self.arg_types(cx, &targs, span)? {
-                    Some(t) => t,
-                    None => return Ok(self.unknown(span)),
-                };
-                let (fid, ret) = self.call_closure(fty, &tys, span)?;
-                Ok(self.mk(ret, span, TExprKind::CallClosure(fid, Box::new(c), targs)))
+                self.call_value(cx, c, "this", args, span)
             }
             ExprKind::Method {
                 recv,
@@ -2432,7 +2543,7 @@ impl<'p> Checker<'p> {
                     }
                     TyKind::Map(k, v) => {
                         let i = self.expr(cx, idx)?;
-                        let i = self.coerce_to(k, i, "map key")?;
+                        let i = self.coerce_plain(k, i, "map key")?;
                         Ok(self.mk(v, span, TExprKind::Index(Box::new(b), Box::new(i))))
                     }
                     TyKind::Tuple(items) => {
@@ -2589,6 +2700,8 @@ impl<'p> Checker<'p> {
 
     fn hinted_var(&mut self, cx: &mut Cx, node: NodeId) -> Ty {
         if let Some(&h) = cx.hints.get(&node) {
+            // kept for every later pass of this instance, so what a pass learns stays learned
+            cx.new_hints.push((node, h));
             return h;
         }
         let v = self.t.fresh_var(false);
@@ -2675,7 +2788,7 @@ impl<'p> Checker<'p> {
     pub(crate) fn printable(&self, ty: Ty) -> bool {
         !matches!(
             self.t.kind(self.t.shallow(ty)),
-            TyKind::Closure(_) | TyKind::Unit | TyKind::Never
+            TyKind::Closure(_) | TyKind::Fn(..) | TyKind::Unit | TyKind::Never
         )
     }
 
@@ -2697,7 +2810,10 @@ impl<'p> Checker<'p> {
                 )
                 .help("call it directly"));
             }
-            let ty = self.t.closure(ClosureOrigin::Func(n.to_string()), vec![]);
+            let arity = (def.params.len(), false);
+            let ty = self
+                .t
+                .closure(ClosureOrigin::Func(n.to_string()), vec![], arity);
             return Ok(self.mk(ty, span, TExprKind::MakeClosure(vec![])));
         }
         if let Some(&(ety, idx)) = self.variant_by_name.get(n) {
@@ -2762,15 +2878,202 @@ impl<'p> Checker<'p> {
             } else {
                 continue;
             };
-            let ty = match self.need_deep(cx, te.ty, e.span)? {
+            let ty = match self.need_known(cx, te.ty, e.span)? {
                 Some(t) => t,
                 None => return Ok(self.unknown(e.span)),
             };
             captures.push((n, ty));
             values.push(TExpr { ty, ..te });
         }
-        let ty = self.t.closure(ClosureOrigin::Lambda(e.id), captures);
+        let named = params.as_ref().map(|p| p.len());
+        let arity = match named {
+            Some(n) => (n, false),
+            None if uses_placeholder(body) => (1, false),
+            None => (0, true),
+        };
+        let ty = self.t.closure(ClosureOrigin::Lambda(e.id), captures, arity);
         Ok(self.mk(ty, e.span, TExprKind::MakeClosure(values)))
+    }
+
+    /// v1: `v`, an exact function made or read at `node`, seen through that site's variable. Two
+    /// different functions that meet (in a list, a field, a variable, the branches of `?:`) turn
+    /// their sites into one function type, and from then on each site makes a function value
+    /// (see `VarState::site`). A function that meets no other stays exact: free to pass and call.
+    fn site(&mut self, cx: &mut Cx, node: NodeId, v: TExpr) -> Result<TExpr> {
+        let clo = self.t.shallow(v.ty);
+        if !self.v1 || !matches!(self.t.kind(clo), TyKind::Closure(_)) {
+            return Ok(v);
+        }
+        let key = node + SITE_HINT;
+        let site = match cx.hints.get(&key) {
+            // a site lasts as long as its instance (other hints last one pass)
+            Some(&s) => {
+                cx.new_hints.push((key, s));
+                s
+            }
+            None => {
+                let s = self.t.site_var(clo);
+                cx.hints.insert(key, s);
+                cx.new_hints.push((key, s));
+                s
+            }
+        };
+        let now = self.t.shallow(site);
+        if self.t.fn_parts(now).is_some() {
+            return self.box_fn(cx, v, now, "");
+        }
+        if now != clo {
+            // the same site, with captured values whose types are now known better
+            self.t.rebind_site(site, clo);
+        }
+        Ok(TExpr { ty: site, ..v })
+    }
+
+    /// v1: the exact function `v` as a value of the function type `fty`: an instance of it for
+    /// those parameter types, whose result must be the function type's result. `ctx` names the
+    /// place that holds it, if any.
+    fn box_fn(&mut self, cx: &mut Cx, v: TExpr, fty: Ty, ctx: &str) -> Result<TExpr> {
+        let (params, ret) = self.t.fn_parts(fty).expect("a function type");
+        let clo = self.t.shallow(v.ty);
+        let (arity, flex) = self.t.arity(clo);
+        let at = if ctx.is_empty() {
+            String::new()
+        } else {
+            format!("{ctx}: ")
+        };
+        if !(arity == params.len() || flex && params.len() == 1) {
+            return Err(Diag::new(
+                v.span,
+                format!(
+                    "{at}this function takes {}, but it is used as {}, which takes {}",
+                    args_count(arity),
+                    self.t.display(fty),
+                    args_count(params.len())
+                ),
+            ));
+        }
+        let mut tys = Vec::new();
+        for p in params {
+            self.t.default_numeric(p);
+            let r = self.t.resolve(p);
+            if !self.t.is_concrete(r) {
+                if cx.soft {
+                    cx.incomplete = true;
+                    return Ok(self.mk(fty, v.span, TExprKind::MakeFn(FnId::MAX, Box::new(v))));
+                }
+                return Err(Diag::new(
+                    v.span,
+                    "cannot infer the parameter types of this function value",
+                )
+                .help("write the type where the functions are kept, e.g. `fs:[int->int]=[]` or `type B(on:str->())`"));
+            }
+            tys.push(r);
+        }
+        let (fid, r) = self.call_closure(clo, &tys, v.span)?;
+        if self.t.unify(ret, r).is_err() {
+            return Err(Diag::new(
+                v.span,
+                format!(
+                    "{at}this function returns {}, but it is used as {}, which returns {}",
+                    self.shown(r),
+                    self.t.display(fty),
+                    self.shown(ret)
+                ),
+            ));
+        }
+        Ok(self.mk(fty, v.span, TExprKind::MakeFn(fid, Box::new(v))))
+    }
+
+    /// v1: the instance that calls a function value of type `fty` held as its environment, for
+    /// builtins that call a lambda they get (`xs.map(f)` with a function value `f`).
+    pub(crate) fn fn_adapter(&mut self, fty: Ty) -> (FnId, Ty) {
+        let fty = self.t.resolve(fty);
+        let key = InstKey::Adapter(fty);
+        let ret = self.t.fn_parts(fty).expect("a function type").1;
+        if let Some(&id) = self.insts.get(&key) {
+            return (id, ret);
+        }
+        let id = self.new_slot(key, ret);
+        let tfn = self.adapter_body(id, fty);
+        let slot = &mut self.slots[id as usize];
+        slot.state = SlotState::Done;
+        slot.tfn = Some(tfn);
+        (id, ret)
+    }
+
+    fn adapter_body(&mut self, id: FnId, fty: Ty) -> TFn {
+        let (params, ret) = self.t.fn_parts(fty).expect("a function type");
+        let span = Span::default();
+        let locals: Vec<(String, Ty)> = params
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| (format!("a{i}"), p))
+            .collect();
+        let args = (0..params.len())
+            .map(|i| self.mk(params[i], span, TExprKind::Local(i as LocalId)))
+            .collect();
+        let callee = self.mk(fty, span, TExprKind::EnvSelf);
+        let call = self.mk(ret, span, TExprKind::CallFn(Box::new(callee), args));
+        TFn {
+            name: format!("fncall_{id}"),
+            params: (0..params.len() as LocalId).collect(),
+            inout: vec![false; params.len()],
+            env: Some(fty),
+            ret,
+            locals,
+            body: TBlock {
+                stmts: vec![],
+                value: Some(Box::new(call)),
+            },
+            span,
+        }
+    }
+
+    /// Call the function value `callee` (an exact function or a function value) with `args`.
+    fn call_value(
+        &mut self,
+        cx: &mut Cx,
+        callee: TExpr,
+        what: &str,
+        args: &'p [Expr],
+        span: Span,
+    ) -> Result<TExpr> {
+        let fty = need!(self, cx, callee.ty, callee.span);
+        if let Some((params, ret)) = self.t.fn_parts(fty) {
+            if params.len() != args.len() {
+                return Err(Diag::new(
+                    span,
+                    format!(
+                        "{what} takes {} but is called with {}",
+                        args_count(params.len()),
+                        args.len()
+                    ),
+                ));
+            }
+            let targs = self.args(cx, args)?;
+            let mut out = Vec::new();
+            for (i, (a, p)) in targs.into_iter().zip(params).enumerate() {
+                out.push(self.coerce_to(cx, p, a, &format!("argument {} of {what}", i + 1))?);
+            }
+            return Ok(self.mk(ret, span, TExprKind::CallFn(Box::new(callee), out)));
+        }
+        if !matches!(self.t.kind(fty), TyKind::Closure(_)) {
+            return Err(Diag::new(
+                callee.span,
+                format!("{what} is a {}, not a function", self.t.display(fty)),
+            ));
+        }
+        let targs = self.args(cx, args)?;
+        let tys = match self.arg_types(cx, &targs, span)? {
+            Some(t) => t,
+            None => return Ok(self.unknown(span)),
+        };
+        let (fid, ret) = self.call_closure(fty, &tys, span)?;
+        Ok(self.mk(
+            ret,
+            span,
+            TExprKind::CallClosure(fid, Box::new(callee), targs),
+        ))
     }
 
     fn binary(
@@ -2814,7 +3117,7 @@ impl<'p> Checker<'p> {
                 let cty = need!(self, cx, y.ty, span);
                 match self.t.kind(cty).clone() {
                     TyKind::List(elem) | TyKind::Set(elem) | TyKind::Map(elem, _) => {
-                        let x = self.coerce_to(elem, x, "`in`")?;
+                        let x = self.coerce_to(cx, elem, x, "`in`")?;
                         Ok(bin(self, Ty::BOOL, x, y))
                     }
                     TyKind::Str => {
@@ -2969,25 +3272,8 @@ impl<'p> Checker<'p> {
                     .map(|i| (cx.captures[i].1, TExprKind::Capture(i as u32)))
             });
         if let Some((fty, kind)) = local {
-            let fty = need!(self, cx, fty, name_span);
-            if !matches!(self.t.kind(fty), TyKind::Closure(_)) {
-                return Err(Diag::new(
-                    name_span,
-                    format!("`{name}` is a {}, not a function", self.t.display(fty)),
-                ));
-            }
-            let targs = self.args(cx, args)?;
-            let tys = match self.arg_types(cx, &targs, span)? {
-                Some(t) => t,
-                None => return Ok(self.unknown(span)),
-            };
-            let (fid, ret) = self.call_closure(fty, &tys, span)?;
             let callee = self.mk(fty, name_span, kind);
-            return Ok(self.mk(
-                ret,
-                span,
-                TExprKind::CallClosure(fid, Box::new(callee), targs),
-            ));
+            return self.call_value(cx, callee, &format!("`{name}`"), args, span);
         }
         if self.fns.contains_key(name) {
             let targs = self.fn_args(cx, args)?;
@@ -3034,7 +3320,7 @@ impl<'p> Checker<'p> {
             let mut vals = Vec::new();
             for ((fname, fty), a) in fields.into_iter().zip(args) {
                 let v = self.expr(cx, a)?;
-                vals.push(self.coerce_to(fty, v, &format!("field `{fname}` of `{name}`"))?);
+                vals.push(self.coerce_to(cx, fty, v, &format!("field `{fname}` of `{name}`"))?);
             }
             return Ok(self.mk(rty, span, TExprKind::Record(vals)));
         }
@@ -3059,7 +3345,7 @@ impl<'p> Checker<'p> {
             let mut vals = Vec::new();
             for ((fname, fty), a) in fields.into_iter().zip(args) {
                 let v = self.expr(cx, a)?;
-                vals.push(self.coerce_to(fty, v, &format!("field `{fname}` of `{name}`"))?);
+                vals.push(self.coerce_to(cx, fty, v, &format!("field `{fname}` of `{name}`"))?);
             }
             return Ok(self.mk(ety, span, TExprKind::Variant(idx, vals)));
         }
@@ -3155,7 +3441,7 @@ impl<'p> Checker<'p> {
     fn arg_types(&mut self, cx: &mut Cx, args: &[TExpr], span: Span) -> Result<Option<Vec<Ty>>> {
         let mut tys = Vec::new();
         for a in args {
-            match self.need_deep(cx, a.ty, span)? {
+            match self.need_known(cx, a.ty, span)? {
                 Some(t) => tys.push(t),
                 None => return Ok(None),
             }
@@ -3178,13 +3464,13 @@ impl<'p> Checker<'p> {
         let mut tys = Vec::new();
         for a in args {
             self.t.default_numeric(a.ty);
-            let r = self.t.resolve(a.ty);
+            let r = self.t.resolve_keeping_sites(a.ty);
             let shaped = self.t.unbound_var(self.t.shallow(r)).is_none();
             if shaped && !self.t.is_concrete(r) {
                 tys.push(r);
                 continue;
             }
-            match self.need_deep(cx, a.ty, span)? {
+            match self.need_known(cx, a.ty, span)? {
                 Some(t) => tys.push(t),
                 None => return Ok(None),
             }
@@ -3216,7 +3502,12 @@ impl<'p> Checker<'p> {
                 let a = match &p.ty {
                     Some(pt) => {
                         let want = self.type_expr(pt)?;
-                        self.widen_or_keep(a, want)
+                        let exact = matches!(self.t.kind(self.t.shallow(a.ty)), TyKind::Closure(_));
+                        if exact && self.t.fn_parts(want).is_some() {
+                            self.box_fn(cx, a, want, &format!("argument `{}` of `{name}`", p.name))?
+                        } else {
+                            self.widen_or_keep(a, want)
+                        }
                     }
                     None => a,
                 };
@@ -3249,6 +3540,15 @@ impl<'p> Checker<'p> {
         // `x` when that type is known before `x` is checked (for `&` receivers and builtins)
         let short = short_name(name);
         let peeked = self.peek_type(cx, recv);
+        if let (true, Some(a), Some(t)) = (self.v1, args, peeked) {
+            // `b.on(x)` calls the function held in field `on`: a field comes first, as in `b.on`
+            if let Some(i) = self.fn_field(t, short) {
+                let r = self.expr(cx, recv)?;
+                let fty = self.field_type(t, i);
+                let callee = self.mk(fty, name_span, TExprKind::Field(Box::new(r), i));
+                return self.call_value(cx, callee, &format!("field `{short}`"), a, span);
+            }
+        }
         let user = self.method_fn(name, peeked, name_span)?;
         if crate::check_builtins::MUTATING.contains(&short) && user.is_none() {
             if let Some(e) = self.builtin_call(cx, short, Some(recv), args.unwrap_or(&[]), span)? {
@@ -3272,6 +3572,36 @@ impl<'p> Checker<'p> {
             return self.call_fn(cx, name, all, span);
         }
         let r = self.expr(cx, recv)?;
+        if let (true, Some(a)) = (self.v1, args) {
+            // `b.on(x)` calls the function held in field `on` of `b`
+            if let TyKind::Record(rid) = *self.t.kind(self.t.shallow(r.ty)) {
+                let rec = &self.t.records[rid as usize];
+                if let Some(i) = rec.fields.iter().position(|f| f.0 == short) {
+                    let fty = rec.fields[i].1;
+                    let ft = self.t.shallow(fty);
+                    if self.t.unbound_var(ft).is_some() && !self.t.is_numeric_var(ft) && cx.soft {
+                        cx.incomplete = true;
+                        return Ok(self.unknown(span));
+                    }
+                    if matches!(self.t.kind(ft), TyKind::Closure(_) | TyKind::Fn(..)) {
+                        let callee =
+                            self.mk(fty, name_span, TExprKind::Field(Box::new(r), i as u32));
+                        return self.call_value(cx, callee, &format!("field `{short}`"), a, span);
+                    }
+                    if user.is_none() && !self.fns.contains_key(name) {
+                        return Err(Diag::new(
+                            name_span,
+                            format!(
+                                "field `{short}` of `{}` holds {}, not a function",
+                                self.t.display(r.ty),
+                                self.shown(fty)
+                            ),
+                        )
+                        .help(format!("read it without parentheses: `.{short}`")));
+                    }
+                }
+            }
+        }
         if args.is_none() {
             if let Some(rty) = self.need(cx, r.ty, recv.span)? {
                 if let TyKind::Record(rid) = *self.t.kind(rty) {
@@ -3294,6 +3624,23 @@ impl<'p> Checker<'p> {
             None => vec![],
         };
         self.method_on(cx, r, name, Some(targs), name_span, span)
+    }
+
+    /// The index of record field `name` of type `t`, when it holds a function.
+    fn fn_field(&self, t: Ty, name: &str) -> Option<u32> {
+        let TyKind::Record(rid) = *self.t.kind(self.t.shallow(t)) else {
+            return None;
+        };
+        let rec = &self.t.records[rid as usize];
+        let i = rec.fields.iter().position(|f| f.0 == name)?;
+        self.is_function(rec.fields[i].1).then_some(i as u32)
+    }
+
+    fn field_type(&self, t: Ty, i: u32) -> Ty {
+        let TyKind::Record(rid) = *self.t.kind(self.t.shallow(t)) else {
+            unreachable!("a record")
+        };
+        self.t.records[rid as usize].fields[i as usize].1
     }
 
     /// The user function `x.name(..)` calls: this file's own `name`, else `name` of the module
@@ -3346,6 +3693,7 @@ impl<'p> Checker<'p> {
                     self.globals[*self.global_ids.get(n)? as usize].1
                 }
             }
+            ExprKind::Placeholder => cx.locals[cx.placeholder? as usize].1,
             ExprKind::Method {
                 recv,
                 name,
@@ -3462,6 +3810,16 @@ impl<'p> Checker<'p> {
     // ================================================================ finishing
 
     fn finish(mut self, main_id: FnId) -> Result<TProgram> {
+        // a lambda may capture a function value whose types its body decided (see `need_known`)
+        for c in 0..self.t.closures.len() {
+            for i in 0..self.t.closures[c].captures.len() {
+                let ty = self.t.closures[c].captures[i].1;
+                self.t.default_numeric(ty);
+                let ty = self.t.resolve(ty);
+                self.t.default_all(ty);
+                self.t.closures[c].captures[i].1 = self.t.resolve(ty);
+            }
+        }
         for r in 0..self.t.records.len() {
             for f in 0..self.t.records[r].fields.len() {
                 let ty = self.t.records[r].fields[f].1;
@@ -3574,6 +3932,15 @@ impl<'p> Checker<'p> {
 /// variables, so the function must not read `g` itself, directly or through anything it calls:
 /// it would see `g` half-changed.
 /// Whether the integer literal `n` fits the number type `ty` it got.
+/// "1 argument", "2 arguments".
+fn args_count(n: usize) -> String {
+    if n == 1 {
+        "1 argument".into()
+    } else {
+        format!("{n} arguments")
+    }
+}
+
 pub(crate) fn lit_fits(t: &TypeTable, n: i128, ty: Ty, span: Span) -> Result<()> {
     let Some(info) = t.num_info(ty).filter(|i| !i.float) else {
         return Ok(());
@@ -3603,6 +3970,8 @@ fn check_global_refs(fns: &[TFn], globals: &[(String, Ty)]) -> Result<()> {
     let mut direct: Vec<HashSet<GlobalId>> = vec![HashSet::new(); n];
     let mut calls: Vec<Vec<FnId>> = vec![Vec::new(); n];
     let mut refs: Vec<(FnId, GlobalId, Span)> = Vec::new();
+    let mut boxed: Vec<FnId> = Vec::new();
+    let mut dynamic = vec![false; n];
     for (i, f) in fns.iter().enumerate() {
         visit_block(&f.body, &mut |node| {
             let Node::Expr(e) = node else { return };
@@ -3621,10 +3990,18 @@ fn check_global_refs(fns: &[TFn], globals: &[(String, Ty)]) -> Result<()> {
                     }
                 }
                 TExprKind::CallClosure(fid, ..) => calls[i].push(*fid),
+                // a function value can run any function made into one
+                TExprKind::MakeFn(fid, _) => boxed.push(*fid),
+                TExprKind::CallFn(..) => dynamic[i] = true,
                 TExprKind::Builtin(b, _) => calls[i].extend(b.lambda()),
                 _ => {}
             }
         });
+    }
+    for (i, d) in dynamic.into_iter().enumerate() {
+        if d {
+            calls[i].extend(boxed.iter().copied());
+        }
     }
     for (callee, g, span) in refs {
         let mut seen = vec![false; n];
@@ -3816,10 +4193,11 @@ impl Zonk<'_> {
                 self.expr(a);
                 self.expr(b);
             }
-            TExprKind::CallClosure(_, c, args) => {
+            TExprKind::CallClosure(_, c, args) | TExprKind::CallFn(c, args) => {
                 self.expr(c);
                 args.iter_mut().for_each(|i| self.expr(i));
             }
+            TExprKind::MakeFn(_, x) => self.expr(x),
             TExprKind::BuiltinMut(_, p, args) => {
                 self.place(p);
                 args.iter_mut().for_each(|i| self.expr(i));

@@ -181,6 +181,14 @@ pub enum TExprKind {
     MakeClosure(Vec<TExpr>),
     /// Call the lambda instance `FnId` with the closure value as environment.
     CallClosure(FnId, Box<TExpr>, Vec<TExpr>),
+    /// v1: a function value (the type is a function type) made from an exact function: the
+    /// closure value, and the instance `FnId` a call runs.
+    MakeFn(FnId, Box<TExpr>),
+    /// v1: call a function value; the arguments are borrowed.
+    CallFn(Box<TExpr>, Vec<TExpr>),
+    /// The environment of the running function, whole: the function value that a builtin's
+    /// adapter instance calls (see `Checker::fn_adapter`).
+    EnvSelf,
     Builtin(Builtin, Vec<TExpr>),
     /// A builtin that mutates a place (`xs.push(v)`, `m.pop(k)`, `s.add(x)`).
     BuiltinMut(Builtin, TPlace, Vec<TExpr>),
@@ -462,10 +470,11 @@ pub fn visit_expr<'a>(e: &'a TExpr, f: &mut dyn FnMut(Node<'a>)) {
             visit_expr(a, f);
             visit_expr(b, f);
         }
-        TExprKind::CallClosure(_, c, args) => {
+        TExprKind::CallClosure(_, c, args) | TExprKind::CallFn(c, args) => {
             visit_expr(c, f);
             args.iter().for_each(|i| visit_expr(i, f));
         }
+        TExprKind::MakeFn(_, x) => visit_expr(x, f),
         TExprKind::BuiltinMut(_, p, args) => {
             visit_place(p, f);
             args.iter().for_each(|i| visit_expr(i, f));
@@ -500,6 +509,7 @@ pub fn visit_expr<'a>(e: &'a TExpr, f: &mut dyn FnMut(Node<'a>)) {
         | TExprKind::Unit
         | TExprKind::Local(_)
         | TExprKind::Global(_)
-        | TExprKind::Capture(_) => {}
+        | TExprKind::Capture(_)
+        | TExprKind::EnvSelf => {}
     }
 }
