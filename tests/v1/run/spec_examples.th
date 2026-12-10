@@ -45,11 +45,11 @@ bt=Btn("ok",{print("pressed",_)})
 bt.on(bt.label)
 print(gs[0](4))
 # Types and matching
-area(s)=match s:
+size(s)=match s:
  geo.Circle(r):3.0*r*r
  geo.Rect(w,h):w*h
  geo.Dot:0.0
-print(area(geo.Rect(2.0,3.0)))
+print(size(geo.Rect(2.0,3.0)))
 # Modules
 cc=geo.Circle(1.0)
 print(geo.area(cc),cc.area,t.shout("hi"))

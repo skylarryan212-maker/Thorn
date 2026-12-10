@@ -3796,6 +3796,25 @@ impl<'p> Checker<'p> {
     /// builtin in a file that defines `push(&s:Stack,x)`.
     fn method_fn(&mut self, name: &str, recv: Option<Ty>, span: Span) -> Result<Option<String>> {
         if self.fns.contains_key(name) && self.first_param_fits(name, recv)? {
+            // the module that defines the receiver's type may have a function of this name too
+            if let Some(t) = recv {
+                if let Ok(Some(f)) = self.type_method(t, name, span) {
+                    if self.first_param_fits(&f, recv)? {
+                        let (fmod, short) = (module_of(&f), short_name(&f));
+                        let here = match module_of(name) {
+                            "" => "this file".to_string(),
+                            m => format!("module `{m}`"),
+                        };
+                        let alias = fmod.rsplit('.').next().unwrap_or(fmod);
+                        let tn = self.t.display(t);
+                        return Err(Diag::new(
+                            span,
+                            format!("`.{short}` could call the `{short}` of {here} or of module `{fmod}`, which defines `{}`", short_name(&tn)),
+                        )
+                        .help(format!("call the one you mean as a function: `{short}(x)`, or `{alias}.{short}(x)` for the module's")));
+                    }
+                }
+            }
             return Ok(Some(name.to_string()));
         }
         match recv {
