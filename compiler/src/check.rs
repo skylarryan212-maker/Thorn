@@ -2806,7 +2806,16 @@ impl<'p> Checker<'p> {
                             *fv
                         };
                         let fspan = fv.span;
-                        self.unify_at(ok, fv.ty, fspan, "the fallback after `??`")?;
+                        let stored = matches!(v.kind, TExprKind::Index(..));
+                        self.unify_at(ok, fv.ty, fspan, "the fallback after `??`")
+                            .map_err(|d| {
+                                // `m[k]??Err("missing")` on a map of results
+                                if stored && d.help.is_none() && self.t.result_parts(fv.ty).is_some() {
+                                    d.help("the value is a result stored in the collection, so `??` replaces its error with a success value, and a missing key or index still panics: test `k in m` or `i<len(xs)` first")
+                                } else {
+                                    d
+                                }
+                            })?;
                         fb.value = Some(Box::new(fv));
                     }
                     None if block_diverges(&fb) => {}
