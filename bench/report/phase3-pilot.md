@@ -6,7 +6,8 @@ Claude models, one sample per cell. The protocol, tooling and data are in
 [eval/phase3](../../eval/phase3/README.md).
 
 **Setup.**
-- **Tasks.** Seven original tasks, frozen before any Thorn solution or trial.
+- **Tasks.** Seven original tasks, frozen before any Thorn solution or trial. The author of the v1
+  features wrote them to exercise those features, so they are not held out from the design.
 - **Cells.** Spec v0 or spec v1 (the full spec, pinned by SHA-256), crossed with Claude Haiku 5.5 and Claude Sonnet 5.5.
 - **Trials.** Each trial is a fresh Claude Code Explore subagent. It reads one prompt file (preamble, spec, task) and replies with the program. It cannot compile, run or look anything up.
 - **Grading.** A failing answer gets one repair turn with the compiler's message. Answers are built with this branch's compiler, in the cell's mode, and run on two tests: the example from the task and a hidden one.
@@ -31,15 +32,19 @@ compile time. None came from a v1 feature:
 |---|---|
 | Python's `and`/`or` in a condition | 2 (Haiku v0, Runs A and B) |
 | Python's `a if c else b` | 2 (Haiku v1 in Run B, first try and repair) |
-| Python's tuple assignment to list elements, `st[-1],st[-2]=...` | 1 (Haiku v1, Run A) |
+| tuple assignment to list elements, `st[-1],st[-2]=st[-2],st[-1]`, valid v1 since the review | 1 (Haiku v1, Run A) |
 | a `match` on strings without the final `_:` arm | 1 (Haiku v1, Run A) |
 | an unfinished stub (Run A's tool-call budget ran out) | 1 (Haiku v1, Run A) |
 | a type error in the program's own design | 1 (Haiku v0, Run A repair) |
 
 The Run B repair that failed fixed the reported conditional on line 5 and left a second one, already
 in the first try, on line 30. That is why parse errors now name the Thorn spelling of these Python forms (`&&`, `||`, `!`,
-`c?a:b`, `{x->e}`, swapping through a name). The pilot was not rerun with the new messages, so
-their effect is not measured.
+`c?a:b`, `{x->e}`). The pilot was not rerun with the new messages, so their effect is not measured.
+
+The swap of two list elements was an error when the pilot ran. One of the design review's fixes made
+tuple assignment take places (`eca23aa`), and with the current compiler that Run A answer passes both
+tests. The tables keep the verdicts as graded; [eval/phase3/README.md](../../eval/phase3/README.md#regrading)
+says how to reproduce them.
 
 Sonnet passed all 28 of its trials on the first try. Every time a model chose a v1 feature, it used
 it correctly:
@@ -55,7 +60,9 @@ it correctly:
 | 07-expressions | results, `?`, `&` | results, `?` |
 
 Neither model used function values on 05-events, the task written for them: both dispatched on the
-event name with `match`. Fixed-width numbers were used once, on 03-checksums, and `&` once.
+event name with `match`. Counting the 14 v1 answers, `??` appears in 4, `?` in 2, modules in 2,
+fixed-width numbers in 1, `&` in 1 and function types in none. So the pilot says little about how
+well models learn `&` or fixed-width numbers, and nothing about function types.
 
 ## Tokens
 
@@ -80,9 +87,12 @@ On the tasks both specs solved, the v1 programs were shorter:
 | Haiku 5.5 | 6 | 1,752.0 | 1,674.3 | −4.4% |
 | Sonnet 5.5 | 7 | 2,213.6 | 2,099.4 | −5.2% |
 
-Most of that saving is on 07-expressions, a recursive-descent parser whose errors pass through
-every level: errors as values made it 19.5% shorter for Haiku (592 → 477 tokens) and 14.3% for
-Sonnet (655 → 562). On the other tasks the two versions are within about 10% either way:
+Almost all of that saving is on 07-expressions, a recursive-descent parser whose errors pass
+through every level: errors as values made it 19.5% shorter for Haiku (592 → 477 tokens) and 14.3%
+for Sonnet (655 → 562). Without it, v1 programs were 3.3% longer for Haiku and 1.3% shorter for
+Sonnet, and the v1 answer was longer on four tasks for each model, of the six that Haiku solved with
+both specs and Sonnet's seven. On the other tasks the two versions are within about 15% either
+way:
 
 | Task | Haiku v0 | Haiku v1 | Sonnet v0 | Sonnet v1 |
 |---|---:|---:|---:|---:|
@@ -97,11 +107,13 @@ Sonnet (655 → 562). On the other tasks the two versions are within about 10% e
 **The v1 spec does not pay for itself on tasks this short.** Reading it costs 1,330 more native
 tokens per task than v0 (1,219 for the spec itself, the rest is the Read tool's line numbers).
 v1's shorter programs and shorter reasoning (output fell 18% for Haiku and 6.5% for Sonnet) save
-less than that, so tokens per correct program rose by 19.7% for Haiku and 18.8% for Sonnet. This is
-the result Phase 2 found for v0 against other languages: on short, cold tasks, the spec is a fixed
-cost that the program cannot win back. With seven tasks and one sample, the differences in output
-and correctness are within what chance could produce; the spec's cost is not, since every trial
-pays it.
+less than that. Sonnet solved all seven tasks with both specs, so its 18.8% rise in tokens per
+correct program is the spec's cost. Haiku's per-correct figure rose 19.7%, but mostly because it
+solved one task fewer with v1 (6 against 7); its task tokens rose only 2.6%. This is the result
+Phase 2 found for v0 against other languages: on short, cold tasks, the spec is a fixed cost that
+the program cannot win back. With seven tasks and one sample, the differences in output and
+correctness are within what chance could produce; the spec's cost is not, since every trial pays
+it.
 
 ## Claude's tokenizer
 
@@ -121,7 +133,8 @@ tokens of framing. Haiku and Sonnet gave the same counts up to a constant 24 tok
 | 22 solutions, Jelly | 2,151 | 2,799 |
 
 Each language's 22 solutions are one concatenated file, so the pinned totals differ slightly (at most
-1%) from [tokens.md](tokens.md). With Claude's tokenizer, Thorn's lead is a little larger:
+1%) from [tokens.md](tokens.md). The spec v1 row is the version the pilot read (`eval/phase3/specs/v1.md`);
+the review's fixes have since added 81 pinned tokens to the spec in the repository. With Claude's tokenizer, Thorn's lead is a little larger:
 41.8% fewer tokens than Python (40.9% pinned), 62.0% fewer than Rust (58.9%), and Jelly is 35.5%
 smaller than Thorn (33.8%). Claude's tokenizer counts more tokens than the pinned mean for every
 language: 34% more for Thorn, 36% for Python, 38% for JavaScript and C++, 44% for Rust.
@@ -131,7 +144,8 @@ language: 34% more for Thorn, 36% for Python, 38% for JavaScript and C++, 44% fo
 - Seven tasks and one sample per cell cannot separate small differences. The token difference that
   matters most here, the spec, is a fixed cost and does not depend on sampling.
 - The language, the tasks and the reference solutions are by the same author, so the tasks may suit
-  Thorn's builtins. They were written to need the v1 features, not to favour either spec.
+  Thorn's builtins. They were written to need the v1 features, not to favour either spec, and they
+  are not held out from the design of those features.
 - Subagents run inside Claude Code with its own system prompt and instructions, not as bare API calls.
   Run B used Explore subagents, which receive no repository instructions. Run A's subagents also saw
   AGENTS.md and CLAUDE.md, which describe Thorn, so only its correctness is reported.

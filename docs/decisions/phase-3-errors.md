@@ -2,11 +2,13 @@
 
 **Decision.** A function that can fail returns a result `T!E`, `Ok(v)` or `Err(e)`, where `e` is
 any type. Postfix `x?` passes an error up; `x??y` replaces it with a fallback, which may also be
-`continue`, `break` or `return x`. Results must be used. Bugs still panic (exit code 101). Bad data
-(a malformed number, a missing key or index, a failed `read` or `write`) panics too, unless `?` or
-`??` follows the expression: then the failure is an `Err(str)`, which `?` passes up and `??`
-replaces. Spec v1, Errors section;
-prototype behind `--v1` (commit `ef13f3d`).
+`continue`, `break` or `return x`. Results must be used, and so must lists and tuples of them. Bugs
+still panic (exit code 101). Bad data (a malformed number, a missing key or index, a failed `read`
+or `write`) panics too, unless `?`, `??` or a `match` with `Ok`/`Err` arms takes the expression:
+then the failure is an `Err(str)`, which `?` passes up, `??` replaces and `match` inspects. Each
+catches only the operation it follows: in `m[k][i]??0`, a missing `k` still panics, and
+`(m[k]??[])[i]??0` covers both. Spec v1, Errors section; prototype behind `--v1` (commit `ef13f3d`),
+with the review's fixes in `8e0ff6c` and `8378403`.
 
 ## What it replaces
 
@@ -60,37 +62,64 @@ help says to write `(f(x)?)-1` (`tests/v1/fail/ternary_needs_colon`).
 
 Results are C structs held by value: a tag and a union of the two payloads. `?` leaves through the
 function's ordinary return path, which releases every live reference. Golden tests
-`tests/v1/run/errors`, `error_paths` (every early exit, checked by the debug allocator for leaks)
-and `quiet_fallbacks` (every recoverable failure under `??` and under `match`). Fail tests cover an
-ignored result, `?` on a plain value, mismatched error types, a non-exhaustive match and a fallible
-lambda used as a sort key; panic tests cover the bugs that stay panics and `?` at top level (exit
-code 1).
+`tests/v1/run/errors`, `error_paths` (early exits with live temporaries, checked by the debug
+allocator for leaks), `quiet_fallbacks` (every recoverable failure under `??` and under `match`),
+`match_failures` and `conversions_fallible`. Fail tests cover an ignored result or list of results,
+`?` on a plain value, mismatched error types, a non-exhaustive match and a fallible lambda used as a
+sort key; panic tests cover the bugs that stay panics and `?` at top level (exit code 1).
+
+**A memory bug, found by the design review.** `x=f(k)??continue` in a loop, after an iteration that
+succeeded, released the value's temporary a second time: the earlier success had moved its
+reference into `x` without clearing it, and the `continue` path released every live temporary. For
+a string, list, map or record, `x` then shared or held freed memory. The same happened in v0 when a
+`match` arm left the loop, so main has the bug too. Every `??continue` test bound an `int`, which
+has nothing to release, so no test saw it. A moved temporary is now cleared as its reference moves
+out (`8e0ff6c`); `diverging_fallbacks` and `tests/run/match_diverging` cover strings, lists, maps,
+records and tuples in every position, and fail on main.
 
 ## Costs
 
-- **Spec:** +335 tokens (pinned mean), the largest of the v1 features: the type row, the `??` and
-  `x?` operators and the Errors section.
-- **Run time** ([phase3-runtime.md](../../bench/report/phase3-runtime.md)): passing a failure up two
-  calls costs 0.97 times the v0 sentinel code; with 1- and 4-byte payloads, 0.62 times; `int(w)??0`
-  takes 0.76 times as long as `w.isdigit?int(w):0`. The first measurement found two hidden costs.
-  Results took 4 times (`results`) and 5.5 times (`small_results`) as long as the sentinel code,
-  because a one-byte tag followed by padding made the CPU stall on every result. And `int(w)??0`
-  took 1.65 times as long as the v0 check, because `??` built error messages that it then dropped.
-  Both were fixed before the numbers above were taken (commit `338e520`;
-  [phase3-compare-fixes.json](../../bench/report/phase3-compare-fixes.json)).
+- **Spec:** +373 tokens (pinned mean), the largest of the v1 features: the type row, the `??` and
+  `x?` operators and the Errors section. The pilot read the first 335; the review's fixes added 38,
+  saying that `match` catches failures too, that each operator catches only the operation it
+  follows, and that a list of results cannot be ignored.
+- **Run time** ([phase3-runtime.md](../../bench/report/phase3-runtime.md)):
+  - Through two calls that the C compiler inlines, results take 0.81 times as long as v0's sentinel
+    code (`results`), and `int(w)??0` 0.67 times as long as `w.isdigit?int(w):0` (`parse`).
+  - Through eight real recursive calls, results take 1.20 times as long as sentinels
+    (`results_deep`). An `int!str` is 16 bytes and comes back in two registers, but every call also
+    clears a 16-byte temporary on the stack (the generated C zeroes temporaries with `memset`). Taking
+    the temporary's address for that gives the function a stack-protector check, which Ubuntu's GCC
+    adds by default; the v0 version gets neither. Without the stack protector the ratio is 1.10.
+    Clearing only the temporaries that a later path could release, without taking their address, is
+    Phase 4 work.
+  - `small_results` (0.66) mixes results with narrow types and wrapping, so it isolates neither.
+  - The first measurement found two hidden costs. A one-byte tag followed by padding made the CPU
+    stall on every result, and `??` built error messages that it then dropped. Before the fixes
+    (commit `338e520`), at the sizes now used, `results` took 5.5 times and `small_results` 7.3 times
+    as long as the sentinel code, and `int(w)??0` 1.7 times as long as the v0 check
+    ([phase3-compare-fixes.json](../../bench/report/phase3-compare-fixes.json)).
 
 ## Evidence from the pilot
 
 None of the 8 failed attempts in [the pilot](../../bench/report/phase3-pilot.md)'s 56 trials came
 from a v1 feature. On 07-expressions, a parser whose errors pass through every level, v1 programs were 19.5%
 (Haiku) and 14.3% (Sonnet) shorter than v0 programs. `??` appeared in 4 of the 14 v1 answers, and
-`?` in both 07 answers. One sample per cell; these are signs, not proof.
+`?` in both 07 answers. One sample per cell, on tasks written to need these features and not held
+out from their design; these are signs, not proof.
 
 ## Not decided here
 
 - Shorter ways to add context to an error, and stack traces. `??return Err("bad port {s}")` covers
   the common case, a message that names the input; keeping the original message as well takes a
   `match` today.
-- Typed errors across modules: an enum works today; conventions belong to the standard library
-  (Phase 5).
+- **Errors across modules.** `?` needs the same error type on both sides, and the only conversion is
+  `??return Err(..)`, which drops the original error. An enum works within a program; conventions
+  and conversions belong to the standard library (Phase 5).
+- **Builtin failures are English strings** (`"key not found: 'q'"`). Programs that match on them would
+  break when a message changes; typed builtin errors come with the standard library.
+- **Some bad data has no recoverable form:** unpacking a list of the wrong length (`n,w=line.split`),
+  `pop` on an empty list, `ord("")`, `min([])`. They panic, with or without `?`.
+- **A result stored and never read** (`r=f(x)` alone) is not an error; only a result used as a
+  statement is. Unused variables are not checked yet.
 - Isolating a panic, for example one request in a server (Phase 7). Panics stop the program.

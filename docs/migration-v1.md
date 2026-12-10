@@ -11,10 +11,10 @@ thorn run --v1 prog.th
 
 | programs | result under `--v1` |
 |---|---|
-| 22 benchmark solutions, 44 fixtures (large inputs not run) | same output |
-| 17 golden and example programs | same output |
+| 22 benchmark solutions, 44 fixtures, and the generated large inputs | same output |
+| 16 golden programs and 2 examples | same output |
 | 28 runtime-error tests | same exit code and message |
-| 20 compile-error tests | same message |
+| 26 compile-error tests | same message |
 
 When v0 rejects a program that v1 accepts, the error ends with "this program is Thorn v1: compile it
 with `--v1`".
@@ -43,6 +43,7 @@ Nothing below is required; each replaces a v0 workaround with fewer tokens or fe
 | `xs=add(xs,v)` with `add` returning its changed copy | `add(&xs,v)=xs.push(v)`, called as `xs.add(v)` |
 | checking `s.isdigit` before `int(s)` | `int(s)??0`, `int(s)??continue`, or `int(s)?` in a function that returns a result |
 | `panic(...)` for bad input | `Err(...)`, handled by the caller with `match`, `?` or `??` |
-| `(h^b)*p%4294967296` to wrap a 32-bit hash | `h:u32`, then `h=(h^u32(b))*%16777619` |
+| `h=((h^b)*p)&0xFFFFFFFF` to keep a hash in 32 bits | `h:u32`, then `h=(h^u32(b))*%16777619` |
+| `t=xs[i]`, `xs[i]=xs[j]`, `xs[j]=t` to swap two elements | `xs[i],xs[j]=xs[j],xs[i]` |
 | a `match` choosing among lambdas that cannot share a list | a list or map of functions: `fs:[int->int]=[]` |
 | one long file | `use` modules: one file per area, `_`-prefixed helpers stay private |

@@ -4,10 +4,11 @@
 util.text` loads `util/text.th`; `use util.text as t` names it `t`. Other files name a module's
 things with the module's name: `geo.area(c)`, `geo.Circle(1.0)`, `geo.ORIGIN`. A name that starts
 with `_` is private to its module. A module holds definitions and top-level values and runs
-nothing else, and only the module itself can change its values. Its values are set before the main
-file runs, each module after the modules it uses, and modules cannot use each other in a cycle. The
-functions of the module that defines a type are that type's methods everywhere (`c.area`).
-Prototype behind `--v1`, commit `b5ce47c`.
+nothing else, and its values are constants. They are set before the main file runs, each module
+after the modules it uses, and modules cannot use each other in a cycle. The functions of the module
+that defines a type are that type's methods everywhere (`c.area`); if the calling file has a
+function of the same name, the call is an error. Prototype behind `--v1`, commit `b5ce47c`; the
+review's fixes in `40b9792` and `8d15db3`.
 
 ## Alternatives, measured
 
@@ -43,25 +44,47 @@ written type is a method of that type only, so a module can define `push(&s:Stac
 the builtin `s.items.push(x)`. Runtime errors carry program-wide line numbers, which the runtime maps
 back to the module's file and line.
 
+Module values are constants because nothing could change them safely. A module runs no statements
+besides its definitions, and functions cannot assign top-level variables, so the module itself never
+changes them. The first prototype also let the main file change one through an element, a field, a
+mutating method or `&` (`cache.memo[1]=5`); the design review found this, and the checker now refuses
+every change to a module's value from outside its definition, through any place. To tell a module's
+definition from a later change, the merge records where the main file's statements end.
+
 Tests: `tests/v1/run/modules` (a module in a folder, an alias, methods that travel with a type, a
 module's value set from another module's value although the main file uses them in the other
-order), eleven fail tests (a cycle, a missing file, a private name, a statement in a module, a module
-used as a value, a change to another module's value, a module using the main file's names, unknown
-names, modules and variants) and one panic test (a runtime error reported at the module's own file
-and line).
+order), sixteen fail tests (a cycle, a missing file, a private name, a statement in a module, a
+module used as a value, five ways to change a module's value, a module using the main file's names,
+a method two functions could answer, unknown names, modules and variants) and one panic test (a
+runtime error reported at the module's own file and line).
+
+## Known limits
+
+- **Inference crosses module boundaries.** A module's record whose fields its own functions never
+  pin down (`type Acc(xs,_secret)` filled only by the main file) needs field types written, or the
+  module fails to compile. A function no program calls is never checked, so a module cannot be
+  checked on its own (`f(s):int!str=Err(5)` passes until something calls `f`).
+- **Privacy covers functions and values, not record fields:** `a._secret`
+  is readable and writable from the main file. Types and variants cannot be private, since they must
+  start with an uppercase letter.
+- **A module's values are computed at load,** before the main file's first line, side effects
+  included (a value made by a function that prints prints then), even if the main file never uses
+  the value.
 
 ## Deferred
 
 - **Separate compilation.** The merge compiles the whole program every time. That is simple and
   keeps whole-program inference, but compile time grows with the program. The Phase 4 architecture
   review decides it, together with whether exported functions must then declare their types
-  ([phase-3-types.md](phase-3-types.md)).
+  ([phase-3-types.md](phase-3-types.md)). The `&` rule for top-level variables
+  ([phase-3-memory.md](phase-3-memory.md)) is whole-program too: separate compilation would need
+  each exported function to say which top-level variables it can reach.
 - **Packages**, a manifest, versions and a search path beyond the main file's folder belong to the
   build tool and package manager (Phase 5).
 
 ## Costs
 
-- **Spec:** +122 tokens (pinned mean), one section.
+- **Spec:** +121 tokens (pinned mean), one section.
 - **Run time:** none. The merged program compiles to the same C as one file would.
 - **Pilot:** both models split 06-stats-module into the requested module and main file correctly on
   the first try, from the spec alone.

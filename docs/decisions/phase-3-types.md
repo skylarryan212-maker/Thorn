@@ -3,8 +3,8 @@
 **Decisions.**
 1. Fixed-width numbers `i8` `i16` `i32` `u8` `u16` `u32` `u64` `f32` beside `int` (`i64`) and
    `float` (`f64`), with rules that keep ordinary code unannotated (commit `0aa18ce`).
-2. Overflow is checked by default and stops the program. `+% -% *% <<%` wrap. Saturating
-   arithmetic is not added yet.
+2. Overflow is checked by default and stops the program. `+% -% *% <<%` wrap (`<<%` by the width
+   or more gives 0). Saturating arithmetic is not added yet.
 3. Function types `A->R` and `(A,B)->R`, so different functions can share a list, a map, a field
    or a variable. A function that never meets another stays a direct call (commit `872e0ad`).
 4. Generic code stays as in v0: a parameter without a type is generic, and each combination of
@@ -21,12 +21,20 @@ Systems code, binary formats, hashing, graphics and embedded work need exact wid
 noisy:
 
 - A literal takes the type it meets and must fit it at compile time (`b+300` with a `u8` `b` is an
-  error). A literal stored in a variable without a type is an `int` or `float`, as in v0, so
-  `s=0;s+=b` sums bytes in an `int` instead of overflowing at 255.
+  error), including an argument whose parameter declares a type (`h(5)` for `h(x:u8)`; the review
+  found this missing, fixed in `4356893`). A literal stored in a variable without a type is an `int`
+  or `float`, as in v0, so `s=0;s+=b` sums bytes in an `int` instead of overflowing at 255.
 - A value converts implicitly only when every value converts exactly (`u8` to `int`, `i16` to
   `f32`). v0's `int` to `float` rule is the one exception. Other mixes are errors whose help names
-  the conversion; `T(x)` converts with a range check at run time, which `?` and `??` can catch.
+  the conversion; `T(x)` converts with a range check at run time, which `?`, `??` and `match` can
+  catch. The type of a mix is always one of its two types, never a third: `u32+i32` is an error whose
+  help says to convert both with `int(x)`, although `int` holds both, and `u64+float` is an error
+  although `int+float` is allowed.
 - `sum` of narrow integers is an `int`; numpy and Julia also widen sums of small integers to 64 bits.
+  Other lists sum in their own type: a `[u64]` in `u64`, since `int` cannot hold every `u64`, and a
+  `[f32]` in `f32`.
+- `f32(x)` rounds, so a value past `f32`'s range becomes `inf`, as IEEE 754 rounding defines; a
+  literal past it is a compile-time error.
 
 The names: `u8 i32 u64 f32` cost 19.0 tokens in the probe's annotation, against 18.43 for
 `byte int32 uint64 float32`. The short names won despite costing 0.6 tokens more there. They are
@@ -38,23 +46,30 @@ StarCoder2 do).
 
 | Alternative (probe: one 32-bit FNV-1a step) | Tokens |
 |---|---:|
+| wrapping by default, Thorn spelling (`h=(h^b)*p` with a `u32` `h`) | 8.0 |
 | `*%` (Zig) | 9.0 |
 | `&*` (Swift) | 9.0 |
 | C unsigned arithmetic | 10.14 |
 | method `wmul` | 10.29 |
+| v0, 64-bit arithmetic masked with `&0xFFFFFFFF` | 12.0 |
 | Rust `wrapping_mul` | 12.57 |
-| Python, mask by hand | 16.71 |
+| Python, masked by hand | 15.57 |
+| v0, `%4294967296` | 16.0 |
 
-- **Wrapping by default** (Java, Go, C's unsigned types, and Rust in release builds) hides bugs,
+- **Wrapping by default** (Java, Go, C's unsigned types, and Rust in release builds) is the cheapest
+  spelling, one token less per wrapping operation, but it hides overflow bugs everywhere else,
   against objective 4.
 - **Checked by default, wrapping where written** keeps v0's guarantee and makes the intent visible
-  at the operator. Zig's `*%` and Swift's `&*` cost the same; `&` is already the parameter mark, so
-  `%` won.
+  at the operator, for one token per wrapping operation. Zig's `*%` and Swift's `&*` cost the same;
+  `&` is already the parameter mark, so `%` won. Against the way a v0 programmer keeps a hash in 32
+  bits, a mask, `*%` saves 3 tokens.
 - **Saturating operators** (Zig's `+|`) wait for a program that needs them; adding them later
   costs one table row and breaks nothing.
 
-On the `wrapping` pair, `u32` with `*%` takes 0.51 times as long as v0's `%4294967296`
-emulation in checked 64-bit arithmetic ([phase3-runtime.md](../../bench/report/phase3-runtime.md)).
+On the `wrapping` pair, `u32` with `*%` takes 0.80 times as long as v0's checked 64-bit arithmetic
+masked with `&0xFFFFFFFF` ([phase3-runtime.md](../../bench/report/phase3-runtime.md)). The first
+version of the pair compared against `%4294967296`, a slower spelling that a v0 programmer writing
+for speed would not choose, and reported 0.51; the evidence review caught it.
 
 ## 3. Function values
 
@@ -82,26 +97,33 @@ are already functions; making Thorn's operators usable as function values is an 
 part of v1. In the pilot, neither model used function values on 05-events, the task written for
 them: both dispatched with `match`, which the probe says is cheaper for that task.
 
-A call through a function value is indirect. On the `dispatch` pair, calling through a list of
-function values runs at the same speed as v0's branch (1.00); in a loop of 300 million calls of a
-small lambda, measured once while building it, the indirect call took 0.29 s against 0.24 s for a
-direct call. A parameter written with a function type always receives a function value, so writing
-the type is not free.
+A call through a function value is indirect, and the C compiler cannot inline it. How much that
+costs depends on the code around the call ([phase3-runtime.md](../../bench/report/phase3-runtime.md)).
+On the `dispatch` pair, where each call takes the previous call's result, a list of function values
+runs at 1.01 times the time of v0's branch on an operation code: the chain of dependent calls hides
+the indirect call. With independent calls (`dispatch_calls`), it takes 1.42 times as long. A
+parameter written with a function type always receives a function value, so writing the type is not
+free.
 
 `b.on(x)` meant `on(b,x)` in v0. When both a field and a function named `on` exist, v1 reports
 the ambiguity and shows both spellings instead of silently changing the meaning.
 
 ## 4. Interfaces: deferred
 
-Constrained generic code works today without interfaces. An unannotated parameter is generic, every
-instantiation is type-checked, and an operation that a type lacks is an error at the call that
-needs it, as with C++ templates or Zig's `comptime`. Dynamic dispatch has two forms: an enum for a
+Constrained generic code works today without interfaces, within a whole program. An unannotated
+parameter is generic, every instantiation is type-checked, and an operation that a type lacks is an
+error at the call that needs it, as with C++ templates or Zig's `comptime`. The other side of this:
+a function that nothing calls is never checked (`f(s):int!str=Err(5)` passes), so a library cannot
+be checked on its own. Dynamic dispatch has two forms: an enum for a
 closed set of cases, and records of function values for an open one. Interfaces (traits, protocols)
 would add spec tokens for three things not needed yet: errors reported at the definition instead of
 the use, separate compilation of generic code, and collections of different types behind one
 interface.
 Phase 4's architecture review (separate compilation) and Phase 5's standard library are the points
-to decide them, with measurements of how often models hit errors at instantiation.
+to decide them, with measurements of how often models hit errors at instantiation. The design review
+made the second point a deadline: a standard library written in Thorn needs interfaces and
+user-defined places to offer `for x in tree`, `t[k]`, `t[k]+=1` or `&t[k]` for its own collections,
+so they must be decided before Phase 5 starts.
 
 ## 5. Signatures at module boundaries: optional
 
@@ -114,9 +136,11 @@ compilation is chosen.
 
 ## Costs
 
-- **Spec:** fixed-width numbers and wrapping +225 tokens; function values +145 (pinned mean).
-- **Run time:** fixed width and wrapping make 32-bit hashing twice as fast (0.51) and results of
-  small types cheaper (0.62); function values cost nothing measurable (1.00).
+- **Spec:** fixed-width numbers and wrapping +224 tokens; function values +145 (pinned mean).
+- **Run time:** 32-bit hashing with `u32` and `*%` takes 0.80 times as long as masked v0 code, and
+  `small_results`, which mixes results with narrow types and wrapping, 0.66 times. Function values
+  cost nothing measurable in a chain of dependent calls (1.01) and 1.42 times as long in
+  independent ones.
 - **Pilot:** Haiku used `u32` and wrapping on 03-checksums, correctly. Sonnet solved the same task
   with `int` and masks. Neither model used fixed-width numbers on 04-ipv4, or function values
   anywhere.
