@@ -200,6 +200,8 @@ since:
 While the reviewers worked, one more problem in `e042a3e` turned up: it decided on the first pass
 that saw the index, so a list whose element type only later code gives failed to compile
 (`rs[0]??0` before `rs.push(Err("x"))`). The checker now waits until the type is known (`d6d6e48`).
+And several hints for other languages' spellings name a form that only v1 has; in v0 mode, the
+default, they now say to compile with `--v1` (`1e2fefe`).
 
 ### Evidence and fairness
 
