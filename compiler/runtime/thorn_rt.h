@@ -126,15 +126,6 @@ static void *rt_debug_alloc(size_t n, bool zero) {
 }
 static inline void *rt_alloc(size_t n) { return rt_debug_alloc(n, false); }
 static inline void *rt_calloc(size_t count, size_t size) { return rt_debug_alloc(count * size, true); }
-static void *rt_realloc(void *p, size_t n) {
-    if (!p) return rt_debug_alloc(n, false);
-    RtHdr *h = (RtHdr *)p - 1;
-    if (h->state == RT_DEAD) rt_debug_fail("use of a freed block");
-    h = (RtHdr *)realloc(h, sizeof(RtHdr) + n + 8);
-    if (!h) rt_oom();
-    h->size = n;
-    return h + 1;
-}
 static void rt_free(void *p) {
     if (!p) return;
     RtHdr *h = (RtHdr *)p - 1;
@@ -143,6 +134,17 @@ static void rt_free(void *p) {
     *(int64_t *)p = RT_DEAD;
     h->state = RT_DEAD;
     rt_live--;
+}
+static void *rt_realloc(void *p, size_t n) {
+    if (!p) return rt_debug_alloc(n, false);
+    RtHdr *h = (RtHdr *)p - 1;
+    if (h->state == RT_DEAD) rt_debug_fail("use of a freed block");
+    /* Always move, and keep the old block poisoned as rt_free does: a pointer still held into a
+       block that grew reads the poison, whether or not a real realloc would have moved it. */
+    void *q = rt_debug_alloc(n, false);
+    memcpy(q, p, h->size < n ? h->size : n);
+    rt_free(p);
+    return q;
 }
 #else
 #define RT_CHECK_LIVE(rc) ((void)0)
@@ -481,8 +483,17 @@ static inline Str str_concat(Str a, Str b) {
     return r;
 }
 
-/* s += t, in place when s is unique */
-static inline void str_append(Str *s, Str t) { sb_addstr(s, t); }
+/* s += t, in place when s is unique. In `s+=s` the bytes to add belong to the string that grows,
+   and growing may move or free them: a second reference keeps them until they are copied. */
+static inline void str_append(Str *s, Str t) {
+    if (RT_UNLIKELY(t == *s)) {
+        retain_str(t);
+        sb_addstr(s, t);
+        release_str(t);
+        return;
+    }
+    sb_addstr(s, t);
+}
 
 static bool str_is_ascii(Str s) {
     if (!s) return true;
