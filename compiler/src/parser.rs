@@ -4,7 +4,7 @@ use crate::ast::*;
 use crate::diag::{Diag, Result, Span};
 use crate::lexer::{describe, lex, lex_fragment, StrPart, Tok, Token};
 
-pub fn parse(src: &str) -> Result<Program> {
+pub fn parse(src: &str, v1: bool) -> Result<Program> {
     let tokens = lex(src)?;
     let mut next_id = 0;
     let mut p = Parser {
@@ -12,6 +12,7 @@ pub fn parse(src: &str) -> Result<Program> {
         toks: tokens,
         pos: 0,
         next_id: &mut next_id,
+        v1,
     };
     p.program()
 }
@@ -21,6 +22,29 @@ struct Parser<'a, 'b> {
     toks: Vec<Token>,
     pos: usize,
     next_id: &'b mut NodeId,
+    /// Accept the v1 syntax: `?`, `??`, `&` parameters and arguments, `T!E`, `use`, `+%`.
+    v1: bool,
+}
+
+/// Tokens that can begin an expression. After `x?`, any other token means the `?` passes an
+/// error up; one of these means `?` starts the conditional `c?a:b`.
+fn starts_expr(t: &Tok) -> bool {
+    matches!(
+        t,
+        Tok::Int(_)
+            | Tok::Float(_)
+            | Tok::Str(_)
+            | Tok::Ident(_)
+            | Tok::True
+            | Tok::False
+            | Tok::LParen
+            | Tok::LBrack
+            | Tok::LBrace
+            | Tok::Minus
+            | Tok::Bang
+            | Tok::If
+            | Tok::Match
+    )
 }
 
 /// Binding power of binary operators (higher binds tighter).
@@ -42,9 +66,13 @@ fn binary_op(t: &Tok) -> Option<(BinOp, u8)> {
         Tok::Amp => (BitAnd, 6),
         Tok::Shl => (Shl, 7),
         Tok::Shr => (Shr, 7),
+        Tok::ShlPct => (WShl, 7),
         Tok::Plus => (Add, 8),
         Tok::Minus => (Sub, 8),
+        Tok::PlusPct => (WAdd, 8),
+        Tok::MinusPct => (WSub, 8),
         Tok::Star => (Mul, 9),
+        Tok::StarPct => (WMul, 9),
         Tok::Slash => (Div, 9),
         Tok::SlashSlash => (FloorDiv, 9),
         Tok::Percent => (Mod, 9),
@@ -142,6 +170,11 @@ impl<'a, 'b> Parser<'a, 'b> {
         let mut prog = Program::default();
         while self.peek() != &Tok::Eof {
             match self.peek() {
+                Tok::Ident(w)
+                    if w == "use" && self.v1 && matches!(self.peek_at(1), Tok::Ident(_)) =>
+                {
+                    prog.uses.push(self.use_line()?);
+                }
                 Tok::Type => prog.types.push(self.type_def()?),
                 Tok::Ident(_) if self.is_fn_def() => prog.fns.push(self.fn_def()?),
                 Tok::Indent => return Err(Diag::new(self.span(), "unexpected indentation")),
@@ -149,6 +182,20 @@ impl<'a, 'b> Parser<'a, 'b> {
             }
         }
         Ok(prog)
+    }
+
+    /// `use name` or `use dir.name`: import the module in `name.th` (or `dir/name.th`).
+    fn use_line(&mut self) -> Result<(String, Span)> {
+        let lo = self.bump().span;
+        let (mut path, _) = self.ident("a module name after `use`")?;
+        while self.eat(&Tok::Dot) {
+            let (seg, _) = self.ident("a module name after `.`")?;
+            path.push('.');
+            path.push_str(&seg);
+        }
+        let span = lo.to(self.prev_span());
+        self.end_of_line()?;
+        Ok((path, span))
     }
 
     /// `name(...)=` or `name(...):T=` starts a function definition.
@@ -183,6 +230,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         self.expect(&Tok::LParen, "`(`")?;
         let mut params = Vec::new();
         while self.peek() != &Tok::RParen {
+            let inout = self.v1 && self.eat(&Tok::Amp);
             let (pname, pspan) = self.ident("parameter name")?;
             let ty = if self.eat(&Tok::Colon) {
                 Some(self.type_expr()?)
@@ -193,6 +241,7 @@ impl<'a, 'b> Parser<'a, 'b> {
                 name: pname,
                 ty,
                 span: pspan,
+                inout,
             });
             if !self.eat(&Tok::Comma) {
                 break;
@@ -297,6 +346,15 @@ impl<'a, 'b> Parser<'a, 'b> {
     }
 
     fn type_expr(&mut self) -> Result<TypeExpr> {
+        let t = self.type_atom()?;
+        if self.v1 && self.eat(&Tok::Bang) {
+            let e = self.type_atom()?;
+            return Ok(TypeExpr::Result(Box::new(t), Box::new(e)));
+        }
+        Ok(t)
+    }
+
+    fn type_atom(&mut self) -> Result<TypeExpr> {
         match self.peek().clone() {
             Tok::Ident(name) => {
                 let span = self.bump().span;
@@ -754,6 +812,11 @@ impl<'a, 'b> Parser<'a, 'b> {
         let cond = self.binary(1)?;
         if self.eat(&Tok::Question) {
             let a = self.expr()?;
+            if self.v1 && self.peek() != &Tok::Colon {
+                return Err(self.unexpected("`:` in `c?a:b`").help(
+                    "to pass an error up, nothing that starts a value may follow `?`: write `(f(x)?)-1` or `(xs?)[0]`",
+                ));
+            }
             self.expect(&Tok::Colon, "`:` in `c?a:b`")?;
             let b = self.expr()?;
             let span = cond.span.to(b.span);
@@ -803,7 +866,7 @@ impl<'a, 'b> Parser<'a, 'b> {
     }
 
     fn power(&mut self) -> Result<Expr> {
-        let base = self.postfix()?;
+        let base = self.coalesce()?;
         if self.eat(&Tok::StarStar) {
             let exp = self.unary()?;
             let span = base.span.to(exp.span);
@@ -815,11 +878,70 @@ impl<'a, 'b> Parser<'a, 'b> {
         Ok(base)
     }
 
+    /// `x??fallback` (v1), binding tighter than every binary operator: `a+m[k]??0`.
+    fn coalesce(&mut self) -> Result<Expr> {
+        let value = self.postfix()?;
+        if !(self.v1 && self.peek() == &Tok::QuestionQuestion) {
+            return Ok(value);
+        }
+        self.bump();
+        let lo = self.span();
+        let kind = match self.peek() {
+            Tok::Break => {
+                self.bump();
+                StmtKind::Break
+            }
+            Tok::Continue => {
+                self.bump();
+                StmtKind::Continue
+            }
+            Tok::Return => {
+                self.bump();
+                let v = if matches!(
+                    self.peek(),
+                    Tok::Newline
+                        | Tok::Semi
+                        | Tok::Eof
+                        | Tok::Dedent
+                        | Tok::RParen
+                        | Tok::RBrack
+                        | Tok::RBrace
+                        | Tok::Comma
+                ) {
+                    None
+                } else {
+                    Some(self.expr()?)
+                };
+                StmtKind::Return(v)
+            }
+            _ => StmtKind::Expr(self.unary()?),
+        };
+        let fallback = Block {
+            stmts: vec![Stmt {
+                span: lo.to(self.prev_span()),
+                kind,
+            }],
+        };
+        let span = value.span.to(self.prev_span());
+        Ok(self.mk(span, ExprKind::OrElse(Box::new(value), Box::new(fallback))))
+    }
+
+    /// One call argument; `&place` (v1) marks an argument the callee changes.
+    fn arg(&mut self) -> Result<Expr> {
+        if self.v1 && self.peek() == &Tok::Amp {
+            let lo = self.bump().span;
+            let place = self.expr()?;
+            let span = lo.to(place.span);
+            return Ok(self.mk(span, ExprKind::Ref(Box::new(place))));
+        }
+        self.expr()
+    }
+
     fn args(&mut self) -> Result<Vec<Expr>> {
         self.expect(&Tok::LParen, "`(`")?;
         let mut args = Vec::new();
         while self.peek() != &Tok::RParen {
-            args.push(self.expr()?);
+            args.push(self.arg()?);
             if !self.eat(&Tok::Comma) {
                 break;
             }
@@ -911,6 +1033,12 @@ impl<'a, 'b> Parser<'a, 'b> {
                         },
                     );
                 }
+                // `x?` passes an error up, unless a value follows and `?` starts `c?a:b`
+                Tok::Question if self.v1 && !starts_expr(self.peek_at(1)) => {
+                    self.bump();
+                    let span = e.span.to(self.prev_span());
+                    e = self.mk(span, ExprKind::Try(Box::new(e)));
+                }
                 _ => return Ok(e),
             }
         }
@@ -945,6 +1073,7 @@ impl<'a, 'b> Parser<'a, 'b> {
                                 toks,
                                 pos: 0,
                                 next_id: self.next_id,
+                                v1: self.v1,
                             };
                             let e = sub.expr()?;
                             if sub.peek() != &Tok::Eof {
@@ -1085,7 +1214,7 @@ mod tests {
     use super::*;
 
     fn main_expr(src: &str) -> ExprKind {
-        let prog = parse(src).unwrap();
+        let prog = parse(src, false).unwrap();
         match &prog.main.stmts[0].kind {
             StmtKind::Expr(e) => e.kind.clone(),
             StmtKind::Assign { value, .. } => value.kind.clone(),
@@ -1152,7 +1281,7 @@ mod tests {
 
     #[test]
     fn functions_types_and_blocks() {
-        let prog = parse("type P(x,y:float)\ntype S=A(n)|B\nf(a,b)=a+b\ng(n):int=\n if n>0:\n  1\n else:0\nprint(f(1,2))\n").unwrap();
+        let prog = parse("type P(x,y:float)\ntype S=A(n)|B\nf(a,b)=a+b\ng(n):int=\n if n>0:\n  1\n else:0\nprint(f(1,2))\n", false).unwrap();
         assert_eq!(prog.types.len(), 2);
         assert_eq!(prog.fns.len(), 2);
         assert_eq!(prog.fns[1].body.stmts.len(), 1);
@@ -1161,7 +1290,7 @@ mod tests {
 
     #[test]
     fn one_line_suites_and_destructuring() {
-        let prog = parse("while b:a,b=b,a%b\nif x:y=1;z=2\n").unwrap();
+        let prog = parse("while b:a,b=b,a%b\nif x:y=1;z=2\n", false).unwrap();
         let StmtKind::While { body, .. } = &prog.main.stmts[0].kind else {
             panic!()
         };
@@ -1179,7 +1308,7 @@ mod tests {
     #[test]
     fn match_arms() {
         let src = "r=match s:\n Circle(r):r*r\n Rect(w,_)|Sq(w):\n  w\n _:0\n";
-        let prog = parse(src).unwrap();
+        let prog = parse(src, false).unwrap();
         let StmtKind::Assign { value, .. } = &prog.main.stmts[0].kind else {
             panic!()
         };
@@ -1192,8 +1321,8 @@ mod tests {
 
     #[test]
     fn errors_are_reported() {
-        assert!(parse("x=(1+\n").is_err());
-        assert!(parse("1<2<3\n").is_err());
-        assert!(parse("f(x)+1=2\n").is_err());
+        assert!(parse("x=(1+\n", false).is_err());
+        assert!(parse("1<2<3\n", false).is_err());
+        assert!(parse("f(x)+1=2\n", false).is_err());
     }
 }

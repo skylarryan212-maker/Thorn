@@ -33,6 +33,8 @@ pub enum TyKind {
     Map(Ty, Ty),
     Set(Ty),
     Tuple(Vec<Ty>),
+    /// `T!E` (v1): a success value `T` or an error `E`, held by value.
+    Result(Ty, Ty),
     Record(u32),
     Enum(u32),
     Closure(u32),
@@ -150,6 +152,18 @@ impl TypeTable {
         self.mk(TyKind::Tuple(items))
     }
 
+    pub fn result(&mut self, ok: Ty, err: Ty) -> Ty {
+        self.mk(TyKind::Result(ok, err))
+    }
+
+    /// The success and error types when `t` is a result.
+    pub fn result_parts(&self, t: Ty) -> Option<(Ty, Ty)> {
+        match self.kind(self.shallow(t)) {
+            TyKind::Result(o, e) => Some((*o, *e)),
+            _ => None,
+        }
+    }
+
     pub fn fresh_var(&mut self, numeric: bool) -> Ty {
         let id = self.vars.len() as u32;
         self.vars.push(VarState {
@@ -218,6 +232,7 @@ impl TypeTable {
             TyKind::Tuple(items) => {
                 TyKind::Tuple(items.into_iter().map(|i| self.resolve(i)).collect())
             }
+            TyKind::Result(o, e) => TyKind::Result(self.resolve(o), self.resolve(e)),
             _ => return t,
         };
         self.mk(rebuilt)
@@ -229,7 +244,9 @@ impl TypeTable {
         match self.kind(t) {
             TyKind::Var(_) => false,
             TyKind::List(e) | TyKind::Set(e) => self.is_concrete(*e),
-            TyKind::Map(k, v) => self.is_concrete(*k) && self.is_concrete(*v),
+            TyKind::Map(k, v) | TyKind::Result(k, v) => {
+                self.is_concrete(*k) && self.is_concrete(*v)
+            }
             TyKind::Tuple(items) => items.iter().all(|&i| self.is_concrete(i)),
             _ => true,
         }
@@ -243,7 +260,7 @@ impl TypeTable {
         match self.kind(t).clone() {
             TyKind::Var(v) => self.bind(v, Ty::INT),
             TyKind::List(e) | TyKind::Set(e) => self.default_all(e),
-            TyKind::Map(k, v) => {
+            TyKind::Map(k, v) | TyKind::Result(k, v) => {
                 self.default_all(k);
                 self.default_all(v);
             }
@@ -258,7 +275,7 @@ impl TypeTable {
         match self.kind(t).clone() {
             TyKind::Var(v) if self.vars[v as usize].numeric => self.bind(v, Ty::INT),
             TyKind::List(e) | TyKind::Set(e) => self.default_numeric(e),
-            TyKind::Map(k, v) => {
+            TyKind::Map(k, v) | TyKind::Result(k, v) => {
                 self.default_numeric(k);
                 self.default_numeric(v);
             }
@@ -272,7 +289,7 @@ impl TypeTable {
         match self.kind(t) {
             TyKind::Var(w) => *w == v,
             TyKind::List(e) | TyKind::Set(e) => self.occurs(v, *e),
-            TyKind::Map(k, x) => self.occurs(v, *k) || self.occurs(v, *x),
+            TyKind::Map(k, x) | TyKind::Result(k, x) => self.occurs(v, *k) || self.occurs(v, *x),
             TyKind::Tuple(items) => items.iter().any(|&i| self.occurs(v, i)),
             _ => false,
         }
@@ -309,7 +326,8 @@ impl TypeTable {
             (TyKind::List(x), TyKind::List(y)) | (TyKind::Set(x), TyKind::Set(y)) => {
                 self.unify(x, y)
             }
-            (TyKind::Map(k1, v1), TyKind::Map(k2, v2)) => {
+            (TyKind::Map(k1, v1), TyKind::Map(k2, v2))
+            | (TyKind::Result(k1, v1), TyKind::Result(k2, v2)) => {
                 self.unify(k1, k2)?;
                 self.unify(v1, v2)
             }
@@ -344,6 +362,7 @@ impl TypeTable {
                     .collect::<Vec<_>>()
                     .join(",")
             ),
+            TyKind::Result(o, e) => format!("{}!{}", self.display(*o), self.display(*e)),
             TyKind::Record(r) => self.records[*r as usize].name.clone(),
             TyKind::Enum(e) => self.enums[*e as usize].name.clone(),
             TyKind::Closure(_) => "function".into(),
@@ -384,6 +403,7 @@ impl TypeTable {
             TyKind::Tuple(items) => all(items.clone(), seen),
             TyKind::Set(e) => cap == Cap::Eq && self.capable(*e, cap, seen),
             TyKind::Map(k, v) => cap == Cap::Eq && all(vec![*k, *v], seen),
+            TyKind::Result(o, e) => cap != Cap::Ord && all(vec![*o, *e], seen),
             TyKind::Record(_) | TyKind::Enum(_) if cap == Cap::Ord => false,
             _ if seen.contains(&t) => true,
             TyKind::Record(r) => {
@@ -421,6 +441,7 @@ impl TypeTable {
                 true
             }
             TyKind::Tuple(items) => items.iter().any(|&i| self.is_managed(i)),
+            TyKind::Result(o, e) => self.is_managed(*o) || self.is_managed(*e),
             TyKind::Record(r) => self.records[*r as usize]
                 .fields
                 .iter()

@@ -101,6 +101,8 @@ struct Fx<'f> {
     /// Locals (and owned parameters) released when the function exits.
     owned_locals: Vec<LocalId>,
     indent: usize,
+    /// The program body: `?` there ends the program instead of returning.
+    is_main: bool,
 }
 
 impl<'a> Gen<'a> {
@@ -160,6 +162,10 @@ impl<'a> Gen<'a> {
                 self.ensure(*v);
             }
             TyKind::Tuple(items) => items.iter().for_each(|&i| self.ensure(i)),
+            TyKind::Result(o, e) => {
+                self.ensure(*o);
+                self.ensure(*e);
+            }
             TyKind::Record(r) => {
                 let fields: Vec<Ty> = self.t.records[*r as usize]
                     .fields
@@ -221,7 +227,7 @@ impl<'a> Gen<'a> {
             }
             TyKind::Map(kt, vt) => self.emit_map(t, kt, Some(vt)),
             TyKind::Set(e) => self.emit_map(t, e, None),
-            TyKind::Tuple(_) | TyKind::Record(_) | TyKind::Closure(_) => {
+            TyKind::Tuple(_) | TyKind::Record(_) | TyKind::Closure(_) | TyKind::Result(..) => {
                 writeln!(self.fwd, "typedef struct {c} {c};").unwrap();
                 self.emit_struct(t);
             }
@@ -253,20 +259,18 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// By-value struct (tuple, record, closure environment) plus its helpers.
+    /// By-value struct (tuple, record, closure environment, result) plus its helpers.
     fn emit_struct(&mut self, t: Ty) {
         if !self.struct_done.insert(t) {
             return;
         }
+        if let TyKind::Result(o, e) = self.kind(t) {
+            return self.emit_result(t, o, e);
+        }
         let fields = self.fields_of(t);
         // fields held by value must be complete types first
         for (_, ft) in &fields {
-            if matches!(
-                self.kind(*ft),
-                TyKind::Tuple(_) | TyKind::Record(_) | TyKind::Closure(_)
-            ) {
-                self.emit_struct(*ft);
-            }
+            self.emit_by_value(*ft);
         }
         let (c, k) = (self.cty(t), self.key(t));
         let mut s = format!("struct {c} {{");
@@ -379,6 +383,115 @@ impl<'a> Gen<'a> {
         }
         writeln!(self.protos, "static void repr_{k}(Str *sb, {c} x);\nstatic inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}").unwrap();
         self.helpers += &r;
+    }
+
+    /// A struct type that `t` holds by value must be complete before `t`.
+    fn emit_by_value(&mut self, t: Ty) {
+        if matches!(
+            self.kind(t),
+            TyKind::Tuple(_) | TyKind::Record(_) | TyKind::Closure(_) | TyKind::Result(..)
+        ) {
+            self.emit_struct(t);
+        }
+    }
+
+    /// `T!E` is held by value: `{ bool ok; union { T v; E e; } u; }`. A zeroed result is an error
+    /// whose payload is all zero bits, which releases nothing, like every other zeroed value.
+    fn emit_result(&mut self, t: Ty, o: Ty, e: Ty) {
+        self.emit_by_value(o);
+        self.emit_by_value(e);
+        let (c, k) = (self.cty(t), self.key(t));
+        let (ov, ev) = (!self.is_void(o), !self.is_void(e));
+        let mut s = format!("struct {c} {{ bool ok; union {{ char unused;");
+        if ov {
+            write!(s, " {} v;", self.cty(o)).unwrap();
+        }
+        if ev {
+            write!(s, " {} e;", self.cty(e)).unwrap();
+        }
+        s += " } u; };
+";
+        self.structs += &s;
+        let (ok, ek) = (self.key(o), self.key(e));
+        let side = |g: &Self, f: &str, x: &str| -> (String, String) {
+            let a = if ov && g.managed(o) {
+                format!("{f}_{ok}({x}.u.v);")
+            } else {
+                String::new()
+            };
+            let b = if ev && g.managed(e) {
+                format!("{f}_{ek}({x}.u.e);")
+            } else {
+                String::new()
+            };
+            (a, b)
+        };
+        let (ra, rb) = side(self, "retain", "x");
+        let (la, lb) = side(self, "release", "x");
+        writeln!(
+            self.protos,
+            "static inline {c} retain_{k}({c} x);
+static inline void release_{k}({c} x);"
+        )
+        .unwrap();
+        writeln!(
+            self.helpers,
+            "static inline {c} retain_{k}({c} x) {{ if (x.ok) {{ {ra} }} else {{ {rb} }} return x; }}
+static inline void release_{k}({c} x) {{ if (x.ok) {{ {la} }} else {{ {lb} }} }}"
+        )
+        .unwrap();
+        let payload = |g: &Self, f: &str, args: &str, unit: &str| -> (String, String) {
+            let a = if ov {
+                format!("{f}_{ok}({})", args.replace('#', "v"))
+            } else {
+                unit.to_string()
+            };
+            let b = if ev {
+                format!("{f}_{ek}({})", args.replace('#', "e"))
+            } else {
+                unit.to_string()
+            };
+            let _ = g;
+            (a, b)
+        };
+        if self.t.supports_eq(t) {
+            let (a, b) = payload(self, "eq", "a.u.#, b.u.#", "true");
+            writeln!(self.protos, "static bool eq_{k}({c} a, {c} b);").unwrap();
+            writeln!(
+                self.helpers,
+                "static bool eq_{k}({c} a, {c} b) {{ return a.ok == b.ok && (a.ok ? {a} : {b}); }}"
+            )
+            .unwrap();
+        }
+        if self.t.supports_hash(t) {
+            let (a, b) = payload(self, "hash", "x.u.#", "0");
+            writeln!(self.protos, "static uint64_t hash_{k}({c} x);").unwrap();
+            writeln!(
+                self.helpers,
+                "static uint64_t hash_{k}({c} x) {{ return rt_combine(hash_bool(x.ok), x.ok ? {a} : {b}); }}"
+            )
+            .unwrap();
+        }
+        let shown = |on: bool, key: &str, m: &str| {
+            if on {
+                format!(" repr_{key}(sb, x.u.{m});")
+            } else {
+                String::new()
+            }
+        };
+        writeln!(
+            self.protos,
+            "static void repr_{k}(Str *sb, {c} x);
+static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
+        )
+        .unwrap();
+        writeln!(
+            self.helpers,
+            "static void repr_{k}(Str *sb, {c} x) {{ if (x.ok) {{ sb_adds(sb, \"Ok(\");{} }} else {{ sb_adds(sb, \"Err(\");{} }} sb_addc(sb, ')'); }}",
+            shown(ov, &ok, "v"),
+            shown(ev, &ek, "e")
+        )
+        .unwrap();
     }
 
     fn emit_enum(&mut self, t: Ty, eid: u32) {
@@ -741,6 +854,7 @@ impl<'a> Gen<'a> {
             loops: vec![],
             owned_locals: vec![],
             indent: 1,
+            is_main,
         };
         let assigned = assigned_locals(f);
         for (i, (_, ty)) in f.locals.iter().enumerate() {
@@ -929,18 +1043,21 @@ impl<'a> Gen<'a> {
 
     fn assign(&mut self, fx: &mut Fx<'a>, place: &'a TPlace, value: &'a TExpr) {
         let v = self.expr(fx, value);
-        let nv = self.take(fx, v, value.ty);
+        // The value is taken only once the place is resolved: a `?` in an index can still leave
+        // early, and the value's temporary must be released then.
         // map element assignment replaces (or inserts) directly
         if let TPlaceKind::Index(base, key) = &place.kind {
             if let TyKind::Map(..) = self.kind(base.ty) {
                 let k = self.expr(fx, key);
                 let k = self.stable(fx, k, key.ty);
                 let p = self.place_ptr(fx, base);
+                let nv = self.take(fx, v, value.ty);
                 fx.line(&format!("set_{}({p}, {}, {nv});", self.key(base.ty), k.c));
                 return;
             }
         }
         let p = self.place_ptr(fx, place);
+        let nv = self.take(fx, v, value.ty);
         let ct = self.cty(place.ty);
         if self.managed(place.ty) {
             fx.line(&format!(
@@ -1556,7 +1673,201 @@ impl<'a> Gen<'a> {
                     owned: managed,
                 }
             }
+            TExprKind::MakeOk(x) | TExprKind::MakeErr(x) => {
+                let (ok, member) = match e.kind {
+                    TExprKind::MakeOk(_) => ("true", "v"),
+                    _ => ("false", "e"),
+                };
+                let v = self.expr(fx, x);
+                let c = self.cty(e.ty);
+                if self.is_void(x.ty) {
+                    fx.discard(v);
+                    return self.new_owned(fx, e.ty, &format!("(({c}){{.ok = {ok}}})"));
+                }
+                let t = self.take(fx, v, x.ty);
+                self.new_owned(
+                    fx,
+                    e.ty,
+                    &format!("(({c}){{.ok = {ok}, .u.{member} = {t}}})"),
+                )
+            }
+            TExprKind::Recover(inner) => self.recover(fx, inner, e.ty, line),
+            TExprKind::Try(x) => self.try_expr(fx, x, e.ty, line),
+            TExprKind::OrElse(x, fallback) => {
+                let v = self.expr(fx, x);
+                let owned = v.owned;
+                let r = self.addressable(fx, v, x.ty).c;
+                if self.is_void(e.ty) {
+                    fx.line(&format!("if (!{r}.ok) {{"));
+                    fx.indent += 1;
+                    self.branch(fx, fallback, None);
+                    fx.indent -= 1;
+                    fx.line("}");
+                    return Val::b("");
+                }
+                let managed = self.managed(e.ty);
+                let out = fx.tmp(self.cty(e.ty), e.ty, managed);
+                fx.line(&format!("if ({r}.ok) {{"));
+                fx.indent += 1;
+                if managed && owned {
+                    // move the success value out; the zeroed result releases nothing
+                    fx.line(&format!("{out} = {r}.u.v; memset(&{r}, 0, sizeof {r});"));
+                } else if managed {
+                    fx.line(&format!("{out} = retain_{}({r}.u.v);", self.key(e.ty)));
+                } else {
+                    fx.line(&format!("{out} = {r}.u.v;"));
+                }
+                fx.indent -= 1;
+                fx.line("} else {");
+                fx.indent += 1;
+                self.branch(fx, fallback, Some((&out, e.ty)));
+                fx.indent -= 1;
+                fx.line("}");
+                Val {
+                    c: out,
+                    owned: managed,
+                }
+            }
         }
+    }
+
+    /// `x?`: on an error, return it from the function (in the program body: report it and exit
+    /// with status 1); otherwise the success value, borrowed from the result.
+    fn try_expr(&mut self, fx: &mut Fx<'a>, x: &'a TExpr, ty: Ty, line: usize) -> Val {
+        let v = self.expr(fx, x);
+        let owned = v.owned;
+        let r = self.addressable(fx, v, x.ty).c;
+        let (_, et) = self.t.result_parts(x.ty).expect("checked: a result");
+        fx.line(&format!("if (RT_UNLIKELY(!{r}.ok)) {{"));
+        fx.indent += 1;
+        if fx.is_main {
+            if self.is_void(et) {
+                fx.line(&format!("rt_fail_main(NULL, {line});"));
+            } else if self.t.shallow(et) == Ty::STR {
+                fx.line(&format!("rt_fail_main({r}.u.e, {line});"));
+            } else {
+                let msg = fx.tmp_plain("Str".into());
+                fx.line(&format!(
+                    "{msg} = NULL; str_{}(&{msg}, {r}.u.e); rt_fail_main({msg}, {line});",
+                    self.key(et)
+                ));
+            }
+        } else {
+            let fret = fx.f.ret;
+            let fc = self.cty(fret);
+            let out = fx.tmp_plain(fc.clone());
+            if self.is_void(et) {
+                fx.line(&format!("{out} = (({fc}){{.ok = false}});"));
+            } else if owned || !self.managed(et) {
+                fx.line(&format!("{out} = (({fc}){{.ok = false, .u.e = {r}.u.e}});"));
+                if owned {
+                    fx.line(&format!("memset(&{r}, 0, sizeof {r});"));
+                }
+            } else {
+                fx.line(&format!(
+                    "{out} = (({fc}){{.ok = false, .u.e = retain_{}({r}.u.e)}});",
+                    self.key(et)
+                ));
+            }
+            self.release_all(fx);
+            fx.line(&format!("return {out};"));
+        }
+        fx.indent -= 1;
+        fx.line("}");
+        if self.is_void(ty) {
+            Val::b("")
+        } else {
+            Val::b(format!("{r}.u.v"))
+        }
+    }
+
+    /// A builtin call or index that reports bad data as a `T!str` error instead of panicking.
+    fn recover(&mut self, fx: &mut Fx<'a>, inner: &'a TExpr, rty: Ty, line: usize) -> Val {
+        use Builtin as B;
+        let okty = inner.ty;
+        let r = fx.tmp(self.cty(rty), rty, true);
+        let er = fx.tmp_plain("Str".into());
+        fx.line(&format!("{er} = NULL;"));
+        // `call` is a C expression for the value; when `borrowed`, it reads a container slot and
+        // is valid only if no error was reported.
+        let (call, borrowed) = match &inner.kind {
+            TExprKind::Builtin(b, args) => {
+                let vals = self.operands(fx, args);
+                let a: Vec<String> = vals
+                    .into_iter()
+                    .zip(args)
+                    .map(|(v, arg)| self.stable(fx, v, arg.ty).c)
+                    .collect();
+                let call = match (b, self.kind(args[0].ty)) {
+                    (B::ToInt, TyKind::Str) => {
+                        format!("rt_parse_int_base_e({}, 10, {line}, &{er})", a[0])
+                    }
+                    (B::ToInt, TyKind::Float) => {
+                        format!("rt_f2i_e(trunc({}), {line}, &{er})", a[0])
+                    }
+                    (B::ToInt, _) => format!("((int64_t){})", a[0]),
+                    (B::ParseIntBase, _) => {
+                        format!("rt_parse_int_base_e({}, {}, {line}, &{er})", a[0], a[1])
+                    }
+                    (B::ToFloatB, TyKind::Str) => {
+                        format!("rt_parse_float_e({}, {line}, &{er})", a[0])
+                    }
+                    (B::ToFloatB, _) => format!("((double){})", a[0]),
+                    (B::ReadFile, _) => format!("rt_read_file_e({}, {line}, &{er})", a[0]),
+                    (B::WriteFile, _) => {
+                        format!("rt_write_file_e({}, {}, {line}, &{er})", a[0], a[1])
+                    }
+                    _ => unreachable!("checked: a recoverable builtin"),
+                };
+                (call, false)
+            }
+            TExprKind::Index(base, idx) => {
+                let b = self.operand_before(fx, base, std::slice::from_ref(&**idx));
+                let b = self.stable(fx, b, base.ty).c;
+                let i = self.expr(fx, idx);
+                let i = self.stable(fx, i, idx.ty).c;
+                let k = self.key(base.ty);
+                match self.kind(base.ty) {
+                    TyKind::List(_) => {
+                        let j = fx.tmp_plain("int64_t".into());
+                        fx.line(&format!(
+                            "{j} = rt_index_e({i}, len_{k}({b}), {line}, &{er});"
+                        ));
+                        (format!("{b}->data[{j}]"), true)
+                    }
+                    TyKind::Map(kt, _) => {
+                        let f = fx.tmp_plain("int64_t".into());
+                        let kk = self.key(kt);
+                        fx.line(&format!(
+                            "{f} = find_{k}({b}, {i}, hash_{kk}({i})); if ({f} < 0) {{ sb_adds(&{er}, \"key not found: \"); repr_{kk}(&{er}, {i}); }}"
+                        ));
+                        (format!("{b}->e[{f}].v"), true)
+                    }
+                    _ => (format!("str_at_e({b}, {i}, {line}, &{er})"), false),
+                }
+            }
+            _ => unreachable!("checked: a recoverable expression"),
+        };
+        if self.is_void(okty) {
+            fx.line(&format!("{call};"));
+            fx.line(&format!("if ({er}) {r}.u.e = {er}; else {r}.ok = true;"));
+        } else if borrowed {
+            let val = if self.managed(okty) {
+                format!("retain_{}({call})", self.key(okty))
+            } else {
+                call
+            };
+            fx.line(&format!(
+                "if ({er}) {r}.u.e = {er}; else {{ {r}.ok = true; {r}.u.v = {val}; }}"
+            ));
+        } else {
+            let v = fx.tmp_plain(self.cty(okty));
+            fx.line(&format!("{v} = {call};"));
+            fx.line(&format!(
+                "if ({er}) {r}.u.e = {er}; else {{ {r}.ok = true; {r}.u.v = {v}; }}"
+            ));
+        }
+        Val { c: r, owned: true }
     }
 
     /// Evaluate operands left to right. A borrowed operand is copied to an owned temporary when a
@@ -1663,6 +1974,10 @@ impl<'a> Gen<'a> {
             BitXor => Val::b(format!("({x} ^ {y})")),
             Shl => Val::b(format!("rt_shl({x}, {y}, {line})")),
             Shr => Val::b(format!("rt_shr({x}, {y}, {line})")),
+            WAdd => Val::b(format!("((int64_t)((uint64_t)({x}) + (uint64_t)({y})))")),
+            WSub => Val::b(format!("((int64_t)((uint64_t)({x}) - (uint64_t)({y})))")),
+            WMul => Val::b(format!("((int64_t)((uint64_t)({x}) * (uint64_t)({y})))")),
+            WShl => Val::b(format!("rt_shl_wrap({x}, {y}, {line})")),
             And | Or => unreachable!(),
             Add | Sub | Mul | Div | FloorDiv | Mod | Pow => match (at, self.kind(ty)) {
                 // Both orders of sequence repetition evaluate in source order; only the runtime
@@ -1796,6 +2111,23 @@ impl<'a> Gen<'a> {
                 let parts: Vec<String> = alts.iter().map(|a| self.pat_test(a, path, ty)).collect();
                 format!("({})", parts.join(" || "))
             }
+            TPat::Ok(sub) | TPat::Err(sub) => {
+                let (o, e) = self.t.result_parts(ty).expect("checked: a result");
+                let (tag, member, pt) = match p {
+                    TPat::Ok(_) => ("", "v", o),
+                    _ => ("!", "e", e),
+                };
+                let t = if self.is_void(pt) {
+                    "1".to_string()
+                } else {
+                    self.pat_test(sub, &format!("{path}.u.{member}"), pt)
+                };
+                if t == "1" {
+                    format!("({tag}{path}.ok)")
+                } else {
+                    format!("({tag}{path}.ok && {t})")
+                }
+            }
         }
     }
 
@@ -1827,6 +2159,16 @@ impl<'a> Gen<'a> {
                     .collect();
                 for (i, (sp, ft)) in subs.iter().zip(fields).enumerate() {
                     self.pat_bind(fx, sp, &format!("{path}.box->u.v{idx}.f{i}"), ft);
+                }
+            }
+            TPat::Ok(sub) | TPat::Err(sub) => {
+                let (o, e) = self.t.result_parts(ty).expect("checked: a result");
+                let (member, pt) = match p {
+                    TPat::Ok(_) => ("v", o),
+                    _ => ("e", e),
+                };
+                if !self.is_void(pt) {
+                    self.pat_bind(fx, sub, &format!("{path}.u.{member}"), pt);
                 }
             }
             _ => {}
@@ -2668,7 +3010,10 @@ fn contains_mutation(e: &TExpr) -> bool {
     walk_expr(e, &mut |x| {
         if matches!(
             x.kind,
-            TExprKind::BuiltinMut(..) | TExprKind::If(..) | TExprKind::Match(..)
+            TExprKind::BuiltinMut(..)
+                | TExprKind::If(..)
+                | TExprKind::Match(..)
+                | TExprKind::OrElse(..)
         ) {
             found = true;
         }
@@ -2722,7 +3067,12 @@ fn walk_expr(e: &TExpr, f: &mut dyn FnMut(&TExpr)) {
             lo.iter().for_each(|x| walk_expr(x, f));
             hi.iter().for_each(|x| walk_expr(x, f))
         }
-        // If/Match hold statement blocks; callers that need them walk the blocks themselves.
+        TExprKind::MakeOk(x)
+        | TExprKind::MakeErr(x)
+        | TExprKind::Recover(x)
+        | TExprKind::Try(x)
+        | TExprKind::OrElse(x, _) => walk_expr(x, f),
+        // If/Match/OrElse hold statement blocks; callers that need them walk the blocks themselves.
         _ => {}
     }
 }
@@ -2760,6 +3110,10 @@ fn assigned_locals(f: &TFn) -> HashSet<LocalId> {
                     block(&a.body, out);
                 }
             }
+            TExprKind::OrElse(x, b) => {
+                expr(x, out);
+                block(b, out);
+            }
             _ => {}
         }
     }
@@ -2771,6 +3125,7 @@ fn assigned_locals(f: &TFn) -> HashSet<LocalId> {
             TPat::Tuple(items) | TPat::List(items) | TPat::Variant(_, items) | TPat::Or(items) => {
                 items.iter().for_each(|i| pat(i, out))
             }
+            TPat::Ok(x) | TPat::Err(x) => pat(x, out),
             _ => {}
         }
     }
@@ -2880,6 +3235,10 @@ fn collect_fn_types(f: &TFn, out: &mut Vec<Ty>) {
             TExprKind::Match(s, arms) => {
                 expr(s, out);
                 arms.iter().for_each(|a| block(&a.body, out));
+            }
+            TExprKind::OrElse(x, b) => {
+                expr(x, out);
+                block(b, out);
             }
             _ => {}
         }

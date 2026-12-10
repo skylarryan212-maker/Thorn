@@ -42,6 +42,8 @@ pub enum Tok {
     Dot,
     Arrow,
     Question,
+    /// `??` (v1): fallback when the left side fails.
+    QuestionQuestion,
     Plus,
     Minus,
     Star,
@@ -71,6 +73,11 @@ pub enum Tok {
     Caret,
     Shl,
     Shr,
+    // wrapping arithmetic (v1)
+    PlusPct,
+    MinusPct,
+    StarPct,
+    ShlPct,
 }
 
 /// A piece of a string literal: literal text, or an interpolated expression `{expr:spec}`.
@@ -133,6 +140,11 @@ fn symbol(t: &Tok) -> &'static str {
         Dot => ".",
         Arrow => "->",
         Question => "?",
+        QuestionQuestion => "??",
+        PlusPct => "+%",
+        MinusPct => "-%",
+        StarPct => "*%",
+        ShlPct => "<<%",
         Plus => "+",
         Minus => "-",
         Star => "*",
@@ -595,6 +607,7 @@ impl<'a> Lexer<'a> {
         let (c0, c1, c2) = (self.peek(0), self.peek(1), self.peek(2));
         let (tok, len) = match (c0, c1, c2) {
             (b'/', b'/', b'=') => (SlashSlashEq, 3),
+            (b'<', b'<', b'%') => (ShlPct, 3),
             (b'!', b'i', b'n') if !is_ident_char(self.peek(3)) => (NotIn, 3),
             (b'/', b'/', _) => (SlashSlash, 2),
             (b'*', b'*', _) => (StarStar, 2),
@@ -612,6 +625,10 @@ impl<'a> Lexer<'a> {
             (b'>', b'>', _) => (Shr, 2),
             (b'&', b'&', _) => (AndAnd, 2),
             (b'|', b'|', _) => (OrOr, 2),
+            (b'?', b'?', _) => (QuestionQuestion, 2),
+            (b'+', b'%', _) => (PlusPct, 2),
+            (b'-', b'%', _) => (MinusPct, 2),
+            (b'*', b'%', _) => (StarPct, 2),
             (b'(', ..) => (LParen, 1),
             (b')', ..) => (RParen, 1),
             (b'[', ..) => (LBrack, 1),

@@ -5,17 +5,21 @@ use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 use thorn::diag::{render_check_read_error_json, Source, CHECK_JSON_SUCCESS};
 use thorn::driver::{build_cached, CCompiler};
+use thorn::Options;
 
 const USAGE: &str = "\
 thorn — compiler for the Thorn language
 
 usage:
-  thorn run FILE.th [ARGS...]     compile (cached) and run
-  thorn build FILE.th [-o OUT]    compile to an executable
-  thorn check [--diagnostic-format text|json] FILE.th
-                                   type-check only
-  thorn emit-c FILE.th [-o OUT]   write the generated C
+  thorn run [--v1] FILE.th [ARGS...]     compile (cached) and run
+  thorn build [--v1] FILE.th [-o OUT]    compile to an executable
+  thorn check [--v1] [--diagnostic-format text|json] FILE.th
+                                          type-check only
+  thorn emit-c [--v1] FILE.th [-o OUT]   write the generated C
   thorn version
+
+--v1 enables the Thorn v1 prototypes: errors as values (`T!E`, `?`, `??`),
+`&` parameters, fixed-width numbers, wrapping operators and modules.
 ";
 
 fn main() -> ExitCode {
@@ -48,12 +52,18 @@ enum DiagnosticFormat {
     Json,
 }
 
-fn check_args(args: &[String]) -> Result<(&str, DiagnosticFormat), String> {
+fn check_args<'a>(
+    args: &'a [String],
+    opts: &mut Options,
+) -> Result<(&'a str, DiagnosticFormat), String> {
     let mut parts = args.iter().map(String::as_str);
     let mut file = None;
     let mut format = None;
     while let Some(arg) = parts.next() {
-        let value = if arg == "--" {
+        let value = if arg == "--v1" {
+            opts.v1 = true;
+            continue;
+        } else if arg == "--" {
             file = match (file, parts.next(), parts.next()) {
                 (None, Some(path), None) => Some(path),
                 _ => return Err(format!("error: expected one FILE.th\n{USAGE}")),
@@ -87,14 +97,14 @@ fn check_args(args: &[String]) -> Result<(&str, DiagnosticFormat), String> {
         .ok_or_else(|| format!("error: missing FILE.th\n{USAGE}"))
 }
 
-fn run_check(args: &[String]) -> Result<ExitCode, String> {
+fn run_check(args: &[String], mut opts: Options) -> Result<ExitCode, String> {
     if matches!(args, [flag] if flag == "--help" || flag == "-h") {
         print!("{USAGE}");
         return Ok(ExitCode::SUCCESS);
     }
-    let (path, format) = check_args(args)?;
+    let (path, format) = check_args(args, &mut opts)?;
     if matches!(format, DiagnosticFormat::Text) {
-        thorn::check_source(&load(path)?)?;
+        thorn::check_source(&load(path)?, opts)?;
         return Ok(ExitCode::SUCCESS);
     }
     let src = match read_source(path) {
@@ -105,7 +115,7 @@ fn run_check(args: &[String]) -> Result<ExitCode, String> {
             return Ok(ExitCode::FAILURE);
         }
     };
-    match thorn::check_source_diagnostic(&src) {
+    match thorn::check_source_diagnostic(&src, opts) {
         Ok(_) => {
             println!("{CHECK_JSON_SUCCESS}");
             Ok(ExitCode::SUCCESS)
@@ -126,6 +136,18 @@ fn output_flag(rest: &[String]) -> Result<Option<PathBuf>, String> {
 }
 
 fn run(args: &[String]) -> Result<ExitCode, String> {
+    // `--v1` goes before the command or right after it, never among a program's own arguments
+    let mut opts = Options::default();
+    let mut args = args.to_vec();
+    if args.first().is_some_and(|a| a == "--v1") {
+        opts.v1 = true;
+        args.remove(0);
+    }
+    if args.get(1).is_some_and(|a| a == "--v1") {
+        opts.v1 = true;
+        args.remove(1);
+    }
+    let args = &args[..];
     let Some(cmd) = args.first() else {
         return Err(USAGE.into());
     };
@@ -143,10 +165,10 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             print!("{USAGE}");
             Ok(ExitCode::SUCCESS)
         }
-        "check" => run_check(&args[1..]),
+        "check" => run_check(&args[1..], opts),
         "emit-c" => {
             let src = load(&file()?)?;
-            let c = thorn::compile_to_c(&src)?;
+            let c = thorn::compile_to_c(&src, opts)?;
             match output_flag(&args[2..])? {
                 Some(out) => std::fs::write(&out, c)
                     .map_err(|e| format!("error: cannot write {}: {e}", out.display()))?,
@@ -157,7 +179,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         "build" => {
             let path = file()?;
             let src = load(&path)?;
-            let c = thorn::compile_to_c(&src)?;
+            let c = thorn::compile_to_c(&src, opts)?;
             let cc = CCompiler::find()?;
             let exe = build_cached(&c, &cc, "-O2")?;
             let out = output_flag(&args[2..])?.unwrap_or_else(|| {
@@ -169,7 +191,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         "run" => {
             let src = load(&file()?)?;
-            let c = thorn::compile_to_c(&src)?;
+            let c = thorn::compile_to_c(&src, opts)?;
             let cc = CCompiler::find()?;
             let exe = build_cached(&c, &cc, "-O2")?;
             let status = Command::new(&exe)

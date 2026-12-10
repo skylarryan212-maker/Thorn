@@ -398,9 +398,12 @@ impl<'p> Checker<'p> {
                 let (f, r) = lam!(1, &[e]);
                 let r = deep!(r);
                 if !self.t.supports_ord(r) {
-                    return Err(Diag::new(
-                        a[1].span,
-                        format!("the key {} cannot be compared", self.t.display(r)),
+                    return Err(self.lambda_result_help(
+                        Diag::new(
+                            a[1].span,
+                            format!("the key {} cannot be compared", self.t.display(r)),
+                        ),
+                        r,
                     ));
                 }
                 done!(
@@ -433,9 +436,12 @@ impl<'p> Checker<'p> {
                 let (f, r) = lam!(1, &[e]);
                 let r = deep!(r);
                 if !self.t.supports_ord(r) {
-                    return Err(Diag::new(
-                        a[1].span,
-                        format!("the sort key {} cannot be compared", self.t.display(r)),
+                    return Err(self.lambda_result_help(
+                        Diag::new(
+                            a[1].span,
+                            format!("the sort key {} cannot be compared", self.t.display(r)),
+                        ),
+                        r,
                     ));
                 }
                 done!(B::SortBy(f), lt)
@@ -875,13 +881,25 @@ impl<'p> Checker<'p> {
             | TyKind::List(_)
             | TyKind::Map(..)
             | TyKind::Set(_) => Ok(()),
-            _ => Err(Diag::new(
-                f.span,
-                format!(
-                    "the lambda must return a condition, not {}",
-                    self.t.display(r)
+            _ => Err(self.lambda_result_help(
+                Diag::new(
+                    f.span,
+                    format!(
+                        "the lambda must return a condition, not {}",
+                        self.t.display(r)
+                    ),
                 ),
+                r,
             )),
+        }
+    }
+
+    /// A lambda whose `?` makes it return a result cannot be a condition or a key.
+    fn lambda_result_help(&self, d: Diag, r: Ty) -> Diag {
+        if self.t.result_parts(r).is_some() {
+            d.help("its `?` makes it return a result: give a fallback inside, `{int(_)??0}`, or use a `for` loop with `?`")
+        } else {
+            d
         }
     }
 

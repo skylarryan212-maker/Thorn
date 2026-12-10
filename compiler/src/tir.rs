@@ -109,6 +109,9 @@ pub enum TPat {
     /// A list of exactly this many elements.
     List(Vec<TPat>),
     Or(Vec<TPat>),
+    /// `Ok(p)` / `Err(p)` on a result (v1).
+    Ok(Box<TPat>),
+    Err(Box<TPat>),
 }
 
 pub struct TPlace {
@@ -178,6 +181,18 @@ pub enum TExprKind {
     Slice(Box<TExpr>, Option<Box<TExpr>>, Option<Box<TExpr>>),
     If(Vec<(TExpr, TBlock)>, TBlock),
     Match(Box<TExpr>, Vec<TArm>),
+    /// `Ok(v)` / `Err(e)`: build a result (the type is the result type).
+    MakeOk(Box<TExpr>),
+    MakeErr(Box<TExpr>),
+    /// A builtin call or index that would panic on bad data, run so that it returns a
+    /// `T!str` result instead (only directly under `Try` or `OrElse`).
+    Recover(Box<TExpr>),
+    /// `x?`: the success value of the result `x`; on an error, return it from the function (in
+    /// the program body: print it and exit with status 1).
+    Try(Box<TExpr>),
+    /// `x??fallback`: the success value of `x`, or the fallback block's value (which may also
+    /// diverge with `break`, `continue` or `return`).
+    OrElse(Box<TExpr>, TBlock),
 }
 
 /// Builtin operations. Variants carrying a `FnId` call that lambda instance per element.

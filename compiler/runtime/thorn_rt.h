@@ -202,6 +202,11 @@ static inline int64_t rt_shl(int64_t a, int64_t n, int line) {
     if (RT_UNLIKELY((r >> n) != a)) rt_panic(line, "integer overflow in <<");
     return r;
 }
+/* `<<%`: the bits shifted out are dropped; the count must still be in range. */
+static inline int64_t rt_shl_wrap(int64_t a, int64_t n, int line) {
+    if (RT_UNLIKELY(n < 0 || n > 63)) rt_panic(line, "shift count %lld out of range 0..63", (long long)n);
+    return (int64_t)((uint64_t)a << n);
+}
 static inline int64_t rt_shr(int64_t a, int64_t n, int line) {
     if (RT_UNLIKELY(n < 0 || n > 63)) rt_panic(line, "shift count %lld out of range 0..63", (long long)n);
     return a >> n;
@@ -393,6 +398,49 @@ static inline void sb_addc(Str *sb, char c) { sb_add(sb, &c, 1); }
 static inline void sb_adds(Str *sb, const char *z) { sb_add(sb, z, (int64_t)strlen(z)); }
 static inline void sb_addstr(Str *sb, Str s) { sb_add(sb, str_ptr(s), str_bytes(s)); }
 
+/* Failures that bad data can cause (a malformed number, a missing file, an index or key that is
+   not there) stop the program with a runtime error, or, under `?` and `??`, become an error value.
+   Functions that can fail this way take `Str *err`: NULL means stop the program; otherwise the
+   message is stored there and the function returns `ret`. */
+static Str rt_errf(const char *fmt, ...) {
+    char b[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(b, sizeof b, fmt, ap);
+    va_end(ap);
+    if (n < 0) n = 0;
+    if (n >= (int)sizeof b) n = (int)sizeof b - 1;
+    return str_new(b, n);
+}
+#define RT_FAIL(err, line, ret, ...) \
+    do { \
+        if (err) { \
+            *(err) = rt_errf(__VA_ARGS__); \
+            return ret; \
+        } \
+        rt_panic(line, __VA_ARGS__); \
+    } while (0)
+
+/* `?` in the program body: the error ends the program with exit status 1. */
+RT_NORETURN RT_COLD static void rt_fail_main(Str msg, int line) {
+    rt_flush();
+    fprintf(stderr, "%s:%d: error: %.*s\n", rt_file, line, (int)str_bytes(msg), str_ptr(msg));
+    exit(1);
+}
+
+static inline int64_t rt_index_e(int64_t i, int64_t n, int line, Str *err) {
+    int64_t j = i < 0 ? i + n : i;
+    if (RT_UNLIKELY((uint64_t)j >= (uint64_t)n))
+        RT_FAIL(err, line, -1, "index %lld out of range (length %lld)", (long long)i, (long long)n);
+    return j;
+}
+
+static inline int64_t rt_f2i_e(double x, int line, Str *err) {
+    if (RT_UNLIKELY(!(x >= -9223372036854775808.0 && x < 9223372036854775808.0)))
+        RT_FAIL(err, line, 0, "cannot convert %g to int", x);
+    return (int64_t)x;
+}
+
 static inline Str str_concat(Str a, Str b) {
     Str r = NULL;
     str_reserve(&r, str_bytes(a) + str_bytes(b));
@@ -441,13 +489,15 @@ static int64_t str_offset(Str s, int64_t cp) {
 static inline int64_t utf8_width(unsigned char c) { return c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4; }
 
 /* s[i] as a one-character string (owned or immortal). */
-static Str str_at(Str s, int64_t i, int line) {
-    if (str_is_ascii(s)) return str_char((unsigned char)str_ptr(s)[rt_index(i, str_bytes(s), line)]);
-    int64_t n = str_len(s);
-    i = rt_index(i, n, line);
-    int64_t off = str_offset(s, i);
+static Str str_at_e(Str s, int64_t i, int line, Str *err) {
+    int64_t n = str_is_ascii(s) ? str_bytes(s) : str_len(s);
+    int64_t j = rt_index_e(i, n, line, err);
+    if (j < 0) return NULL;
+    if (str_is_ascii(s)) return str_char((unsigned char)str_ptr(s)[j]);
+    int64_t off = str_offset(s, j);
     return str_new(s->data + off, utf8_width((unsigned char)s->data[off]));
 }
+static inline Str str_at(Str s, int64_t i, int line) { return str_at_e(s, i, line, NULL); }
 
 static inline void slice_bounds(int64_t n, bool has_lo, int64_t lo, bool has_hi, int64_t hi, int64_t *a, int64_t *b) {
     lo = has_lo ? (lo < 0 ? lo + n : lo) : 0;
@@ -868,7 +918,8 @@ static Str to_str_float(double v) {
 }
 static inline Str to_str_bool(bool v) { return v ? str_new("true", 4) : str_new("false", 5); }
 
-static int64_t rt_parse_int_base(Str s, int64_t base, int line) {
+static int64_t rt_parse_int_base_e(Str s, int64_t base, int line, Str *err) {
+    /* a bad base is a bug in the program, not bad data: always a runtime error */
     if (base < 2 || base > 36) rt_panic(line, "int() base must be between 2 and 36");
     const char *p = str_ptr(s);
     int64_t n = str_bytes(s), i = 0;
@@ -884,17 +935,19 @@ static int64_t rt_parse_int_base(Str s, int64_t base, int line) {
         if (c == '_' && any && i + 1 < n && p[i + 1] != '_') continue;
         int d = (c >= '0' && c <= '9') ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'z' ? (c | 32) - 'a' + 10 : 99;
         if (d >= base) goto bad;
-        if (v > (limit - (uint64_t)d) / (uint64_t)base) rt_panic(line, "int() value is too large: '%.*s'", (int)str_bytes(s), str_ptr(s));
+        if (v > (limit - (uint64_t)d) / (uint64_t)base)
+            RT_FAIL(err, line, 0, "int() value is too large: '%.*s'", (int)(str_bytes(s) > 60 ? 60 : str_bytes(s)), str_ptr(s));
         v = v * (uint64_t)base + (uint64_t)d;
         any = true;
     }
     return neg ? (int64_t)(0 - v) : (int64_t)v;
 bad:
-    rt_panic(line, "invalid number for int(): '%.*s'", (int)(str_bytes(s) > 60 ? 60 : str_bytes(s)), str_ptr(s));
+    RT_FAIL(err, line, 0, "invalid number for int(): '%.*s'", (int)(str_bytes(s) > 60 ? 60 : str_bytes(s)), str_ptr(s));
 }
-static inline int64_t rt_parse_int(Str s, int line) { return rt_parse_int_base(s, 10, line); }
+static inline int64_t rt_parse_int_base(Str s, int64_t base, int line) { return rt_parse_int_base_e(s, base, line, NULL); }
+static inline int64_t rt_parse_int(Str s, int line) { return rt_parse_int_base_e(s, 10, line, NULL); }
 
-static double rt_parse_float(Str s, int line) {
+static double rt_parse_float_e(Str s, int line, Str *err) {
     char buf[128];
     int64_t n = str_bytes(s);
     const char *p = str_ptr(s);
@@ -911,8 +964,9 @@ static double rt_parse_float(Str s, int line) {
     if (*end) goto bad;
     return v;
 bad:
-    rt_panic(line, "invalid number for float(): '%.*s'", (int)(str_bytes(s) > 60 ? 60 : str_bytes(s)), str_ptr(s));
+    RT_FAIL(err, line, 0, "invalid number for float(): '%.*s'", (int)(str_bytes(s) > 60 ? 60 : str_bytes(s)), str_ptr(s));
 }
+static inline double rt_parse_float(Str s, int line) { return rt_parse_float_e(s, line, NULL); }
 
 /* ------------------------------------------------------------------ format specs ({x:.2f}) */
 
@@ -1053,27 +1107,43 @@ static Str rt_stdin(void) {
     return rt_stdin_cache;
 }
 
-static Str rt_read_file(Str path, int line) {
+static Str rt_read_file_e(Str path, int line, Str *err) {
     char p[4096];
     snprintf(p, sizeof p, "%.*s", (int)str_bytes(path), str_ptr(path));
     FILE *f = fopen(p, "rb");
-    if (!f) rt_panic(line, "cannot open '%s': %s", p, strerror(errno));
+    if (!f) RT_FAIL(err, line, NULL, "cannot open '%s': %s", p, strerror(errno));
     Str s = NULL;
     char buf[1 << 16];
     size_t n;
+    errno = 0;
     while ((n = fread(buf, 1, sizeof buf, f)) > 0) sb_add(&s, buf, (int64_t)n);
+    int bad = ferror(f), e = errno;
     fclose(f);
+    if (bad) {
+        release_str(s);
+        RT_FAIL(err, line, NULL, "cannot read '%s': %s", p, e ? strerror(e) : "read failed");
+    }
     return s;
 }
+static inline Str rt_read_file(Str path, int line) { return rt_read_file_e(path, line, NULL); }
 
-static void rt_write_file(Str path, Str data, int line) {
+static bool rt_write_file_e(Str path, Str data, int line, Str *err) {
     char p[4096];
     snprintf(p, sizeof p, "%.*s", (int)str_bytes(path), str_ptr(path));
     FILE *f = fopen(p, "wb");
-    if (!f) rt_panic(line, "cannot write '%s': %s", p, strerror(errno));
-    fwrite(str_ptr(data), 1, (size_t)str_bytes(data), f);
-    fclose(f);
+    if (!f) RT_FAIL(err, line, false, "cannot write '%s': %s", p, strerror(errno));
+    size_t n = (size_t)str_bytes(data);
+    errno = 0;
+    bool ok = fwrite(str_ptr(data), 1, n, f) == n;
+    int e = errno;
+    if (fclose(f) != 0) {
+        ok = false;
+        if (!e) e = errno;
+    }
+    if (!ok) RT_FAIL(err, line, false, "cannot write '%s': %s", p, e ? strerror(e) : "write failed");
+    return true;
 }
+static inline void rt_write_file(Str path, Str data, int line) { (void)rt_write_file_e(path, data, line, NULL); }
 
 RT_NORETURN static void rt_user_panic(Str msg, int line) {
     rt_panic(line, "%.*s", (int)str_bytes(msg), str_ptr(msg));

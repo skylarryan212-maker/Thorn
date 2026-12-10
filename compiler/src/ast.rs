@@ -13,6 +13,8 @@ pub struct Program {
     pub types: Vec<TypeDef>,
     /// Top-level statements, in order: the body of the program.
     pub main: Block,
+    /// `use name` lines (v1): the modules this file imports, in order.
+    pub uses: Vec<(String, Span)>,
 }
 
 #[derive(Debug, Clone)]
@@ -29,6 +31,8 @@ pub struct Param {
     pub name: String,
     pub ty: Option<TypeExpr>,
     pub span: Span,
+    /// `&name` (v1): the function changes the caller's variable in place.
+    pub inout: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -65,6 +69,8 @@ pub enum TypeExpr {
     Map(Box<TypeExpr>, Box<TypeExpr>),
     Set(Box<TypeExpr>),
     Tuple(Vec<TypeExpr>),
+    /// `T!E` (v1): a `T`, or an error `E`.
+    Result(Box<TypeExpr>, Box<TypeExpr>),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -163,6 +169,13 @@ pub enum ExprKind {
         scrut: Box<Expr>,
         arms: Vec<MatchArm>,
     },
+    /// `x?` (v1): the success value of `x`, or return its error from the function.
+    Try(Box<Expr>),
+    /// `x??y` (v1): the success value of `x`, or the fallback, a one-statement block that is
+    /// an expression, `break`, `continue` or `return`.
+    OrElse(Box<Expr>, Box<Block>),
+    /// `&place` (v1): an argument the callee changes in place.
+    Ref(Box<Expr>),
 }
 
 #[derive(Debug, Clone)]
@@ -238,6 +251,11 @@ pub enum BinOp {
     BitXor,
     Shl,
     Shr,
+    /// Wrapping arithmetic (v1): `+%` `-%` `*%` `<<%`.
+    WAdd,
+    WSub,
+    WMul,
+    WShl,
 }
 
 impl BinOp {
@@ -266,6 +284,10 @@ impl BinOp {
             BitXor => "^",
             Shl => "<<",
             Shr => ">>",
+            WAdd => "+%",
+            WSub => "-%",
+            WMul => "*%",
+            WShl => "<<%",
         }
     }
 }

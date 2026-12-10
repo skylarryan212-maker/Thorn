@@ -51,6 +51,9 @@ pub(crate) struct Cx {
     loops: u32,
     hints: HashMap<NodeId, Ty>,
     new_hints: Vec<(NodeId, Ty)>,
+    /// Success and error types when this function returns a result (v1): it uses `?` or
+    /// returns `Err(...)`, and its plain return values are successes.
+    fallible: Option<(Ty, Ty)>,
 }
 
 pub(crate) struct Checker<'p> {
@@ -69,6 +72,8 @@ pub(crate) struct Checker<'p> {
     top_names: HashSet<String>,
     main: &'p ast::Block,
     depth: u32,
+    /// `--v1`: errors as values, `&` parameters, fixed-width numbers, modules.
+    pub(crate) v1: bool,
 }
 
 pub const BUILTIN_VALUES: &[&str] = &["stdin", "args", "pi"];
@@ -85,7 +90,7 @@ macro_rules! need {
     };
 }
 
-pub fn check(prog: &ast::Program) -> Result<TProgram> {
+pub fn check(prog: &ast::Program, opts: crate::Options) -> Result<TProgram> {
     let mut c = Checker {
         t: TypeTable::new(),
         fns: HashMap::new(),
@@ -100,6 +105,7 @@ pub fn check(prog: &ast::Program) -> Result<TProgram> {
         top_names: HashSet::new(),
         main: &prog.main,
         depth: 0,
+        v1: opts.v1,
     };
     c.declare(prog)?;
     let main_id = c.new_slot(InstKey::Fn(MAIN.into(), vec![]), Ty::UNIT);
@@ -112,6 +118,28 @@ impl<'p> Checker<'p> {
     // ================================================================ setup
 
     fn declare(&mut self, prog: &'p ast::Program) -> Result<()> {
+        if self.v1 {
+            let builtin = |name: &str| name == "Ok" || name == "Err";
+            let clash = prog
+                .types
+                .iter()
+                .flat_map(|td| {
+                    let mut v = vec![(&td.name, td.span)];
+                    if let TypeDefKind::Enum(vs) = &td.kind {
+                        v.extend(vs.iter().map(|x| (&x.name, x.span)));
+                    }
+                    v
+                })
+                .chain(prog.fns.iter().map(|f| (&f.name, f.span)))
+                .find(|(n, _)| builtin(n));
+            if let Some((n, span)) = clash {
+                return Err(Diag::new(
+                    span,
+                    format!("`{n}` is built in: `Ok(v)` and `Err(e)` build results"),
+                )
+                .help("rename this definition"));
+            }
+        }
         for td in &prog.types {
             if self.type_by_name.contains_key(&td.name) {
                 return Err(Diag::new(
@@ -260,12 +288,18 @@ impl<'p> Checker<'p> {
                 let e = self.type_expr(e)?;
                 self.t.set(e)
             }
+            // `()` is "no value", as in `:()!str` (v1)
+            TypeExpr::Tuple(items) if items.is_empty() && self.v1 => Ty::UNIT,
             TypeExpr::Tuple(items) => {
                 let items = items
                     .iter()
                     .map(|i| self.type_expr(i))
                     .collect::<Result<Vec<_>>>()?;
                 self.t.tuple(items)
+            }
+            TypeExpr::Result(o, e) => {
+                let (o, e) = (self.type_expr(o)?, self.type_expr(e)?);
+                self.t.result(o, e)
             }
         })
     }
@@ -308,6 +342,7 @@ impl<'p> Checker<'p> {
             loops: 0,
             hints,
             new_hints: vec![],
+            fallible: None,
         };
         let result = match &key {
             InstKey::Fn(name, _) if name == MAIN => {
@@ -392,8 +427,11 @@ impl<'p> Checker<'p> {
         for (p, &ty) in def.params.iter().zip(args) {
             params.push(self.declare_local(cx, &p.name, ty));
         }
-        let body = self.block(cx, &def.body, true)?;
-        self.finish_body(cx, &body, def.span, name)?;
+        if self.v1 {
+            self.set_fallible(cx, block_fallible(&def.body), def.span, name)?;
+        }
+        let mut body = self.block(cx, &def.body, true)?;
+        self.finish_body(cx, &mut body, def.span, name)?;
         let ret = cx.ret;
         Ok(TFn {
             name: mangle(name, cx.fn_id),
@@ -433,12 +471,15 @@ impl<'p> Checker<'p> {
             }
             None => {}
         }
+        if self.v1 {
+            self.set_fallible(cx, expr_fallible(body), lambda.span, "lambda")?;
+        }
         let value = self.expr(cx, body)?;
-        let block = TBlock {
+        let mut block = TBlock {
             stmts: vec![],
             value: Some(Box::new(value)),
         };
-        self.finish_body(cx, &block, lambda.span, "lambda")?;
+        self.finish_body(cx, &mut block, lambda.span, "lambda")?;
         Ok(TFn {
             name: format!("lambda_{}", cx.fn_id),
             params: ps,
@@ -450,8 +491,103 @@ impl<'p> Checker<'p> {
         })
     }
 
+    /// A function that uses `?` or returns `Err(...)` returns a result; so does one whose return
+    /// type is written as `T!E`.
+    fn set_fallible(&mut self, cx: &mut Cx, syntactic: bool, span: Span, name: &str) -> Result<()> {
+        if syntactic {
+            let (o, e) = (self.t.fresh_var(false), self.t.fresh_var(false));
+            let r = self.t.result(o, e);
+            if self.t.unify(cx.ret, r).is_err() {
+                return Err(Diag::new(
+                    span,
+                    format!(
+                        "`{name}` uses `?` or returns `Err(...)`, so it returns a result, not {}",
+                        self.t.display(cx.ret)
+                    ),
+                )
+                .help("write its return type as `T!E`, for example `:int!str`"));
+            }
+        }
+        cx.fallible = self.t.result_parts(cx.ret);
+        Ok(())
+    }
+
+    /// A value leaving the function through `return` or as its last expression. In a function
+    /// that returns a result, a plain value is its success (`Ok`).
+    fn returned(&mut self, cx: &mut Cx, te: TExpr, ctx: &str) -> Result<TExpr> {
+        let ret = cx.ret;
+        if let Some((ok, _)) = cx.fallible {
+            let vt = self.t.shallow(te.ty);
+            if vt == Ty::NEVER {
+                return Ok(te);
+            }
+            if self.t.result_parts(vt).is_some() {
+                let span = te.span;
+                self.unify_at(ret, te.ty, span, ctx)?;
+                return Ok(te);
+            }
+            if self.t.unbound_var(vt).is_some() && !self.t.is_numeric_var(vt) && cx.soft {
+                // not known yet whether this is a result or a success value
+                cx.incomplete = true;
+                return Ok(te);
+            }
+            let te = if self.is_float(ok) {
+                self.coerce_to(ok, te, ctx)?
+            } else {
+                te
+            };
+            let span = te.span;
+            self.unify_at(ok, te.ty, span, ctx)?;
+            return Ok(self.mk(ret, span, TExprKind::MakeOk(Box::new(te))));
+        }
+        let te = if self.is_float(ret) {
+            self.coerce_to(ret, te, ctx)?
+        } else {
+            te
+        };
+        let span = te.span;
+        self.unify_at(ret, te.ty, span, ctx)?;
+        Ok(te)
+    }
+
     /// Unify the body's fall-through value with the function's return type.
-    fn finish_body(&mut self, cx: &mut Cx, body: &TBlock, span: Span, name: &str) -> Result<()> {
+    fn finish_body(
+        &mut self,
+        cx: &mut Cx,
+        body: &mut TBlock,
+        span: Span,
+        name: &str,
+    ) -> Result<()> {
+        if let Some((ok, _)) = cx.fallible {
+            match body.value.take() {
+                Some(v) => {
+                    let v = self.returned(cx, *v, &format!("the value of `{name}`"))?;
+                    body.value = Some(Box::new(v));
+                }
+                None if block_diverges(body) => {}
+                None => {
+                    if self.t.unify(ok, Ty::UNIT).is_err() {
+                        let ret = cx.ret;
+                        return Err(Diag::new(
+                            span,
+                            format!(
+                                "`{name}` ends without a value, but it returns {}",
+                                self.t.display(ret)
+                            ),
+                        )
+                        .help("end it with its success value, or leave the success type out"));
+                    }
+                    let unit = self.mk(Ty::UNIT, span, TExprKind::Unit);
+                    let ret = cx.ret;
+                    body.value = Some(Box::new(self.mk(
+                        ret,
+                        span,
+                        TExprKind::MakeOk(Box::new(unit)),
+                    )));
+                }
+            }
+            return Ok(());
+        }
         let (ty, at) = match &body.value {
             Some(v) => (v.ty, v.span),
             None if block_diverges(body) => return Ok(()),
@@ -703,10 +839,55 @@ impl<'p> Checker<'p> {
         self.mk(Ty::FLOAT, span, TExprKind::ToFloat(Box::new(e)))
     }
 
+    /// Whether a value of type `v` becomes the success of a result `target` (v1): `v` is known
+    /// and is not itself a result.
+    fn liftable(&self, v: Ty, target: Ty) -> bool {
+        let v = self.t.shallow(v);
+        self.v1
+            && self.t.result_parts(target).is_some()
+            && self.t.result_parts(v).is_none()
+            && (self.t.unbound_var(v).is_none() || self.t.is_numeric_var(v))
+            && v != Ty::NEVER
+    }
+
+    /// Whether a value of type `v` could still turn out to be a result: its type is not known in
+    /// this soft pass (a number literal never is one).
+    fn undecided(&self, cx: &Cx, v: Ty) -> bool {
+        let v = self.t.shallow(v);
+        cx.soft && self.t.unbound_var(v).is_some() && !self.t.is_numeric_var(v)
+    }
+
+    /// When some of `tys` are results and others are not known yet, wait for a later pass
+    /// before deciding whether the others are successes (v1).
+    fn wait_for_lift(&self, cx: &mut Cx, tys: &[Ty]) -> bool {
+        let any_result = tys.iter().any(|&t| self.t.result_parts(t).is_some());
+        if self.v1 && any_result && tys.iter().any(|&t| self.undecided(cx, t)) {
+            cx.incomplete = true;
+            return true;
+        }
+        false
+    }
+
+    /// Wrap a plain value as the success of the result type `rty`.
+    fn lift_ok(&mut self, value: TExpr, rty: Ty, ctx: &str) -> Result<TExpr> {
+        let (ok, _) = self.t.result_parts(rty).expect("a result type");
+        let value = if self.is_float(ok) && self.t.shallow(value.ty) == Ty::INT {
+            self.promote_float(value)
+        } else {
+            value
+        };
+        let span = value.span;
+        self.unify_at(ok, value.ty, span, ctx)?;
+        Ok(self.mk(rty, span, TExprKind::MakeOk(Box::new(value))))
+    }
+
     /// Coerce `value` to the type of an existing slot (`int` → `float` is implicit).
     fn coerce_to(&mut self, target: Ty, value: TExpr, ctx: &str) -> Result<TExpr> {
         if self.is_float(target) && self.t.shallow(value.ty) == Ty::INT {
             return Ok(self.promote_float(value));
+        }
+        if self.liftable(value.ty, target) {
+            return self.lift_ok(value, target, ctx);
         }
         let span = value.span;
         self.unify_at(target, value.ty, span, ctx)?;
@@ -792,6 +973,13 @@ impl<'p> Checker<'p> {
                 }
                 _ => {
                     let te = self.expr(cx, e)?;
+                    if self.v1 && self.t.result_parts(te.ty).is_some() {
+                        return Err(Diag::new(
+                            te.span,
+                            format!("this {} can be an error, and it is not used", self.t.display(te.ty)),
+                        )
+                        .help("pass the error up with `x?`, give a fallback with `x??y`, or `match` it"));
+                    }
                     out.push(TStmt::Expr(te));
                 }
             },
@@ -910,15 +1098,11 @@ impl<'p> Checker<'p> {
                 let v = match value {
                     Some(v) => {
                         let te = self.value_expr(cx, v)?;
-                        let ret = cx.ret;
-                        let te = if self.is_float(ret) {
-                            self.coerce_to(ret, te, "return value")?
-                        } else {
-                            te
-                        };
-                        let span = te.span;
-                        self.unify_at(ret, te.ty, span, "return value")?;
-                        Some(te)
+                        Some(self.returned(cx, te, "return value")?)
+                    }
+                    None if cx.fallible.is_some() => {
+                        let unit = self.mk(Ty::UNIT, s.span, TExprKind::Unit);
+                        Some(self.returned(cx, unit, "return without a value")?)
                     }
                     None => {
                         let ret = cx.ret;
@@ -1432,28 +1616,59 @@ impl<'p> Checker<'p> {
             let c = self.condition(cx, c)?;
             tarms.push((c, self.block(cx, b, want_value)?));
         }
-        let tels = match els {
+        let mut tels = match els {
             Some(b) => Some(self.block(cx, b, want_value)?),
             None => None,
         };
-        if want_value {
-            if let Some(else_block) = &tels {
-                let blocks: Vec<&TBlock> = tarms
-                    .iter()
-                    .map(|a| &a.1)
-                    .chain(std::iter::once(else_block))
-                    .collect();
-                if let Some(ty) = self.join_blocks(&blocks) {
-                    let tels = tels.unwrap();
-                    return Ok(Ok(self.mk(ty, span, TExprKind::If(tarms, tels))));
-                }
+        if want_value && tels.is_some() {
+            let mut else_block = tels.take().expect("checked above");
+            let mut blocks: Vec<&mut TBlock> = tarms
+                .iter_mut()
+                .map(|a| &mut a.1)
+                .chain(std::iter::once(&mut else_block))
+                .collect();
+            if let Some(ty) = self.join_blocks(cx, &mut blocks)? {
+                return Ok(Ok(self.mk(ty, span, TExprKind::If(tarms, else_block))));
             }
+            return Ok(Err(TStmt::If(tarms, Some(else_block))));
         }
         Ok(Err(TStmt::If(tarms, tels)))
     }
 
     /// The common type of value-producing blocks, or None if they do not all produce one value.
-    fn join_blocks(&mut self, blocks: &[&TBlock]) -> Option<Ty> {
+    /// When some blocks produce a result and others a plain value, the plain values become its
+    /// successes (v1).
+    fn join_blocks(&mut self, cx: &mut Cx, blocks: &mut [&mut TBlock]) -> Result<Option<Ty>> {
+        let tys: Vec<Ty> = blocks
+            .iter()
+            .filter_map(|b| b.value.as_ref().map(|v| v.ty))
+            .collect();
+        if self.wait_for_lift(cx, &tys) {
+            // a value of unknown type for now; the next pass decides
+            return Ok(Some(self.t.fresh_var(false)));
+        }
+        let rty = blocks.iter().find_map(|b| {
+            b.value
+                .as_ref()
+                .map(|v| self.t.shallow(v.ty))
+                .filter(|&t| self.t.result_parts(t).is_some())
+        });
+        if let Some(rty) = rty {
+            for b in blocks.iter_mut() {
+                if let Some(v) = b.value.take() {
+                    let v = if self.liftable(v.ty, rty) {
+                        self.lift_ok(*v, rty, "a branch")?
+                    } else {
+                        *v
+                    };
+                    b.value = Some(Box::new(v));
+                }
+            }
+        }
+        Ok(self.join_types(blocks))
+    }
+
+    fn join_types(&mut self, blocks: &[&mut TBlock]) -> Option<Ty> {
         let mut ty: Option<Ty> = None;
         let mut any_float = false;
         let mut all_numeric = true;
@@ -1513,8 +1728,8 @@ impl<'p> Checker<'p> {
         }
         self.check_exhaustive(sty, arms, span)?;
         if want_value {
-            let blocks: Vec<&TBlock> = tarms.iter().map(|a| &a.body).collect();
-            if let Some(ty) = self.join_blocks(&blocks) {
+            let mut blocks: Vec<&mut TBlock> = tarms.iter_mut().map(|a| &mut a.body).collect();
+            if let Some(ty) = self.join_blocks(cx, &mut blocks)? {
                 return Ok(Ok(self.mk(ty, span, TExprKind::Match(Box::new(s), tarms))));
             }
         }
@@ -1588,6 +1803,26 @@ impl<'p> Checker<'p> {
                 }
                 TPat::List(out)
             }
+            Pattern::Variant(name, subs, span) if self.v1 && (name == "Ok" || name == "Err") => {
+                let (o, e) = (self.t.fresh_var(false), self.t.fresh_var(false));
+                let rty = self.t.result(o, e);
+                self.unify_at(ty, rty, *span, &format!("pattern `{name}`"))?;
+                if subs.len() > 1 {
+                    return Err(Diag::new(
+                        *span,
+                        format!("`{name}` patterns hold one pattern: `{name}(x)`"),
+                    ));
+                }
+                let sub = match subs.first() {
+                    Some(sp) => self.pattern(cx, sp, if name == "Ok" { o } else { e })?,
+                    None => TPat::Wild,
+                };
+                if name == "Ok" {
+                    TPat::Ok(Box::new(sub))
+                } else {
+                    TPat::Err(Box::new(sub))
+                }
+            }
             Pattern::Variant(name, subs, span) => {
                 let Some(&(ety, idx)) = self.variant_by_name.get(name) else {
                     return Err(Diag::new(*span, format!("unknown variant `{name}`")));
@@ -1652,6 +1887,23 @@ impl<'p> Checker<'p> {
                 Err(
                     Diag::new(span, format!("match does not cover {}", missing.join(", ")))
                         .help("add the missing arms or a `_:` arm"),
+                )
+            }
+            TyKind::Result(..) => {
+                let mut covered = HashSet::new();
+                for a in arms {
+                    covers(&a.pat, &mut covered);
+                }
+                let missing: Vec<&str> = ["Ok", "Err"]
+                    .into_iter()
+                    .filter(|v| !covered.contains(*v))
+                    .collect();
+                if missing.is_empty() {
+                    return Ok(());
+                }
+                Err(
+                    Diag::new(span, format!("match does not cover {}", missing.join(", ")))
+                        .help("add `Ok(v):` and `Err(e):` arms, or a `_:` arm"),
                 )
             }
             TyKind::Bool => {
@@ -1762,8 +2014,17 @@ impl<'p> Checker<'p> {
             ExprKind::Binary(op, a, b) => self.binary(cx, *op, a, b, span),
             ExprKind::Cond(c, a, b) => {
                 let c = self.condition(cx, c)?;
-                let a = self.expr(cx, a)?;
-                let b = self.expr(cx, b)?;
+                let mut a = self.expr(cx, a)?;
+                let mut b = self.expr(cx, b)?;
+                // `b==0?Err("zero"):a/b` is a result: the plain side is its success
+                if self.wait_for_lift(cx, &[a.ty, b.ty]) {
+                    return Ok(self.unknown(span));
+                }
+                if self.liftable(a.ty, b.ty) {
+                    a = self.lift_ok(a, b.ty, "both sides of `?:`")?;
+                } else if self.liftable(b.ty, a.ty) {
+                    b = self.lift_ok(b, a.ty, "both sides of `?:`")?;
+                }
                 let (a, b) = self.promote(a, b, span, "both sides of `?:`")?;
                 // A diverging branch contributes no value, regardless of which side it is on.
                 let ty = if self.t.shallow(a.ty) == Ty::NEVER {
@@ -1884,7 +2145,91 @@ impl<'p> Checker<'p> {
             }
             ExprKind::Lambda { .. } => self.lambda_value(cx, e),
             ExprKind::If { .. } | ExprKind::Match { .. } => self.value_expr(cx, e),
+            ExprKind::Try(inner) => {
+                let v = self.fallible_value(cx, inner, "?")?;
+                let Some((ok, err)) = self.t.result_parts(v.ty) else {
+                    return Ok(self.unknown(span));
+                };
+                if !cx.is_main {
+                    let Some((_, ferr)) = cx.fallible else {
+                        return Err(Diag::new(span, "`?` cannot pass an error up from here"));
+                    };
+                    if self.t.unify(ferr, err).is_err() {
+                        return Err(Diag::new(
+                            span,
+                            format!(
+                                "`?` passes up a {} error, but this function's errors are {}",
+                                self.t.display(err),
+                                self.t.display(ferr)
+                            ),
+                        )
+                        .help("turn it into this function's error: `x??return Err(...)`"));
+                    }
+                }
+                Ok(self.mk(ok, span, TExprKind::Try(Box::new(v))))
+            }
+            ExprKind::OrElse(value, fallback) => {
+                let v = self.fallible_value(cx, value, "??")?;
+                let Some((ok, _)) = self.t.result_parts(v.ty) else {
+                    return Ok(self.unknown(span));
+                };
+                let mut fb = self.block(cx, fallback, true)?;
+                match fb.value.take() {
+                    Some(fv) => {
+                        let fv = if self.is_float(ok) && self.t.shallow(fv.ty) == Ty::INT {
+                            self.promote_float(*fv)
+                        } else {
+                            *fv
+                        };
+                        let fspan = fv.span;
+                        self.unify_at(ok, fv.ty, fspan, "the fallback after `??`")?;
+                        fb.value = Some(Box::new(fv));
+                    }
+                    None if block_diverges(&fb) => {}
+                    None => return Err(Diag::new(
+                        span,
+                        "the fallback after `??` must be a value, `break`, `continue` or `return`",
+                    )),
+                }
+                Ok(self.mk(ok, span, TExprKind::OrElse(Box::new(v), fb)))
+            }
+            ExprKind::Ref(_) => Err(Diag::new(
+                span,
+                "`&` marks an argument that the called function changes, as in `f(&x)`",
+            )),
         }
+    }
+
+    /// The operand of `?` or `??`: a result, or a builtin call or index that then reports bad
+    /// data as a `T!str` error instead of panicking (`int(s)`, `float(s)`, `read(p)`,
+    /// `write(p,s)`, `xs[i]`, `m[k]`, `s[i]`).
+    fn fallible_value(&mut self, cx: &mut Cx, e: &'p Expr, op: &str) -> Result<TExpr> {
+        let v = self.expr(cx, e)?;
+        let recoverable = matches!(
+            v.kind,
+            TExprKind::Builtin(
+                Builtin::ToInt
+                    | Builtin::ParseIntBase
+                    | Builtin::ToFloatB
+                    | Builtin::ReadFile
+                    | Builtin::WriteFile,
+                _,
+            ) | TExprKind::Index(..)
+        );
+        if recoverable {
+            let rty = self.t.result(v.ty, Ty::STR);
+            let span = v.span;
+            return Ok(self.mk(rty, span, TExprKind::Recover(Box::new(v))));
+        }
+        let ty = need!(self, cx, v.ty, e.span);
+        if self.t.result_parts(ty).is_none() {
+            return Err(Diag::new(
+                e.span,
+                format!("`{op}` needs something that can fail, but this is {}", self.t.display(ty)),
+            )
+            .help("`?` and `??` apply to results (`T!E`), to `int` `float` `read` `write`, and to `xs[i]` `m[k]`"));
+        }
+        Ok(v)
     }
 
     fn hinted_var(&mut self, cx: &mut Cx, node: NodeId) -> Ty {
@@ -2131,7 +2476,7 @@ impl<'p> Checker<'p> {
                 }
                 Ok(bin(self, Ty::BOOL, x, y))
             }
-            BitAnd | BitOr | BitXor | Shl | Shr => {
+            BitAnd | BitOr | BitXor | Shl | Shr | WAdd | WSub | WMul | WShl => {
                 self.unify_at(Ty::INT, x.ty, x.span, &format!("`{}`", op.symbol()))?;
                 self.unify_at(Ty::INT, y.ty, y.span, &format!("`{}`", op.symbol()))?;
                 Ok(bin(self, Ty::INT, x, y))
@@ -2229,6 +2574,22 @@ impl<'p> Checker<'p> {
             let targs = self.args(cx, args)?;
             return self.call_fn(cx, name, targs, span);
         }
+        if self.v1 && (name == "Ok" || name == "Err") {
+            if args.len() != 1 {
+                return Err(Diag::new(
+                    span,
+                    format!("`{name}` takes one value: `{name}(x)`"),
+                ));
+            }
+            let v = self.expr(cx, &args[0])?;
+            let other = self.t.fresh_var(false);
+            let (ty, kind) = if name == "Ok" {
+                (self.t.result(v.ty, other), TExprKind::MakeOk(Box::new(v)))
+            } else {
+                (self.t.result(other, v.ty), TExprKind::MakeErr(Box::new(v)))
+            };
+            return Ok(self.mk(ty, span, kind));
+        }
         if let Some(&rty) = self.type_by_name.get(name) {
             let TyKind::Record(rid) = *self.t.kind(rty) else {
                 return Err(Diag::new(
@@ -2323,8 +2684,9 @@ impl<'p> Checker<'p> {
         let def = self.fns[name];
         let mut out = Vec::new();
         for (p, a) in def.params.iter().zip(targs) {
-            if p.ty.is_some() && self.t.shallow(a.ty) == Ty::INT {
-                let want = self.type_expr(p.ty.as_ref().unwrap())?;
+            let int_arg = self.t.shallow(a.ty) == Ty::INT;
+            if let Some(pt) = p.ty.as_ref().filter(|_| int_arg) {
+                let want = self.type_expr(pt)?;
                 if want == Ty::FLOAT {
                     out.push(self.promote_float(a));
                     continue;
@@ -2698,6 +3060,14 @@ impl Zonk<'_> {
                     self.block(&mut a.body);
                 }
             }
+            TExprKind::MakeOk(x)
+            | TExprKind::MakeErr(x)
+            | TExprKind::Recover(x)
+            | TExprKind::Try(x) => self.expr(x),
+            TExprKind::OrElse(x, b) => {
+                self.expr(x);
+                self.block(b);
+            }
             _ => {}
         }
     }
@@ -2826,6 +3196,7 @@ fn visit_expr<'e>(e: &'e Expr, f: &mut dyn FnMut(&'e Expr)) {
                 a.body.stmts.iter().for_each(|s| visit_stmt(s, f));
             }
         }
+        ExprKind::OrElse(_, b) => b.stmts.iter().for_each(|s| visit_stmt(s, f)),
         _ => {}
     }
 }
@@ -2881,17 +3252,124 @@ fn for_each_child<'e>(e: &'e Expr, f: &mut dyn FnMut(&'e Expr)) {
         ExprKind::Lambda { body, .. } => f(body),
         ExprKind::If { arms, .. } => arms.iter().for_each(|(c, _)| f(c)),
         ExprKind::Match { scrut, .. } => f(scrut),
+        ExprKind::Try(x) | ExprKind::Ref(x) | ExprKind::OrElse(x, _) => f(x),
         _ => {}
+    }
+}
+
+/// Visit the expressions of a block, entering `if`/`match`/`??` blocks but not lambdas.
+fn visit_block_nolambda<'e>(
+    b: &'e ast::Block,
+    f: &mut dyn FnMut(&'e Expr),
+    s: &mut dyn FnMut(&'e ast::Stmt),
+) {
+    for st in &b.stmts {
+        s(st);
+        let mut ex = |e: &'e Expr| visit_expr_nolambda(e, f, s);
+        match &st.kind {
+            StmtKind::Expr(e) | StmtKind::Return(Some(e)) => ex(e),
+            StmtKind::Assign { target, value, .. } => {
+                ex(target);
+                ex(value);
+            }
+            StmtKind::Destructure { value, .. } => ex(value),
+            StmtKind::While { cond, body } => {
+                ex(cond);
+                visit_block_nolambda(body, f, s);
+            }
+            StmtKind::For { iter, body, .. } => {
+                ex(iter);
+                visit_block_nolambda(body, f, s);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn visit_expr_nolambda<'e>(
+    e: &'e Expr,
+    f: &mut dyn FnMut(&'e Expr),
+    s: &mut dyn FnMut(&'e ast::Stmt),
+) {
+    f(e);
+    if matches!(e.kind, ExprKind::Lambda { .. }) {
+        return;
+    }
+    for_each_child(e, &mut |c| visit_expr_nolambda(c, f, s));
+    match &e.kind {
+        ExprKind::If { arms, els } => {
+            for (_, b) in arms {
+                visit_block_nolambda(b, f, s);
+            }
+            if let Some(b) = els {
+                visit_block_nolambda(b, f, s);
+            }
+        }
+        ExprKind::Match { arms, .. } => arms
+            .iter()
+            .for_each(|a| visit_block_nolambda(&a.body, f, s)),
+        ExprKind::OrElse(_, b) => visit_block_nolambda(b, f, s),
+        _ => {}
+    }
+}
+
+fn is_err_call(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Call { name, args, .. } if name == "Err" && args.len() == 1)
+}
+
+/// A function body that uses `?` or returns `Err(...)` (outside nested lambdas) returns a result.
+pub(crate) fn block_fallible(b: &ast::Block) -> bool {
+    let mut found = false;
+    let mut tries = false;
+    visit_block_nolambda(
+        b,
+        &mut |e| tries |= matches!(e.kind, ExprKind::Try(_)),
+        &mut |st| found |= matches!(&st.kind, StmtKind::Return(Some(e)) if tail_err(e)),
+    );
+    found
+        || tries
+        || b.stmts
+            .last()
+            .is_some_and(|st| matches!(&st.kind, StmtKind::Expr(e) if tail_err(e)))
+}
+
+/// A lambda body (an expression) that uses `?` or is `Err(...)` returns a result.
+pub(crate) fn expr_fallible(e: &Expr) -> bool {
+    let mut tries = false;
+    visit_expr_nolambda(
+        e,
+        &mut |x| tries |= matches!(x.kind, ExprKind::Try(_)),
+        &mut |_| {},
+    );
+    tries || tail_err(e)
+}
+
+/// Whether a value expression can produce `Err(...)` directly: `Err(x)`, or a conditional,
+/// `if` or `match` with such a branch.
+fn tail_err(e: &Expr) -> bool {
+    let last = |b: &ast::Block| {
+        b.stmts
+            .last()
+            .is_some_and(|st| matches!(&st.kind, StmtKind::Expr(x) if tail_err(x)))
+    };
+    match &e.kind {
+        _ if is_err_call(e) => true,
+        ExprKind::Cond(_, a, b) => tail_err(a) || tail_err(b),
+        ExprKind::If { arms, els } => {
+            arms.iter().any(|(_, b)| last(b)) || els.as_ref().is_some_and(last)
+        }
+        ExprKind::Match { arms, .. } => arms.iter().any(|a| last(&a.body)),
+        _ => false,
     }
 }
 
 /// Names a lambda body reads that it does not bind itself, in first-use order.
 fn free_names(e: &Expr, bound: &mut HashSet<String>, out: &mut Vec<String>) {
     match &e.kind {
-        ExprKind::Name(n) | ExprKind::Call { name: n, .. } => {
-            if !bound.contains(n) && !out.contains(n) {
-                out.push(n.clone());
-            }
+        ExprKind::Name(n) | ExprKind::Call { name: n, .. }
+            if !bound.contains(n) && !out.contains(n) =>
+        {
+            out.push(n.clone());
         }
         _ => {}
     }
@@ -2931,6 +3409,7 @@ fn fn_free_names(f: &FnDef) -> HashSet<String> {
             let blocks: Vec<&ast::Block> = match &e.kind {
                 ExprKind::If { arms, els } => arms.iter().map(|a| &a.1).chain(els.iter()).collect(),
                 ExprKind::Match { arms, .. } => arms.iter().map(|a| &a.body).collect(),
+                ExprKind::OrElse(_, b) => vec![&**b],
                 _ => vec![],
             };
             for b in blocks {
