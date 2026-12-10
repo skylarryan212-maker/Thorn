@@ -49,9 +49,9 @@ garbage collector.
 
 **Numbers.** A literal takes the number type it meets and must fit in it (`b:u8=200;b+1`). Stored in a
 variable without a type, or returned, it is an `int`, or a `float` once it meets one (`t=0;t+=1.5`).
-Mixed types widen to the type that holds every value of both (`u8+i32` is `i32`, `i32*float` and
+Mixed types widen to whichever of the two holds every value of both (`u8+i32` is `i32`, `i32*float` and
 `int*float` are `float`); other mixes are errors: convert with `T(x)`, which checks the range at run
-time (`f32(x)` and `float(x)` round). `sum` adds in `int` or `float` (a `[u64]` in `u64`).
+time (`f32(x)` and `float(x)` round). `sum` adds narrower integers in `int`.
 
 ## Operators
 
