@@ -3574,6 +3574,35 @@ impl<'p> Checker<'p> {
         Ok(Some(tys))
     }
 
+    /// v1: give each literal number in an argument the number type that the parameter declares at
+    /// the same place: `h(5)` and `h([1,2])` for `h(x:u8)` and `h(xs:[u8])`. Literals stored in a
+    /// variable first are not touched, so a variable is never narrowed.
+    fn literals_take(&mut self, arg: Ty, want: Ty) {
+        let (arg, want) = (self.t.shallow(arg), self.t.shallow(want));
+        if self.t.is_numeric_var(arg) {
+            if !self.t.is_stored_var(arg) && self.t.num_info(want).is_some() {
+                let _ = self.t.unify(arg, want);
+            }
+            return;
+        }
+        match (self.t.kind(arg).clone(), self.t.kind(want).clone()) {
+            (TyKind::List(a), TyKind::List(w)) | (TyKind::Set(a), TyKind::Set(w)) => {
+                self.literals_take(a, w)
+            }
+            (TyKind::Map(ak, av), TyKind::Map(wk, wv))
+            | (TyKind::Result(ak, av), TyKind::Result(wk, wv)) => {
+                self.literals_take(ak, wk);
+                self.literals_take(av, wv);
+            }
+            (TyKind::Tuple(a), TyKind::Tuple(w)) if a.len() == w.len() => {
+                for (x, y) in a.into_iter().zip(w) {
+                    self.literals_take(x, y);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(crate) fn call_fn(
         &mut self,
         cx: &mut Cx,
@@ -3587,14 +3616,9 @@ impl<'p> Checker<'p> {
             // first is an `int`, as everywhere
             let def = self.fns[name];
             for (p, a) in def.params.iter().zip(&targs) {
-                let at = self.t.shallow(a.ty);
                 if let (Some(te), false) = (&p.ty, p.inout) {
-                    if self.t.is_numeric_var(at) && !self.t.is_stored_var(at) {
-                        let want = self.type_expr(te)?;
-                        if self.t.num_info(self.t.shallow(want)).is_some() {
-                            let _ = self.t.unify(at, want);
-                        }
-                    }
+                    let want = self.type_expr(te)?;
+                    self.literals_take(a.ty, want);
                 }
             }
         }
