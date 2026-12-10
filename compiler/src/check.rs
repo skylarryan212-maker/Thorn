@@ -533,6 +533,8 @@ impl<'p> Checker<'p> {
             return Ok(());
         };
         let var = &f.locals[l as usize].0;
+        let fallible = self.t.result_parts(f.ret);
+        let ok = fallible.map_or(f.ret, |(ok, _)| ok);
         match f.params.iter().position(|&p| p == l) {
             Some(i) if f.inout[i] => Ok(()),
             Some(_) => Err(Diag::new(
@@ -542,11 +544,20 @@ impl<'p> Checker<'p> {
             .help(format!(
                 "to change the caller's value, declare `{name}(&{var},..)`; or end with the new value itself to return it"
             ))),
+            // declared to return no value, so the store cannot be a value it meant to return:
+            // `v(s):()!str=` ending with `n=int(s)?` only checks `s`
+            None if def.ret.is_some() && self.t.shallow(ok) == Ty::UNIT => Ok(()),
             None => Err(Diag::new(
                 last.span,
                 format!("`{name}` ends by setting `{var}`, which nothing reads afterwards"),
             )
-            .help("a function's value is its last expression: end with the value itself to return it (`sq(x)=x*x`, not `sq(x)=y=x*x`)")),
+            .help(match fallible {
+                Some((_, e)) => format!(
+                    "drop `{var}=` to return the value (an error still returns first); or, if `{name}` only checks, declare that it returns no value: `{name}(..):()!{}=`",
+                    self.t.display(e)
+                ),
+                None => "a function's value is its last expression: end with the value itself to return it (`sq(x)=x*x`, not `sq(x)=y=x*x`)".to_string(),
+            })),
         }
     }
 
@@ -714,7 +725,16 @@ impl<'p> Checker<'p> {
         if let Some((ok, _)) = cx.fallible {
             match body.value.take() {
                 Some(v) => {
-                    let v = self.returned(cx, *v, &format!("the value of `{name}`"))?;
+                    let v = self
+                        .returned(cx, *v, &format!("the value of `{name}`"))
+                        .map_err(|d| {
+                            // `v(s):()!str=` ending with `int(s)?`, a check that returns nothing
+                            if d.help.is_none() && self.t.shallow(ok) == Ty::UNIT {
+                                d.help(format!("`{name}` returns no value: end it with `()`"))
+                            } else {
+                                d
+                            }
+                        })?;
                     body.value = Some(Box::new(v));
                 }
                 None if block_diverges(body) => {}
@@ -747,14 +767,24 @@ impl<'p> Checker<'p> {
             None => (Ty::UNIT, span),
         };
         if self.t.unify(cx.ret, ty).is_err() {
-            return Err(Diag::new(
+            let d = Diag::new(
                 at,
                 format!(
                     "`{name}` returns {} here but {} elsewhere",
                     self.t.display(ty),
                     self.t.display(cx.ret)
                 ),
-            ));
+            );
+            let ends_with_store = body.value.is_none()
+                && matches!(
+                    body.stmts.last(),
+                    Some(TStmt::Assign(..) | TStmt::Compound(..))
+                );
+            return Err(if ends_with_store {
+                d.help("a function's value is its last expression: end with the value itself to return it (`sq(x)=x*x`, not `sq(x)=y=x*x`)")
+            } else {
+                d
+            });
         }
         Ok(())
     }

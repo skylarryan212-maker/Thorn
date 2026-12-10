@@ -67,3 +67,7 @@ greet(names)=
   out+="hi "+(names[n.len()]?)+";"
  out
 print(greet(["ab","c","de"]),greet(["a"]))
+# a function declared to return no value may end by storing what it checks
+valid(s):()!str=
+ n=int(s)?
+print(valid("4"),valid("x"))
