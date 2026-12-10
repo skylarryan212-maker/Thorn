@@ -6,7 +6,7 @@ alternatives, the prototype and the measurements:
 
 | Topic | Decision | Spec tokens | Run time vs the v0 code it replaces | Record |
 |---|---|---:|---|---|
-| Errors | `T!E` results, `x?` passes an error up, `x??y` falls back (also `??continue`, `??break`, `??return`), `match` inspects; bugs still panic | +373 | 0.67 to 0.81 where v1 does less work; 1.20 through eight real calls | [errors](phase-3-errors.md) |
+| Errors | `T!E` results, `x?` passes an error up, `x??y` falls back (also `??continue`, `??break`, `??return`), `match` inspects; bugs still panic | +389 | 0.67 to 0.81 where v1 does less work; 1.20 through eight real calls | [errors](phase-3-errors.md) |
 | Memory | values never alias; `&` parameters change the caller's variable in place; tuple assignment into places | +112 | 1.00, and v0's `xs=f(xs)` is no longer quadratic | [memory](phase-3-memory.md) |
 | Types | `i8`…`u64`, `f32`; checked overflow with `+% -% *% <<%`; function types `A->R`; interfaces deferred | +224, +145 | 0.80 (wrapping); 1.01 to 1.42 (function values) | [types](phase-3-types.md) |
 | Modules | a file is a module: `use a.b as c`, `geo.name`, `_` private, values are constants, no cycles | +121 | none (one merged program) | [modules](phase-3-modules.md) |
@@ -17,15 +17,15 @@ outside these topics.
 
 ## What exists
 
-- **Spec v1** in [spec/thorn.md](../../spec/thorn.md): 3,833 tokens (pinned mean), up from 2,835
-  (+997, +35.2%). The pilot read an earlier version, 3,766 tokens and 5,151 Claude-native, before
-  the review's fixes added 66. Every v1 example in the spec runs in the golden test
+- **Spec v1** in [spec/thorn.md](../../spec/thorn.md): 3,849 tokens (pinned mean), up from 2,835
+  (+1,013, +35.7%). The pilot read an earlier version, 3,766 tokens and 5,151 Claude-native, before
+  the review's fixes added 82. Every v1 example in the spec runs in the golden test
   `tests/v1/run/spec_examples.th`.
-- **Prototypes behind `--v1`** in the compiler, with golden tests in `tests/v1/` (15 run, 76 fail,
-  11 panic). Every v0 golden test and benchmark solution also runs under `--v1` and must give the
+- **Prototypes behind `--v1`** in the compiler, with golden tests in `tests/v1/` (17 run, 92 fail,
+  12 panic). Every v0 golden test and benchmark solution also runs under `--v1` and must give the
   same result.
 - **A migration path**: [docs/migration-v1.md](../migration-v1.md). All 22 benchmark solutions and
-  every golden and example program behave the same under `--v1`. Four things v0 accepted are
+  every golden and example program behave the same under `--v1`. Five things v0 accepted are
   compile errors in v1, each with its fix in the error; two spellings that no working v0 program
   can use, `(int)` and names such as `u8`, now mean something. v1 is not the default yet; making it
   so is a change to the driver and the spec's first paragraph, which is the owner's call.
@@ -34,8 +34,9 @@ outside these topics.
 
 - **Tokens.** The [syntax probe](../research/syntax-probe.md) measured every syntax choice against
   its alternatives with the seven pinned tokenizers. Each record cites its rows. The probe compares
-  spellings; semantic alternatives (path-based exclusivity, inferred error sets, second-class
-  references) are argued in the records, not measured.
+  spellings. Semantic alternatives are argued in the records, not measured: Rust's borrowing and
+  Swift's exclusivity of disjoint fields in [memory](phase-3-memory.md), Zig's inferred error sets
+  in [errors](phase-3-errors.md).
 - **Run time.** [phase3-runtime.md](../../bench/report/phase3-runtime.md): the 22 benchmark programs
   run at main's speed in v0 and v1 mode (geometric means 1.005 and 1.003). Where the v1 code does
   less work, it is faster: `int(w)??0` 0.67, `u32` hashing with `*%` 0.80, results within inlined
@@ -48,7 +49,9 @@ outside these topics.
   feature pair, 264 builds in v0 and v1 mode, ran clean under GCC's AddressSanitizer and
   UndefinedBehaviorSanitizer, with the expected output and exit code. The golden part of that check
   is one command ([AGENTS.md](../../AGENTS.md#commands)), and the golden suite also runs every
-  program under the debug allocator.
+  program under the debug allocator. A script outside the repository ran the large inputs and the
+  feature pairs, at `6e9c750`. The later commits leave the generated C of 174 of those 176 programs
+  unchanged; the other two are golden tests that gained lines, and they ran clean at the head.
 - **Learnability.** [phase3-pilot.md](../../bench/report/phase3-pilot.md): Claude Haiku 5.5 and
   Sonnet 5.5 wrote programs for seven tasks with each spec, from the spec alone. Sonnet passed all
   of them on the first try; Haiku passed 6 of 7 on the first try with each spec. No failure came
@@ -114,9 +117,9 @@ fixed-width numbers and function values held. The findings:
 | `x=f(k)??continue` (also `??break`, `??return`, and a v0 `match` arm that leaves the loop) released a moved temporary a second time, so a string, list or record variable shared or held freed memory. Main has the v0 form of the bug. | blocking | fixed in `8e0ff6c`; tests with strings, lists, maps, records and tuples fail on main |
 | The main file could change a module's value through an element, field, method or `&` | should fix | module values are constants, `40b9792` |
 | A `&` argument that needed a wider number type crashed the compiler | should fix | an error naming both types, `2e132d1` |
-| A literal argument did not take its parameter's declared type (`h(5)` for `h(x:u8)`) | should fix | fixed, `4356893` |
-| `?` and `??` catch only the operation they follow, which the spec did not say; `match int(s):` gave a confusing error | should fix | a spec sentence; `match` with `Ok`/`Err` arms catches failures, `8378403` |
-| Errors for other languages' spellings (`try`, `.unwrap()`, `import`, `&mut`, `geo::area`, `Result<..>` and more) and some misleading messages | should fix | each names the Thorn spelling, `e662cee`; a one-line body may be a statement, `inc(&n)=n+=1`, `eca23aa` |
+| A literal argument did not take its parameter's declared type (`h(5)` for `h(x:u8)`) | should fix | fixed, `4356893`; inside literal lists, tuples and maps, `09ce961` |
+| `?` and `??` catch only the operation they follow, which the spec did not say; `match int(s):` gave a confusing error | should fix | a spec sentence; `match` with `Ok`/`Err` arms catches failures, `8378403`; on a stored result all three act on the result, `e042a3e` |
+| Errors for other languages' spellings (`try`, `.unwrap()`, `import`, `&mut`, `geo::area`, `Result<..>` and more) and some misleading messages | should fix | each names the Thorn spelling, `e662cee` and `87fdebf`; a one-line body may be a statement, `inc(&n)=n+=1`, `eca23aa` and `9830e8d` |
 | `&` exclusivity is per variable, so swapping two elements took three statements | design | tuple assignment into places, `xs[i],xs[j]=xs[j],xs[i]`, `eca23aa`; disjoint fields stay refused ([memory](phase-3-memory.md)) |
 | The `&global` rule blamed the wrong function, and it is whole-program | design | the error names the reader and the path, `73d0720`; separate compilation deferred to the Phase 4 review |
 | Closures cannot hold changing state; a reference type is undecided | design | recorded as the open question in [memory](phase-3-memory.md) and [concurrency](phase-3-concurrency.md) |
@@ -137,6 +140,41 @@ generic code works" without the whole-program caveat, "without redesign" for con
 "except four cases" for the migration. AGENTS.md's rule that generated C has no undefined behavior
 was broken by the use-after-free until `8e0ff6c`; the sanitizer run above is the evidence that it
 holds now.
+
+### Checking the fixes
+
+Each reviewer then checked the branch at `6e9c750` against its own findings, with its own
+reproducers and reruns rather than this record's account.
+
+**Evidence: approve.** Every archived number recomputes. Rerunning all nine pairs gave ratios within
+0.01 of the archived ones, apart from `inplace`, whose time is mostly start-up. The reviewer found
+three minor errors, now corrected:
+- The pairs' token counts included their header comments, which flipped two statements.
+- The pilot report gave a stale spec figure.
+- 7.24 was rounded to 7.3.
+
+It also noted two things the records now disclose. The per-topic spec costs come from a hand
+attribution of the spec diff; the total is exact, and the reviewer's own attribution came within
+about 12 tokens per topic. And only the golden part of the sanitizer sweep has an archived command.
+
+**Design: approve after fixes.** Every first-review finding is fixed or documented:
+- 30 routes to change a module's value are refused.
+- 22 variants of the use-after-free run clean under the sanitizers and the debug allocator.
+- 288 wrapping results still match a 128-bit reference.
+- 72 differential programs show v0 mode unchanged from main.
+
+But one fix had introduced a wrong meaning, and the reviewer found smaller gaps:
+
+| Finding | Severity | What was done |
+|---|---|---|
+| `match xs[0]:` on a list of results matched the index, so a stored `Err` took the `Ok` arm (from `8378403`); `?` and `??` had the same problem, seen as type errors | should fix | all three act on a stored result, `e042a3e` |
+| `Ok(c)` on a `()!str` produced C that did not compile | minor | an error that suggests `Ok(_)`, `fd18563` |
+| Literals inside a list, tuple or map argument did not take the declared types | minor | they do, `09ce961` |
+| The spec allows a statement as a one-line body, but `return` and `for` did not parse | minor | any statement a line can hold, `9830e8d` |
+| `f(x)=y=x+1` compiled and did nothing | minor | an error for a function that ends by setting its own variable, `03730cc`; the migration guide lists it |
+| Tuple assignment's evaluation order was not written down | minor | the memory record states it; `assign_places` tests it |
+| Messages still generic for `try:`, `catch`, `int?`, `int\|None`, `fn(int)->int`, `xs:&[int]`, `.wrapping_add`, `.into()` and a bare module name | minor | each names the Thorn form, `87fdebf` |
+| Semantic alternatives were not argued in the records | minor | the errors record now argues Zig's inferred error sets |
 
 ### Evidence and fairness
 

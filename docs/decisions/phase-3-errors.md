@@ -7,8 +7,10 @@ still panic (exit code 101). Bad data (a malformed number, a missing key or inde
 or `write`) panics too, unless `?`, `??` or a `match` with `Ok`/`Err` arms takes the expression:
 then the failure is an `Err(str)`, which `?` passes up, `??` replaces and `match` inspects. Each
 catches only the operation it follows: in `m[k][i]??0`, a missing `k` still panics, and
-`(m[k]??[])[i]??0` covers both. Spec v1, Errors section; prototype behind `--v1` (commit `ef13f3d`),
-with the review's fixes in `8e0ff6c` and `8378403`.
+`(m[k]??[])[i]??0` covers both. A value that is already a result is what they act on: for `rs[i]` on
+a list of results, `??` falls back on the stored error, and an index out of range still panics. Spec
+v1, Errors section; prototype behind `--v1` (commit `ef13f3d`), with the review's fixes in `8e0ff6c`,
+`8378403` and `e042a3e`.
 
 ## What it replaces
 
@@ -42,7 +44,10 @@ Mean tokens over the seven pinned tokenizers, from [the syntax probe](../researc
   `Option`, `map_err` and the `From` conversions. `T!()` with `Err(())` marks a missing value, `??`
   gives defaults, and `??return Err(..)` changes the error, so they cost no extra spec tokens.
 - **Zig's error unions** are the closest design, but Zig's errors are names without data; v1's
-  can be any value, usually a message. Zig writes `E!T`; v1 writes `T!E`, which costs the same
+  can be any value, usually a message. Zig also infers a function's error set from the errors it can
+  return, so `try` composes across functions with different errors. v1 does not infer error types:
+  a set of names cannot hold a message, and a function's error type stays visible to the reader. The
+  cost is the composition problem listed under "Not decided here". Zig writes `E!T`; v1 writes `T!E`, which costs the same
   tokens and reads like Rust's `Result<T,E>`, which models have seen far more often. Zig's `catch`
   became `??`, one token cheaper.
 - **A `fail`, `raise` or `throw` keyword** would save 0.4 tokens per early failure, but `Err` is
@@ -64,9 +69,15 @@ Results are C structs held by value: a tag and a union of the two payloads. `?` 
 function's ordinary return path, which releases every live reference. Golden tests
 `tests/v1/run/errors`, `error_paths` (early exits with live temporaries, checked by the debug
 allocator for leaks), `quiet_fallbacks` (every recoverable failure under `??` and under `match`),
-`match_failures` and `conversions_fallible`. Fail tests cover an ignored result or list of results,
-`?` on a plain value, mismatched error types, a non-exhaustive match and a fallible lambda used as a
-sort key; panic tests cover the bugs that stay panics and `?` at top level (exit code 1).
+`match_failures`, `conversions_fallible` and `stored_results`. Fail tests cover an ignored result or
+list of results, `?` on a plain value, mismatched error types, a non-exhaustive match, a fallible
+lambda used as a sort key and a name bound to `()` (`Ok(c)` on a `()!str`); panic tests cover the bugs
+that stay panics, `?` at top level (exit code 1) and an index past the end of a list of results.
+
+**A wrong meaning, found when the design reviewer checked the fixes.** Letting `match` catch the
+failure of the operation it follows (`8378403`) made `match xs[0]:` on a list of results match the
+index, so a stored `Err` took the `Ok` arm; `?` and `??` had the same problem all along, where it
+showed as type errors. `e042a3e` makes all three act on a stored result, as described above.
 
 **A memory bug, found by the design review.** `x=f(k)??continue` in a loop, after an iteration that
 succeeded, released the value's temporary a second time: the earlier success had moved its
@@ -79,10 +90,10 @@ records and tuples in every position, and fail on main.
 
 ## Costs
 
-- **Spec:** +373 tokens (pinned mean), the largest of the v1 features: the type row, the `??` and
-  `x?` operators and the Errors section. The pilot read the first 335; the review's fixes added 38,
+- **Spec:** +389 tokens (pinned mean), the largest of the v1 features: the type row, the `??` and
+  `x?` operators and the Errors section. The pilot read the first 335; the review's fixes added 54,
   saying that `match` catches failures too, that each operator catches only the operation it
-  follows, and that a list of results cannot be ignored.
+  follows or the error of a stored result, and that a list of results cannot be ignored.
 - **Run time** ([phase3-runtime.md](../../bench/report/phase3-runtime.md)):
   - Through two calls that the C compiler inlines, results take 0.81 times as long as v0's sentinel
     code (`results`), and `int(w)??0` 0.67 times as long as `w.isdigit?int(w):0` (`parse`).
@@ -96,7 +107,7 @@ records and tuples in every position, and fail on main.
   - `small_results` (0.66) mixes results with narrow types and wrapping, so it isolates neither.
   - The first measurement found two hidden costs. A one-byte tag followed by padding made the CPU
     stall on every result, and `??` built error messages that it then dropped. Before the fixes
-    (commit `338e520`), at the sizes now used, `results` took 5.5 times and `small_results` 7.3 times
+    (commit `338e520`), at the sizes now used, `results` took 5.5 times and `small_results` 7.2 times
     as long as the sentinel code, and `int(w)??0` 1.7 times as long as the v0 check
     ([phase3-compare-fixes.json](../../bench/report/phase3-compare-fixes.json)).
 

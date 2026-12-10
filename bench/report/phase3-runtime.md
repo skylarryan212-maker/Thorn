@@ -74,13 +74,14 @@ one the v1 way. Eight run for 0.15 to 0.5 s, so process start-up does not hide t
 
 The pairs are written to be timed, not to be short, and the v1 programs of the three result pairs
 declare their types (`f(x:int):int!str`) so that the C they compile to is fixed; inference gives the
-same types without them. Counted with the seven pinned tokenizers, as written, the v1 program is
-smaller in six of the nine pairs (`inplace` −11.4%, `inplace_large` −7.9%, `wrapping` −2.7%,
-`dispatch` −1.4%, `dispatch_calls` −1.3%, `parse` −0.5%) and larger in the result pairs: `results`
-+7.4%, `results_deep` +3.1%, `small_results` +33.9%. Without the declared types, and with the same
-output, `results` is 2.5% and `results_deep` 1.8% smaller than v0, and `small_results` is still 10.0%
-larger, because its narrow numbers need conversions such as `i32(i%1000)`. These are loops of a few
-lines; [phase3-pilot.md](phase3-pilot.md) measures whole programs that models wrote.
+same types without them. Counted without the comment lines, with the seven pinned tokenizers, the v1
+program as written is smaller in six of the nine pairs: `inplace` −11.2%, `inplace_large` −7.4%,
+`dispatch` and `dispatch_calls` −5.3%, `parse` −4.2% and `results_deep` −0.3%. It is larger in three:
+`small_results` +21.3%, `wrapping` +4.2% and `results` +4.1%. `wrapping` declares `h:u32` and
+converts each byte with `u32(b)`, which costs more than the mask it removes. Without the declared
+types, and with the same output, all three result pairs are smaller than v0: `results` −8.9%,
+`results_deep` −6.5% and `small_results` −5.7%. These are loops of a few lines;
+[phase3-pilot.md](phase3-pilot.md) measures whole programs that models wrote.
 
 ### Where `results_deep`'s cost comes from
 
@@ -122,7 +123,7 @@ before the fixes (`cd3ac38`) and after:
    message, which `??` then dropped. Under `??` the failing call now records only that it failed.
    Under `?` and `match`, which can read the message, nothing changed.
 
-Before the fixes, `results` took 5.5 times and `small_results` 7.3 times as long as the v0 sentinel
+Before the fixes, `results` took 5.5 times and `small_results` 7.2 times as long as the v0 sentinel
 code, and `int(w)??0` 1.7 times as long as the v0 check. The first fix was found by reading the
 disassembly; neither that reading nor the checks that ruled out other causes (loop vectorization,
 the same padding in enums) are archived, so the table above is the evidence for the fixes.

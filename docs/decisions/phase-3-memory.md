@@ -24,7 +24,7 @@ workaround `xs=add(xs,v)` copied the whole list on every call, because the calle
 so a loop of such calls was quadratic.
 
 The rules keep "values never alias" true, and the compiler enforces all of them with an error that
-names the fix (`tests/v1/fail/ref_*`, `lost_change*`):
+names the fix (`tests/v1/fail/ref_*`, `lost_change*`, `lost_store*`):
 
 - The call site marks every `&` argument, or uses the method form. Leaving the mark out, or adding it
   where the function changes nothing, is an error.
@@ -34,7 +34,9 @@ names the fix (`tests/v1/fail/ref_*`, `lost_change*`):
   either. So the callee never sees a value half-changed: the idea of Swift's exclusivity rule,
   checked entirely at compile time.
 - A function that changes a plain parameter it never reads, and returns nothing, is an error ("the
-  change is lost"), with the `&` fix.
+  change is lost"), with the `&` fix. So is a function whose last statement sets one of its own
+  variables or a plain parameter (`sq(x)=y=x*x`): nothing can read that value (`03730cc`, found when
+  the design reviewer checked the fixes).
 - A function with `&` parameters cannot be a function value, because a call through a function
   value would have to check these rules at run time.
 
@@ -54,6 +56,8 @@ Two properties of the rules matter later:
   the places may not overlap: two indexes cannot be proved different at compile time in general.
   Swift accepts disjoint stored fields, which Thorn could follow for fields. The common case,
   swapping two elements, is a tuple assignment into places, `xs[i],xs[j]=xs[j],xs[i]` (`eca23aa`).
+  As in Python, the right side is computed first, then each target is assigned in order, its index
+  evaluated when it is assigned: `i,xs[i]=2,9` sets `xs[2]` (`tests/v1/run/assign_places`).
   In the pilot, before this was allowed, Haiku wrote exactly that swap and failed to compile.
 - **The top-level-variable rule is whole-program.** A function that calls a function value may run
   any function made into one anywhere in the program, so adding a lambda in one place can refuse a

@@ -27,6 +27,7 @@ Each case below is a compile error in v1, never a silent change. Each error mess
 |---|---|---|
 | a type with a variant named `Ok` or `Err` | error: they are built in | use the built-in results (`T!E`), or rename the variants |
 | a function that changes a parameter it never reads, such as `add(xs,v)=xs.push(v)` | error: the change was lost in v0 too | declare `add(&xs,v)` and call `add(&ys,1)`, or return the new value |
+| a function whose last statement sets one of its variables, such as `sq(x)=y=x*x` | error: the value was lost in v0 too | end with the value itself: `sq(x)=x*x` |
 | `b.on(x)` where `b` has a field `on` holding a function and a function `on(b,x)` also exists | error: v0 called the function, v1 would call the field | `(b.on)(x)` for the field, `on(b,x)` for the function, or rename one |
 | a float literal beyond the type's range, such as `1e400` | error (v0 gave infinity) | `float("inf")` |
 
