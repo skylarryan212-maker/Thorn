@@ -3523,6 +3523,23 @@ impl<'p> Checker<'p> {
         targs: Vec<TExpr>,
         span: Span,
     ) -> Result<TExpr> {
+        if self.v1 {
+            // a literal argument takes the number type its parameter declares (`f(x:u8)` called
+            // as `f(5)`), as a literal does wherever it meets a type; one stored in a variable
+            // first is an `int`, as everywhere
+            let def = self.fns[name];
+            for (p, a) in def.params.iter().zip(&targs) {
+                let at = self.t.shallow(a.ty);
+                if let (Some(te), false) = (&p.ty, p.inout) {
+                    if self.t.is_numeric_var(at) && !self.t.is_stored_var(at) {
+                        let want = self.type_expr(te)?;
+                        if self.t.num_info(self.t.shallow(want)).is_some() {
+                            let _ = self.t.unify(at, want);
+                        }
+                    }
+                }
+            }
+        }
         let tys = match self.call_arg_types(cx, &targs, span)? {
             Some(t) => t,
             None => return Ok(self.unknown(span)),

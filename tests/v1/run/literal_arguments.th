@@ -1,0 +1,4 @@
+# A literal argument takes the number type its parameter declares, and must fit in it.
+h(x:u8)=x+%1
+k(y:f32,z:i16)=y*2.0+f32(z)
+print(h(255),k(1.5,-3),h(0))
