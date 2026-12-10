@@ -1677,7 +1677,15 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             return v.c;
         }
         if v.owned {
-            fx.disarm(&v.c);
+            if fx.disarm(&v.c) {
+                // Clear the temporary as its reference moves out. A release of it may already be
+                // written on another path, such as the `continue` of a `??continue` or a match arm,
+                // and a later loop iteration can take that path before the temporary is filled
+                // again: it must find nothing to release.
+                let t = fx.tmp_plain(self.cty(ty));
+                fx.line(&format!("{t} = {0}; memset(&{0}, 0, sizeof {0});", v.c));
+                return t;
+            }
             return v.c;
         }
         format!("retain_{}({})", self.key(ty), v.c)
@@ -3474,14 +3482,15 @@ impl Fx<'_> {
         self.tmp(cty, Ty::UNIT, false)
     }
 
-    /// Stop tracking an owned temporary whose reference was moved elsewhere.
-    fn disarm(&mut self, name: &str) {
+    /// Stop tracking an owned temporary whose reference was moved elsewhere; whether it was tracked.
+    fn disarm(&mut self, name: &str) -> bool {
         for frame in self.frames.iter_mut().rev() {
             if let Some(i) = frame.iter().position(|(n, _)| n == name) {
                 frame.remove(i);
-                return;
+                return true;
             }
         }
+        false
     }
 }
 
