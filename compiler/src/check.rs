@@ -82,6 +82,8 @@ pub(crate) struct Checker<'p> {
     main: &'p ast::Block,
     /// Spans before this offset are the main file's (see `ast::Program::main_end`).
     main_end: u32,
+    /// The name the main file gives each module it uses, by the module's path.
+    main_aliases: HashMap<String, String>,
     depth: u32,
     /// `--v1`: errors as values, `&` parameters, fixed-width numbers, modules.
     pub(crate) v1: bool,
@@ -116,6 +118,11 @@ pub fn check(prog: &ast::Program, opts: crate::Options) -> Result<TProgram> {
         top_names: HashSet::new(),
         main: &prog.main,
         main_end: prog.main_end,
+        main_aliases: prog
+            .uses
+            .iter()
+            .map(|u| (u.path.clone(), u.alias.clone()))
+            .collect(),
         depth: 0,
         v1: opts.v1,
     };
@@ -2983,7 +2990,9 @@ impl<'p> Checker<'p> {
         candidates.extend(visible(self.fns.keys().copied(), module_of(full)));
         candidates.extend(crate::check_builtins::BUILTIN_NAMES.iter().copied());
         let mut d = Diag::new(span, format!("unknown name `{n}`"));
-        if let Some(help) = crate::check_builtins::python_alias(n, self.v1) {
+        if let Some(help) = self.module_name_hint(full, span) {
+            d = d.help(help);
+        } else if let Some(help) = crate::check_builtins::python_alias(n, self.v1) {
             d = d.help(help);
         } else if let Some(best) = closest(n, &candidates) {
             d = d.help(format!("did you mean `{best}`?"));
@@ -3489,7 +3498,9 @@ impl<'p> Checker<'p> {
         let mut candidates = visible(self.fns.keys().copied(), module_of(full));
         candidates.extend(crate::check_builtins::BUILTIN_NAMES.iter().copied());
         let mut d = Diag::new(name_span, format!("unknown function `{name}`"));
-        if let Some(help) = crate::check_builtins::python_alias(name, self.v1) {
+        if let Some(help) = self.module_name_hint(full, name_span) {
+            d = d.help(help);
+        } else if let Some(help) = crate::check_builtins::python_alias(name, self.v1) {
             d = d.help(help);
         } else if let Some(best) = closest(name, &candidates) {
             d = d.help(format!("did you mean `{best}`?"));
@@ -3865,6 +3876,40 @@ impl<'p> Checker<'p> {
         self.t.records[rid as usize].fields[i as usize].1
     }
 
+    /// The name a file gives the module at `path`. The main file's own `use` lines are known;
+    /// for code in a module, the default name (the path's last part) is assumed. None when the
+    /// main file does not use the module.
+    fn module_alias(&self, path: &str, at: Span) -> Option<String> {
+        if at.lo < self.main_end {
+            self.main_aliases.get(path).cloned()
+        } else {
+            Some(path.rsplit('.').next().unwrap_or(path).to_string())
+        }
+    }
+
+    /// For an unknown bare name that a module defines: `area` after `use geo` is `geo.area`.
+    fn module_name_hint(&self, full: &str, at: Span) -> Option<String> {
+        let (site, short) = (module_of(full), short_name(full));
+        if short.starts_with('_') {
+            return None;
+        }
+        let found = self
+            .fns
+            .keys()
+            .copied()
+            .chain(self.top_names.iter().map(String::as_str))
+            .filter(|k| short_name(k) == short && !module_of(k).is_empty() && module_of(k) != site)
+            .min()?;
+        let path = module_of(found);
+        Some(match self.module_alias(path, at) {
+            Some(alias) => format!("`{short}` belongs to module `{path}`: write `{alias}.{short}`"),
+            None => format!(
+                "`{short}` belongs to module `{path}`, which this file does not use: add `use {path}`, then write `{}.{short}`",
+                path.rsplit('.').next().unwrap_or(path)
+            ),
+        })
+    }
+
     /// The user function `x.name(..)` calls: this file's own `name`, else `name` of the module
     /// that defines the type of `x` (`recv`, when known). In v1 a function whose first parameter
     /// has a written type is a method of that type only, so `s.items.push(x)` still reaches the
@@ -3880,7 +3925,9 @@ impl<'p> Checker<'p> {
                             "" => "this file".to_string(),
                             m => format!("module `{m}`"),
                         };
-                        let alias = fmod.rsplit('.').next().unwrap_or(fmod);
+                        let alias = self
+                            .module_alias(fmod, span)
+                            .unwrap_or_else(|| fmod.rsplit('.').next().unwrap_or(fmod).to_string());
                         let tn = self.t.display(t);
                         return Err(Diag::new(
                             span,

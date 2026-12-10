@@ -259,6 +259,10 @@ fn merge(mut files: Vec<File>) -> Result<Program> {
         rw.program(&mut f.prog)?;
     }
     for f in files {
+        if f.path.is_empty() {
+            // kept so that errors in the main file can name a module the way the file does
+            out.uses = f.prog.uses;
+        }
         out.types.extend(f.prog.types);
         out.fns.extend(f.prog.fns);
         // a module's top-level values are set before the main file runs, each module after the

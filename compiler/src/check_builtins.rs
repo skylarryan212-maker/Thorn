@@ -97,6 +97,14 @@ pub(crate) fn python_alias(name: &str, v1: bool) -> Option<String> {
             "unwrap_or" | "unwrap_or_default" | "unwrap_or_else" | "or_else" | "getOrElse" => "`x??d`",
             "is_ok" | "is_err" | "is_some" | "is_none" => "a `match` with `Ok(v)` and `Err(e)` arms, or `x??d`",
             "Some" => "`Ok(v)` in a function that returns a result, `T!str`; `m[k]` and `xs[i]` already fail as results under `?`, `??` and `match`",
+            "wrapping_add" => "`a+%b`",
+            "wrapping_sub" => "`a-%b`",
+            "wrapping_mul" => "`a*%b`",
+            "wrapping_shl" => "`a<<%n`",
+            "checked_add" | "checked_sub" | "checked_mul" => {
+                "plain `+` `-` `*`, which already stop the program on overflow (`+%` `-%` `*%` wrap)"
+            }
+            "into" | "try_into" | "from" => "a conversion: `int(x)`, `u8(x)`, `float(x)`",
             _ => "",
         };
         if !thorn.is_empty() {

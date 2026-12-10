@@ -160,9 +160,26 @@ impl<'a, 'b> Parser<'a, 'b> {
     /// reach for these.
     fn python_spelling(&self) -> Option<&'static str> {
         let word = |t: &Tok, w: &str| matches!(t, Tok::Ident(s) if s == w);
+        let words = |t: &Tok, ws: &[&str]| ws.iter().any(|w| word(t, w));
         let here = self.peek();
         let prev = &self.toks[self.pos.saturating_sub(1)].tok;
-        if ["and", "or", "not"]
+        let prev2 = &self.toks[self.pos.saturating_sub(2)].tok;
+        let no_try = "Thorn has no `try` or `catch`: write `f(x)?` to pass an error up, `f(x)??d` to fall back to `d`, or `match f(x):` with `Ok(v)` and `Err(e)` arms";
+        let no_optional = "Thorn has no optional types: a value that can be missing is a result, `int!str`, and `x??d` gives a default";
+        if matches!(prev, Tok::Colon) && word(prev2, "try") || words(prev, &["catch", "except"]) {
+            Some(no_try)
+        } else if matches!(here, Tok::Question)
+            && matches!(prev, Tok::Ident(_) | Tok::RBrack | Tok::RParen)
+            || matches!(here, Tok::Pipe) && words(self.peek_at(1), &["None", "null", "nil"])
+        {
+            Some(no_optional)
+        } else if matches!(here, Tok::LParen | Tok::LBrack)
+            && words(prev, &["fn", "Fn", "func", "function", "Callable"])
+        {
+            Some("Thorn writes a function type as `int->int`, or `(int,str)->bool` for two parameters")
+        } else if matches!(here, Tok::Amp) && matches!(prev, Tok::Colon) {
+            Some("`&` goes before the parameter's name: `f(&xs:[int])`")
+        } else if ["and", "or", "not"]
             .iter()
             .any(|w| word(here, w) || word(prev, w))
         {
