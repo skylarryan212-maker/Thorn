@@ -154,8 +154,8 @@ three minor errors, now corrected:
 - 7.24 was rounded to 7.3.
 
 It also noted two things the records now disclose. The per-topic spec costs come from a hand
-attribution of the spec diff; the total is exact, and the reviewer's own attribution came within
-about 12 tokens per topic. And only the golden part of the sanitizer sweep has an archived command.
+attribution of the spec diff; the total is exact, and the reviewer's own attribution of four topics
+came within 12 tokens of each. And only the golden part of the sanitizer sweep has an archived command.
 
 **Design: approve after fixes.** Every first-review finding is fixed or documented:
 - 30 routes to change a module's value are refused.
