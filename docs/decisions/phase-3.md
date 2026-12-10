@@ -6,7 +6,7 @@ alternatives, the prototype and the measurements:
 
 | Topic | Decision | Spec tokens | Run time vs the v0 code it replaces | Record |
 |---|---|---:|---|---|
-| Errors | `T!E` results, `x?` passes an error up, `x??y` falls back (also `??continue`, `??break`, `??return`), `match` inspects; bugs still panic | +389 | 0.67 to 0.81 where v1 does less work; 1.20 through eight real calls | [errors](phase-3-errors.md) |
+| Errors | `T!E` results, `x?` passes an error up, `x??y` falls back (also `??continue`, `??break`, `??return`), `match` inspects; bugs still panic | +397 | 0.67 to 0.81 where v1 does less work; 1.20 through eight real calls | [errors](phase-3-errors.md) |
 | Memory | values never alias; `&` parameters change the caller's variable in place; tuple assignment into places | +112 | 1.00, and v0's `xs=f(xs)` is no longer quadratic | [memory](phase-3-memory.md) |
 | Types | `i8`…`u64`, `f32`; checked overflow with `+% -% *% <<%`; function types `A->R`; interfaces deferred | +224, +145 | 0.80 (wrapping); 1.01 to 1.42 (function values) | [types](phase-3-types.md) |
 | Modules | a file is a module: `use a.b as c`, `geo.name`, `_` private, values are constants, no cycles | +121 | none (one merged program) | [modules](phase-3-modules.md) |
@@ -17,11 +17,11 @@ outside these topics.
 
 ## What exists
 
-- **Spec v1** in [spec/thorn.md](../../spec/thorn.md): 3,849 tokens (pinned mean), up from 2,835
-  (+1,013, +35.7%). The pilot read an earlier version, 3,766 tokens and 5,151 Claude-native, before
-  the review's fixes added 82. Every v1 example in the spec runs in the golden test
+- **Spec v1** in [spec/thorn.md](../../spec/thorn.md): 3,857 tokens (pinned mean), up from 2,835
+  (+1,021, +36.0%). The pilot read an earlier version, 3,766 tokens and 5,151 Claude-native, before
+  the review's fixes added 90. Every v1 example in the spec runs in the golden test
   `tests/v1/run/spec_examples.th`.
-- **Prototypes behind `--v1`** in the compiler, with golden tests in `tests/v1/` (17 run, 92 fail,
+- **Prototypes behind `--v1`** in the compiler, with golden tests in `tests/v1/` (17 run, 101 fail,
   12 panic). Every v0 golden test and benchmark solution also runs under `--v1` and must give the
   same result.
 - **A migration path**: [docs/migration-v1.md](../migration-v1.md). All 22 benchmark solutions and
@@ -34,9 +34,10 @@ outside these topics.
 
 - **Tokens.** The [syntax probe](../research/syntax-probe.md) measured every syntax choice against
   its alternatives with the seven pinned tokenizers. Each record cites its rows. The probe compares
-  spellings. Semantic alternatives are argued in the records, not measured: Rust's borrowing and
-  Swift's exclusivity of disjoint fields in [memory](phase-3-memory.md), Zig's inferred error sets
-  in [errors](phase-3-errors.md).
+  spellings. Semantic alternatives are argued in the records, not measured. The
+  [memory](phase-3-memory.md) record sets second-class `&` parameters against Rust's borrowing and
+  a shared reference type, and exclusivity per variable against Swift's disjoint fields; the
+  [errors](phase-3-errors.md) record sets results against Zig's inferred error sets.
 - **Run time.** [phase3-runtime.md](../../bench/report/phase3-runtime.md): the 22 benchmark programs
   run at main's speed in v0 and v1 mode (geometric means 1.005 and 1.003). Where the v1 code does
   less work, it is faster: `int(w)??0` 0.67, `u32` hashing with `*%` 0.80, results within inlined
@@ -174,7 +175,29 @@ But one fix had introduced a wrong meaning, and the reviewer found smaller gaps:
 | `f(x)=y=x+1` compiled and did nothing | minor | an error for a function that ends by setting its own variable, `03730cc`; the migration guide lists it |
 | Tuple assignment's evaluation order was not written down | minor | the memory record states it; `assign_places` tests it |
 | Messages still generic for `try:`, `catch`, `int?`, `int\|None`, `fn(int)->int`, `xs:&[int]`, `.wrapping_add`, `.into()` and a bare module name | minor | each names the Thorn form, `87fdebf` |
-| Semantic alternatives were not argued in the records | minor | the errors record now argues Zig's inferred error sets |
+| Semantic alternatives were not argued in the records | minor | the memory record already argued two: second-class `&` parameters against Rust's borrowing and a reference type, and exclusivity per variable against Swift's disjoint fields; the errors record now argues the third, Zig's inferred error sets |
+
+**Second check, of `d5d8710`.** Both reviewers then checked the branch with these fixes. The
+evidence review approved; its one note, that its own spec attribution covered four of the five
+topics, is now said above (`4a86951`). The design review approved: every finding in the table above
+is fixed. Its attacks on the new rules found no wrong meaning: 33 programs on the order in which the
+checker learns an element type, 32 on the lost-store error, and the new hints on programs that use
+names such as `try`, `fn` and `def` as their own. 97 golden, example and benchmark programs ran clean
+under the sanitizers, and 71 differential programs showed v0 mode unchanged from main, apart from a
+help line ("this program is Thorn v1") added to two errors. It reported five minor points, all fixed
+since:
+
+| Finding | What was done |
+|---|---|
+| A list or map of results has no lookup that catches a missing index or key, which the spec did not say; `m[k]??Err("missing")` gave a bare type error | the spec says that a bad index panics (8 tokens); the error explains the rule and suggests `k in m`, `9ec5c1d` |
+| The lost-store error refused a check that ends with `n=int(s)?` | allowed in a function declared to return no value; the help names both fixes, `d4f4fb3` |
+| Literal map keys and `set(...)` did not take declared types | they do, and a literal key widens to `float` as a list element does, `9f30b8b` |
+| A one-line body could not hold `;` or a block statement | `;` separates statements there too, `fddae7b`; a block statement still starts its own line, as everywhere |
+| Still generic: an inline `catch`, `let`, `fn`, `def`, and a bare type or variant of a used module | each names the Thorn form, `cf78b65` |
+
+While the reviewers worked, one more problem in `e042a3e` turned up: it decided on the first pass
+that saw the index, so a list whose element type only later code gives failed to compile
+(`rs[0]??0` before `rs.push(Err("x"))`). The checker now waits until the type is known (`d6d6e48`).
 
 ### Evidence and fairness
 

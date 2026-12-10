@@ -134,7 +134,7 @@ tokens of framing. Haiku and Sonnet gave the same counts up to a constant 24 tok
 
 Each language's 22 solutions are one concatenated file, so the pinned totals differ slightly (at most
 1%) from [tokens.md](tokens.md). The spec v1 row is the version the pilot read (`eval/phase3/specs/v1.md`);
-the review's fixes have since added 82 pinned tokens to the spec in the repository. With Claude's tokenizer, Thorn's lead is a little larger:
+the review's fixes have since added 90 pinned tokens to the spec in the repository. With Claude's tokenizer, Thorn's lead is a little larger:
 41.8% fewer tokens than Python (40.9% pinned), 62.0% fewer than Rust (58.9%), and Jelly is 35.5%
 smaller than Thorn (33.8%). Claude's tokenizer counts more tokens than the pinned mean for every
 language: 34% more for Thorn, 36% for Python, 38% for JavaScript and C++, 44% for Rust.

@@ -36,7 +36,8 @@ names the fix (`tests/v1/fail/ref_*`, `lost_change*`, `lost_store*`):
 - A function that changes a plain parameter it never reads, and returns nothing, is an error ("the
   change is lost"), with the `&` fix. So is a function whose last statement sets one of its own
   variables or a plain parameter (`sq(x)=y=x*x`): nothing can read that value (`03730cc`, found when
-  the design reviewer checked the fixes).
+  the design reviewer checked the fixes). A function declared to return no value may end that way,
+  as a check does: `v(s):()!str=` ending with `n=int(s)?` (`d4f4fb3`).
 - A function with `&` parameters cannot be a function value, because a call through a function
   value would have to check these rules at run time.
 

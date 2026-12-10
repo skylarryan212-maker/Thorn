@@ -53,10 +53,12 @@ definition from a later change, the merge records where the main file's statemen
 
 Tests: `tests/v1/run/modules` (a module in a folder, an alias, methods that travel with a type, a
 module's value set from another module's value although the main file uses them in the other
-order), sixteen fail tests (a cycle, a missing file, a private name, a statement in a module, a
+order), twenty fail tests (a cycle, a missing file, a private name, a statement in a module, a
 module used as a value, five ways to change a module's value, a module using the main file's names,
-a method two functions could answer, unknown names, modules and variants) and one panic test (a
-runtime error reported at the module's own file and line).
+a method two functions could answer, unknown names, modules and variants, and a function, value,
+type and variant of a used module written without its module's name, for which the error gives the
+qualified name, `geo.area` or `g.Dot`) and one panic test (a runtime error reported at the module's
+own file and line).
 
 ## Known limits
 

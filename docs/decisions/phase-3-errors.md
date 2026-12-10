@@ -8,9 +8,10 @@ or `write`) panics too, unless `?`, `??` or a `match` with `Ok`/`Err` arms takes
 then the failure is an `Err(str)`, which `?` passes up, `??` replaces and `match` inspects. Each
 catches only the operation it follows: in `m[k][i]??0`, a missing `k` still panics, and
 `(m[k]??[])[i]??0` covers both. A value that is already a result is what they act on: for `rs[i]` on
-a list of results, `??` falls back on the stored error, and an index out of range still panics. Spec
-v1, Errors section; prototype behind `--v1` (commit `ef13f3d`), with the review's fixes in `8e0ff6c`,
-`8378403` and `e042a3e`.
+a list of results, `??` falls back on the stored error, and an index out of range still panics. So a
+list or map of results has no lookup that catches a missing index or key; `k in m` tests it first.
+Spec v1, Errors section; prototype behind `--v1` (commit `ef13f3d`), with the review's fixes in
+`8e0ff6c`, `8378403`, `e042a3e`, `d6d6e48` and `9ec5c1d`.
 
 ## What it replaces
 
@@ -71,13 +72,19 @@ function's ordinary return path, which releases every live reference. Golden tes
 allocator for leaks), `quiet_fallbacks` (every recoverable failure under `??` and under `match`),
 `match_failures`, `conversions_fallible` and `stored_results`. Fail tests cover an ignored result or
 list of results, `?` on a plain value, mismatched error types, a non-exhaustive match, a fallible
-lambda used as a sort key and a name bound to `()` (`Ok(c)` on a `()!str`); panic tests cover the bugs
-that stay panics, `?` at top level (exit code 1) and an index past the end of a list of results.
+lambda used as a sort key, a name bound to `()` (`Ok(c)` on a `()!str`), a result as the fallback for
+a stored result (`m[k]??Err(..)`) and a function declared `()!str` that ends with a value; panic tests
+cover the bugs that stay panics, `?` at top level (exit code 1) and an index past the end of a list
+of results.
 
 **A wrong meaning, found when the design reviewer checked the fixes.** Letting `match` catch the
 failure of the operation it follows (`8378403`) made `match xs[0]:` on a list of results match the
 index, so a stored `Err` took the `Ok` arm; `?` and `??` had the same problem all along, where it
-showed as type errors. `e042a3e` makes all three act on a stored result, as described above.
+showed as type errors. `e042a3e` makes all three act on a stored result, as described above. It
+decided on the first pass that saw the index, so a list whose element type only later code gives
+(`rs=[]`, then `rs[0]??0`, then `rs.push(Err("x"))`) took the catchable path and failed to compile;
+the checker now waits until the type is known (`d6d6e48`). The reviewer's second check found that
+the spec did not say that the index then panics; it does now (`9ec5c1d`).
 
 **A memory bug, found by the design review.** `x=f(k)??continue` in a loop, after an iteration that
 succeeded, released the value's temporary a second time: the earlier success had moved its
@@ -90,10 +97,11 @@ records and tuples in every position, and fail on main.
 
 ## Costs
 
-- **Spec:** +389 tokens (pinned mean), the largest of the v1 features: the type row, the `??` and
-  `x?` operators and the Errors section. The pilot read the first 335; the review's fixes added 54,
+- **Spec:** +397 tokens (pinned mean), the largest of the v1 features: the type row, the `??` and
+  `x?` operators and the Errors section. The pilot read the first 335; the review's fixes added 62,
   saying that `match` catches failures too, that each operator catches only the operation it
-  follows or the error of a stored result, and that a list of results cannot be ignored.
+  follows or the error of a stored result, where a bad index panics, and that a list of results
+  cannot be ignored.
 - **Run time** ([phase3-runtime.md](../../bench/report/phase3-runtime.md)):
   - Through two calls that the C compiler inlines, results take 0.81 times as long as v0's sentinel
     code (`results`), and `int(w)??0` 0.67 times as long as `w.isdigit?int(w):0` (`parse`).

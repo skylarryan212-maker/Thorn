@@ -91,7 +91,7 @@ Give the reviewer the code, data and reproduction commands, **not your conclusio
   Programs with expected output also run under the debug allocator, which fails with exit code 102 on leaks, double frees and use of freed memory.
 - Generated C has no undefined behavior: arithmetic is checked, indexes are bounds-checked and evaluation order is defined. Runtime errors exit with code 101. Phase 3 found a use-after-free that broke this rule (fixed in `8e0ff6c`), so after changing how the backend moves or releases values, also run the golden suite under the sanitizers ([commands](#commands)).
 - The compiler has no Cargo dependencies. Adding one needs a decision record.
-- The spec is the price of teaching Thorn to a model: 3,849 tokens for v1 (mean of the pinned tokenizers), up from 2,835 for v0. The version the Phase 3 pilot read was 3,766, and 5,151 with Claude's tokenizer. A feature must earn its spec tokens; [docs/decisions/phase-3.md](docs/decisions/phase-3.md) lists what each v1 feature costs.
+- The spec is the price of teaching Thorn to a model: 3,857 tokens for v1 (mean of the pinned tokenizers), up from 2,835 for v0. The version the Phase 3 pilot read was 3,766, and 5,151 with Claude's tokenizer. A feature must earn its spec tokens; [docs/decisions/phase-3.md](docs/decisions/phase-3.md) lists what each v1 feature costs.
 - Compiler errors are part of the language for AI users. Each says what is wrong, where and how to fix it. A Python name gets the Thorn spelling, so `append` points to `push`.
 - On Windows, shell heredocs can mangle backslashes in Rust and C escapes. Edit such files with a file-editing tool instead.
 
@@ -210,7 +210,7 @@ A v0 program either means the same under `--v1` or fails to compile with the fix
 ### Known gaps
 
 - **The main metric is measured only for short tasks, and Thorn lost there.** In the scoped [Phase 2 run](bench/report/agent-eval.md), one OpenAI model (GPT-6.2 Sol) solved all 50 task-language cells. Thorn's final source was 36.5% smaller than Rust's, but Thorn cost 20.7% more native tokens per correct program. Almost all of the gap (27,198 of 27,738 tokens) was input, mostly the 2,801-token guide given with each Thorn task. Other models, repairs and long sessions are unmeasured; see [issue #12](https://github.com/skylarryan212-maker/Thorn/issues/12).
-- **The spec is a fixed cost.** At 3,849 tokens for v1 (2,835 for v0), it is larger than all 22 Thorn programs together (3,252).
+- **The spec is a fixed cost.** At 3,857 tokens for v1 (2,835 for v0), it is larger than all 22 Thorn programs together (3,252).
   - Thorn saves about 100 tokens per program against Python, so the spec pays for itself only when a session reads or writes much more code than one small program.
   - The evaluation must therefore include large and multi-step work.
   - Making models learn Thorn more cheaply is part of the problem.
@@ -253,7 +253,7 @@ The original repeated multi-model plan (frontier API plus two local models) was 
 **Status:** Done behind `--v1`. [docs/decisions/phase-3.md](docs/decisions/phase-3.md) summarizes the decisions, their costs and what was deferred to which phase. Two reviews by Fable 5.2, of the design and of the evidence, approved it after fixes, which were made before merging.
 
 - [x] Decision records: [errors](docs/decisions/phase-3-errors.md), [memory](docs/decisions/phase-3-memory.md), [types](docs/decisions/phase-3-types.md), [modules](docs/decisions/phase-3-modules.md), [concurrency](docs/decisions/phase-3-concurrency.md) (designed and measured, not built)
-- [x] Spec v1 in [spec/thorn.md](spec/thorn.md): 3,849 tokens; every v1 example in it runs in `tests/v1/run/spec_examples.th`
+- [x] Spec v1 in [spec/thorn.md](spec/thorn.md): 3,857 tokens; every v1 example in it runs in `tests/v1/run/spec_examples.th`
 - [x] Prototypes behind `--v1`, with golden tests in `tests/v1/`; every v0 test also runs under `--v1`
 - [x] Migration path: [docs/migration-v1.md](docs/migration-v1.md)
 - [x] Measurements: the [syntax probe](docs/research/syntax-probe.md), [run-time cost](bench/report/phase3-runtime.md) and a [learnability pilot](bench/report/phase3-pilot.md) with Claude Haiku and Sonnet instead of the Phase 2 harness, which needs paid APIs

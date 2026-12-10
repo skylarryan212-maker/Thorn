@@ -21,10 +21,12 @@ Systems code, binary formats, hashing, graphics and embedded work need exact wid
 noisy:
 
 - A literal takes the type it meets and must fit it at compile time (`b+300` with a `u8` `b` is an
-  error), including an argument whose parameter declares a type, also inside a literal list, tuple
-  or map (`h(5)` for `h(x:u8)`, `h([1,2])` for `h(xs:[u8])`; the reviews found both missing, fixed in
-  `4356893` and `09ce961`). A literal stored in a variable without a type is an `int`
-  or `float`, as in v0, so `s=0;s+=b` sums bytes in an `int` instead of overflowing at 255.
+  error), including an argument whose parameter declares a type, also inside a literal list, tuple,
+  map or set (`h(5)` for `h(x:u8)`, `h([1,2])` for `h(xs:[u8])`, `h({1:2})` for `h(m:{u8:int})`; the
+  reviews found these missing, fixed in `4356893`, `09ce961` and `9f30b8b`). A literal stored in a
+  variable without a type is an `int` or `float`, as in v0, so `s=0;s+=b` sums bytes in an `int`
+  instead of overflowing at 255. A literal map key or set element widens to `float` when it meets
+  one, as a list element always has (`m={1:2};m[1.5]=3`); v0 refuses that for keys and sets.
 - A value converts implicitly only when every value converts exactly (`u8` to `int`, `i16` to
   `f32`). v0's `int` to `float` rule is the one exception. Other mixes are errors whose help names
   the conversion; `T(x)` converts with a range check at run time, which `?`, `??` and `match` can
