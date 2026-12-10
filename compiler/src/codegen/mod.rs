@@ -2581,8 +2581,16 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         result: Option<(&str, Ty)>,
     ) {
         let v = self.expr(fx, scrut);
-        let s = if v.owned || is_simple(&v.c) {
+        let rebinds = !v.owned && rebinds_scrutinee(scrut, arms);
+        let s = if v.owned || is_simple(&v.c) && !rebinds {
             v.c
+        } else if rebinds && self.managed(scrut.ty) {
+            // A pattern stores into a variable that the matched value is read from (`match t:`
+            // with an arm `Node(t,v,_)`). Storing releases what the variable held, so the match
+            // keeps a reference of its own: the names after `t` still bind parts of the old value.
+            let t = fx.tmp(self.cty(scrut.ty), scrut.ty, true);
+            fx.line(&format!("{t} = retain_{}({});", self.key(scrut.ty), v.c));
+            t
         } else {
             let t = fx.tmp_plain(self.cty(scrut.ty));
             fx.line(&format!("{t} = {};", v.c));
@@ -3631,6 +3639,28 @@ fn pat_binds(p: &TPat, out: &mut HashSet<LocalId>) {
         TPat::Ok(x) | TPat::Err(x) => pat_binds(x, out),
         TPat::Wild | TPat::Int(_) | TPat::Str(_) | TPat::Bool(_) => {}
     }
+}
+
+/// Whether a pattern of `arms` binds a variable that the matched expression reads.
+fn rebinds_scrutinee(scrut: &TExpr, arms: &[TArm]) -> bool {
+    let mut bound = HashSet::new();
+    arms.iter().for_each(|a| pat_binds(&a.pat, &mut bound));
+    let mut found = false;
+    if !bound.is_empty() {
+        visit_expr(scrut, &mut |n| match n {
+            Node::Expr(TExpr {
+                kind: TExprKind::Local(l),
+                ..
+            }) => found |= bound.contains(l),
+            Node::Place(p) => {
+                if let Root::Local(l) = p.root() {
+                    found |= bound.contains(&l);
+                }
+            }
+            Node::Expr(_) | Node::Stmt(_) => {}
+        });
+    }
+    found
 }
 
 /// Locals that are assigned or mutated anywhere in the function: every place is the target of an
