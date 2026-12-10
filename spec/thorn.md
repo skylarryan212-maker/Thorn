@@ -42,15 +42,16 @@ for w,n in c.items.sort{(-_[1],_[0])}[:10]:print(w,n)
 Types are inferred everywhere. Annotations are optional (`f(n:int):int=...`, `type P(x:float)`,
 `xs:[int]=[]`) and only needed when inference has nothing to go on.
 
-**Values never alias.** Assignment, argument passing and storing copy the *value*; mutation through
-one name is never visible through another. Copies are O(1) (reference counted, copy on write), and a
-value with a single owner is mutated in place. There is no null, no pointer, no garbage collector.
+**Values never alias.** Assignment, argument passing, `for` loops and storing copy the *value*;
+mutation through one name is never visible through another. Copies are O(1) (reference counted, copy
+on write), and a value with a single owner is mutated in place. There is no null, no pointer, no
+garbage collector.
 
 **Numbers.** A literal takes the number type it meets and must fit in it (`b:u8=200;b+1`). Stored in a
 variable without a type, or returned, it is an `int`, or a `float` once it meets one (`t=0;t+=1.5`).
 Mixed types widen to the type that holds every value of both (`u8+i32` is `i32`, `i32*float` and
 `int*float` are `float`); other mixes are errors: convert with `T(x)`, which checks the range at run
-time (`f32(x)` and `float(x)` round). `sum` adds in `int` or `float`.
+time (`f32(x)` and `float(x)` round). `sum` adds in `int` or `float` (a `[u64]` in `u64`).
 
 ## Operators
 
