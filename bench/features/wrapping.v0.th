@@ -1,0 +1,7 @@
+# 32-bit FNV-1a hashing: v0 emulates 32-bit wraparound with checked 64-bit arithmetic.
+bs=[]
+for i in range(100000):bs.push(i*7919%251)
+h=2166136261
+for r in range(20):
+ for b in bs:h=((h^b)*16777619)%4294967296
+print(h)
