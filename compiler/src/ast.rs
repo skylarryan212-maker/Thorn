@@ -133,6 +133,8 @@ pub struct Expr {
 
 #[derive(Debug, Clone)]
 pub enum ExprKind {
+    /// v1: `()`, the value of a function that returns nothing (`Ok(())`)
+    Unit,
     Int(i128),
     Float(f64),
     Bool(bool),

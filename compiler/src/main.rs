@@ -18,8 +18,9 @@ usage:
   thorn emit-c [--v1] FILE.th [-o OUT]   write the generated C
   thorn version
 
---v1 enables the Thorn v1 prototypes: errors as values (`T!E`, `?`, `??`),
-`&` parameters, fixed-width numbers, wrapping operators and modules.
+--v1 enables Thorn v1 (spec/thorn.md): errors as values (`T!E`, `?`, `??`),
+`&` parameters, fixed-width numbers, wrapping operators, modules and function
+values. Without it the compiler accepts v0.
 ";
 
 fn main() -> ExitCode {

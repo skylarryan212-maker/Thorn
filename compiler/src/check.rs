@@ -146,7 +146,7 @@ impl<'p> Checker<'p> {
                     span,
                     format!("`{n}` is built in: `Ok(v)` and `Err(e)` build results"),
                 )
-                .help("rename this definition"));
+                .help("delete this definition and use the built-in results, written `T!E` in types (`f(s):int!str=...`), or rename it"));
             }
         }
         for td in &prog.types {
@@ -2261,11 +2261,20 @@ impl<'p> Checker<'p> {
             }
             Pattern::Variant(name, subs, span) => {
                 // a variant of the matched value's enum, from whichever module defines it
+                // `geo.Circle` (v1) must be exactly that variant; a bare `Circle` is the variant
+                // of that name in whichever module defines the matched value's type
+                let qualified = self.v1 && name.contains('.');
                 let own = match *self.t.kind(self.t.shallow(ty)) {
                     TyKind::Enum(eid) => self.t.enums[eid as usize]
                         .variants
                         .iter()
-                        .position(|v| short_name(&v.name) == short_name(name))
+                        .position(|v| {
+                            if qualified {
+                                v.name == *name
+                            } else {
+                                short_name(&v.name) == short_name(name)
+                            }
+                        })
                         .map(|i| (self.t.shallow(ty), i as u32)),
                     _ => None,
                 };
@@ -2391,6 +2400,9 @@ impl<'p> Checker<'p> {
             ExprKind::Float(f) => {
                 // v1: a float literal takes the float type it meets (`x:f32=0.5`)
                 let ty = if self.v1 {
+                    if !f.is_finite() {
+                        return Err(float_too_big(span, "float"));
+                    }
                     self.t.fresh_float_var()
                 } else {
                     Ty::FLOAT
@@ -2398,6 +2410,7 @@ impl<'p> Checker<'p> {
                 Ok(self.mk(ty, span, TExprKind::Float(*f)))
             }
             ExprKind::Bool(b) => Ok(self.mk(Ty::BOOL, span, TExprKind::Bool(*b))),
+            ExprKind::Unit => Ok(self.mk(Ty::UNIT, span, TExprKind::Unit)),
             ExprKind::Str(pieces) => self.string(cx, pieces, span),
             ExprKind::Name(n) => self.name(cx, n, span),
             ExprKind::Placeholder => match cx.placeholder {
@@ -3540,16 +3553,17 @@ impl<'p> Checker<'p> {
         // `x` when that type is known before `x` is checked (for `&` receivers and builtins)
         let short = short_name(name);
         let peeked = self.peek_type(cx, recv);
+        let user = self.method_fn(name, peeked, name_span)?;
         if let (true, Some(a), Some(t)) = (self.v1, args, peeked) {
             // `b.on(x)` calls the function held in field `on`: a field comes first, as in `b.on`
             if let Some(i) = self.fn_field(t, short) {
+                self.field_or_function(&user, t, short, a.len(), name_span)?;
                 let r = self.expr(cx, recv)?;
                 let fty = self.field_type(t, i);
                 let callee = self.mk(fty, name_span, TExprKind::Field(Box::new(r), i));
                 return self.call_value(cx, callee, &format!("field `{short}`"), a, span);
             }
         }
-        let user = self.method_fn(name, peeked, name_span)?;
         if crate::check_builtins::MUTATING.contains(&short) && user.is_none() {
             if let Some(e) = self.builtin_call(cx, short, Some(recv), args.unwrap_or(&[]), span)? {
                 return Ok(e);
@@ -3584,6 +3598,7 @@ impl<'p> Checker<'p> {
                         return Ok(self.unknown(span));
                     }
                     if matches!(self.t.kind(ft), TyKind::Closure(_) | TyKind::Fn(..)) {
+                        self.field_or_function(&user, r.ty, short, a.len(), name_span)?;
                         let callee =
                             self.mk(fty, name_span, TExprKind::Field(Box::new(r), i as u32));
                         return self.call_value(cx, callee, &format!("field `{short}`"), a, span);
@@ -3624,6 +3639,30 @@ impl<'p> Checker<'p> {
             None => vec![],
         };
         self.method_on(cx, r, name, Some(targs), name_span, span)
+    }
+
+    /// v1: `b.on(x)` calls the function in field `on`, so a function `on` that `b.on(x)` could
+    /// also mean (v0's reading) makes the call ambiguous.
+    fn field_or_function(
+        &self,
+        user: &Option<String>,
+        t: Ty,
+        field: &str,
+        nargs: usize,
+        span: Span,
+    ) -> Result<()> {
+        let Some(f) = user
+            .as_ref()
+            .filter(|f| self.fns[f.as_str()].params.len() == nargs + 1)
+        else {
+            return Ok(());
+        };
+        let ty = self.t.display(t);
+        Err(Diag::new(
+            span,
+            format!("`.{field}(..)` could call the function in field `{field}` of `{ty}` or the function `{f}`"),
+        )
+        .help(format!("write `(x.{field})(..)` to call the field or `{f}(x,..)` to call the function, or rename one of them")))
     }
 
     /// The index of record field `name` of type `t`, when it holds a function.
@@ -3876,6 +3915,7 @@ impl<'p> Checker<'p> {
         let mut zonker = Zonk {
             t: &mut self.t,
             errs: Vec::new(),
+            no_value: Vec::new(),
         };
         for slot in self.slots.iter_mut() {
             let mut f = slot
@@ -3885,12 +3925,14 @@ impl<'p> Checker<'p> {
             zonker.tfn(&mut f);
             fns.push(f);
         }
-        if let Some(e) = zonker.errs.into_iter().min_by_key(|d| d.span.lo) {
+        let first = |ds: Vec<Diag>| ds.into_iter().min_by_key(|d| d.span.lo);
+        if let Some(e) = first(zonker.no_value).or_else(|| first(zonker.errs)) {
             return Err(e);
         }
         let mut zonker = Zonk {
             t: &mut self.t,
             errs: Vec::new(),
+            no_value: Vec::new(),
         };
         let globals: Vec<(String, Ty)> = self
             .globals
@@ -3928,10 +3970,6 @@ impl<'p> Checker<'p> {
     }
 }
 
-/// v1: `&g` hands a top-level variable to a function to change. Functions can also read top-level
-/// variables, so the function must not read `g` itself, directly or through anything it calls:
-/// it would see `g` half-changed.
-/// Whether the integer literal `n` fits the number type `ty` it got.
 /// "1 argument", "2 arguments".
 fn args_count(n: usize) -> String {
     if n == 1 {
@@ -3941,6 +3979,21 @@ fn args_count(n: usize) -> String {
     }
 }
 
+/// v1: a float literal beyond the largest value of its type, which would be infinity.
+fn float_too_big(span: Span, ty: &str) -> Diag {
+    let max = if ty == "f32" {
+        "3.4028235e38"
+    } else {
+        "1.7976931348623157e308"
+    };
+    Diag::new(
+        span,
+        format!("this literal is too large for {ty} (the largest is {max})"),
+    )
+    .help("for infinity write `float(\"inf\")`; a literal takes the type of the value it meets")
+}
+
+/// Whether the integer literal `n` fits the number type `ty` it got.
 pub(crate) fn lit_fits(t: &TypeTable, n: i128, ty: Ty, span: Span) -> Result<()> {
     let Some(info) = t.num_info(ty).filter(|i| !i.float) else {
         return Ok(());
@@ -3965,6 +4018,9 @@ pub(crate) fn lit_fits(t: &TypeTable, n: i128, ty: Ty, span: Span) -> Result<()>
     })
 }
 
+/// v1: `&g` hands a top-level variable to a function to change. Functions can also read top-level
+/// variables, so the function must not read `g` itself, directly or through anything it calls:
+/// it would see `g` half-changed.
 fn check_global_refs(fns: &[TFn], globals: &[(String, Ty)]) -> Result<()> {
     let n = fns.len();
     let mut direct: Vec<HashSet<GlobalId>> = vec![HashSet::new(); n];
@@ -4042,11 +4098,45 @@ fn source_name(mangled: &str) -> &str {
 /// Replaces every type in a function with its fully resolved form.
 struct Zonk<'a> {
     t: &'a mut TypeTable,
-    /// Integer literals that do not fit the type they got.
+    /// Literals that do not fit the type they got, and values that would hold `()`.
     errs: Vec<Diag>,
+    /// Arguments that produce no value: reported first, as the cause of a value holding `()`.
+    no_value: Vec<Diag>,
 }
 
 impl Zonk<'_> {
+    /// What kind of value `t` is when it holds `()` directly (a list of `()`, a tuple with a `()`
+    /// item, a record with a `()` field): such values cannot be built. A result `()!E` is fine.
+    fn holds_unit(&mut self, t: Ty) -> Option<&'static str> {
+        let (what, parts): (&'static str, Vec<Ty>) = match self.t.kind(self.t.shallow(t)) {
+            TyKind::List(e) => ("a list", vec![*e]),
+            TyKind::Set(e) => ("a set", vec![*e]),
+            TyKind::Map(k, v) => ("a map", vec![*k, *v]),
+            TyKind::Tuple(items) => ("a tuple", items.clone()),
+            TyKind::Record(r) => (
+                "a record",
+                self.t.records[*r as usize]
+                    .fields
+                    .iter()
+                    .map(|f| f.1)
+                    .collect(),
+            ),
+            TyKind::Enum(en) => (
+                "an enum",
+                self.t.enums[*en as usize]
+                    .variants
+                    .iter()
+                    .flat_map(|v| v.fields.iter().map(|f| f.1))
+                    .collect(),
+            ),
+            _ => return None,
+        };
+        parts
+            .into_iter()
+            .any(|p| self.t.resolve(p) == Ty::UNIT)
+            .then_some(what)
+    }
+
     fn ty(&mut self, t: Ty) -> Ty {
         self.t.default_numeric(t);
         let r = self.t.resolve(t);
@@ -4145,10 +4235,38 @@ impl Zonk<'_> {
 
     fn expr(&mut self, e: &mut TExpr) {
         e.ty = self.ty(e.ty);
+        if let Some(what) = self.holds_unit(e.ty) {
+            self.errs.push(
+                Diag::new(e.span, format!("{what} cannot hold `()`, which is no value"))
+                    .help("a call such as `print(..)` or `xs.push(..)` produces no value; store or pass a value instead"),
+            );
+        }
+        if let TExprKind::Call(_, args)
+        | TExprKind::CallClosure(_, _, args)
+        | TExprKind::CallFn(_, args) = &e.kind
+        {
+            for a in args.iter().filter(|a| self.t.resolve(a.ty) == Ty::UNIT) {
+                self.no_value.push(
+                    Diag::new(a.span, "this argument produces no value").help(
+                        "pass a value; calls such as `print(..)` or `xs.push(..)` produce none",
+                    ),
+                );
+            }
+        }
         match &mut e.kind {
             TExprKind::Int(n) => {
                 if let Err(d) = lit_fits(self.t, *n, e.ty, e.span) {
                     self.errs.push(d);
+                }
+            }
+            TExprKind::Float(f) => {
+                // only v1 has f32; `float` literals were checked when read
+                let f32 = self
+                    .t
+                    .num_info(e.ty)
+                    .is_some_and(|i| i.float && i.bits == 32);
+                if f32 && (*f as f32).is_infinite() {
+                    self.errs.push(float_too_big(e.span, "f32"));
                 }
             }
             TExprKind::Interp(parts) => {

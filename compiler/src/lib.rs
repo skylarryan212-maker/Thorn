@@ -18,8 +18,9 @@ use diag::{Diag, DiagnosticCode, Source};
 /// Language options chosen on the command line.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Options {
-    /// Enable the Phase 3 prototypes (`--v1`): errors as values, `&` parameters, fixed-width
-    /// numbers, wrapping operators and modules. Every v0 program means the same under `--v1`.
+    /// Enable Thorn v1 (`--v1`): errors as values, `&` parameters, fixed-width numbers, wrapping
+    /// operators, modules and function values. v1 accepts v0 programs; the few exceptions are in
+    /// docs/migration-v1.md.
     pub v1: bool,
 }
 
@@ -29,8 +30,25 @@ pub fn check_source_diagnostic(
     src: &mut Source,
     opts: Options,
 ) -> Result<tir::TProgram, (DiagnosticCode, Diag)> {
-    let ast = modules::load(src, opts.v1)?;
-    check::check(&ast, opts).map_err(|d| (DiagnosticCode::Type, d))
+    let result = modules::load(src, opts.v1)
+        .and_then(|ast| check::check(&ast, opts).map_err(|d| (DiagnosticCode::Type, d)));
+    match result {
+        Err((code, d)) if !opts.v1 && is_v1_program(src) => {
+            let path = &src.main().path;
+            let help = format!(
+                "this program is Thorn v1: compile it with `--v1`, e.g. `thorn run --v1 {path}`"
+            );
+            Err((code, d.help(help)))
+        }
+        r => r,
+    }
+}
+
+/// Whether a program that v0 rejects is a valid v1 program (checked on a copy of its main file).
+fn is_v1_program(src: &Source) -> bool {
+    let main = src.main();
+    let mut copy = Source::new(main.path.clone(), main.text.clone());
+    modules::load(&mut copy, true).is_ok_and(|ast| check::check(&ast, Options { v1: true }).is_ok())
 }
 
 /// Parse and type-check a program, returning the rendered diagnostic on failure.

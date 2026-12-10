@@ -603,11 +603,12 @@ static inline void release_{k}({c} x) {{ if (x.ok) {{ {la} }} else {{ {lb} }} }}
             )
             .unwrap();
         }
+        // a side without a value shows as `()`, as it is written: `Ok(())`
         let shown = |on: bool, key: &str, m: &str| {
             if on {
                 format!(" repr_{key}(sb, x.u.{m});")
             } else {
-                String::new()
+                " sb_adds(sb, \"()\");".to_string()
             }
         };
         writeln!(

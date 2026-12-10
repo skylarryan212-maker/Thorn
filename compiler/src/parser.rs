@@ -801,7 +801,19 @@ impl<'a, 'b> Parser<'a, 'b> {
                 if name == "_" {
                     return Ok(Pattern::Wild(span));
                 }
-                if name.starts_with(|c: char| c.is_ascii_uppercase()) {
+                // v1: a variant named through its module, `geo.Circle(r)`
+                let name = match (self.v1, self.peek(), self.peek_at(1)) {
+                    (true, Tok::Dot, Tok::Ident(v))
+                        if v.starts_with(|c: char| c.is_ascii_uppercase()) =>
+                    {
+                        let v = v.clone();
+                        self.bump();
+                        self.bump();
+                        format!("{name}.{v}")
+                    }
+                    _ => name,
+                };
+                if name.starts_with(|c: char| c.is_ascii_uppercase()) || name.contains('.') {
                     let mut subs = Vec::new();
                     if self.eat(&Tok::LParen) {
                         while self.peek() != &Tok::RParen {
@@ -1134,6 +1146,10 @@ impl<'a, 'b> Parser<'a, 'b> {
             Tok::LParen => {
                 self.bump();
                 if self.peek() == &Tok::RParen {
+                    if self.v1 {
+                        self.bump();
+                        return Ok(self.mk(span.to(self.prev_span()), ExprKind::Unit));
+                    }
                     return Err(Diag::new(span, "empty parentheses are not a value"));
                 }
                 let first = self.expr()?;

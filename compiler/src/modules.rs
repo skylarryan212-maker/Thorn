@@ -557,7 +557,11 @@ impl Rewriter<'_> {
                     *name = format!("{}{name}", self.prefix);
                 }
             }
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Placeholder => {}
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Unit
+            | ExprKind::Placeholder => {}
             ExprKind::Str(pieces) => {
                 for p in pieces {
                     if let StrPiece::Expr(x, _) = p {
@@ -617,7 +621,7 @@ impl Rewriter<'_> {
             ExprKind::Match { scrut, arms } => {
                 self.expr(scrut)?;
                 for arm in arms {
-                    self.pat(&mut arm.pat);
+                    self.pat(&mut arm.pat)?;
                     self.block(&mut arm.body)?;
                 }
             }
@@ -629,17 +633,30 @@ impl Rewriter<'_> {
         Ok(())
     }
 
-    fn pat(&mut self, p: &mut Pattern) {
+    fn pat(&mut self, p: &mut Pattern) -> Result<()> {
         match p {
             // a bare variant of another module's enum is found through the matched value's type
-            Pattern::Variant(n, subs, _) => {
-                if self.module && self.own.variants.contains(n.as_str()) {
+            Pattern::Variant(n, subs, span) => {
+                if let Some((alias, v)) = n.split_once('.') {
+                    if !self.is_alias(alias) {
+                        return Err(Diag::new(
+                            *span,
+                            format!("`{alias}` in `{n}` is not a module this file uses"),
+                        )
+                        .help("add `use` for the module, or write the variant alone: `match` finds it through the value's type"));
+                    }
+                    *n = self.qualified(alias, v, *span)?;
+                } else if self.module && self.own.variants.contains(n.as_str()) {
                     *n = format!("{}{n}", self.prefix);
                 }
-                subs.iter_mut().for_each(|s| self.pat(s));
+                for s in subs {
+                    self.pat(s)?;
+                }
             }
             Pattern::Tuple(ps, _) | Pattern::List(ps, _) | Pattern::Or(ps, _) => {
-                ps.iter_mut().for_each(|s| self.pat(s));
+                for s in ps {
+                    self.pat(s)?;
+                }
             }
             Pattern::Wild(_)
             | Pattern::Bind(..)
@@ -647,6 +664,7 @@ impl Rewriter<'_> {
             | Pattern::Str(..)
             | Pattern::Bool(..) => {}
         }
+        Ok(())
     }
 
     fn ty(&mut self, t: &mut TypeExpr) -> Result<()> {
@@ -805,6 +823,7 @@ fn expr_bindings(e: &Expr, out: &mut Vec<(String, Span)>) {
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
         | ExprKind::Name(_)
+        | ExprKind::Unit
         | ExprKind::Placeholder => {}
     }
 }

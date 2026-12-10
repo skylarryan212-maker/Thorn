@@ -15,7 +15,7 @@ Err('zero') Ok(2)
 none
 Ok(80) Err("bad port 'http'") Err('port 70000 out of range')
 Ok(2) Err('odd')
-Ok() Err('negative')
+Ok(()) Err('negative')
 true false
 [Ok(1), Err("invalid number for int(): 'x'"), Ok(3)]
 [Err("invalid number for int(): 'x'"), Ok(3)]
