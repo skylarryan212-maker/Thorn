@@ -319,6 +319,11 @@ impl<'a, 'b> Parser<'a, 'b> {
                     kind: StmtKind::Expr(e),
                 }],
             }
+        } else if self.v1 && matches!(self.peek(), Tok::For | Tok::While | Tok::Return) {
+            // v1: a one-line body may be any statement a line can hold, `show(xs)=for x in xs:print(x)`
+            Block {
+                stmts: self.stmt_line()?,
+            }
         } else {
             let start = self.pos;
             let e = self.expr_or_tuple()?;
