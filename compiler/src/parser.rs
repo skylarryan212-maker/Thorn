@@ -146,10 +146,33 @@ impl<'a, 'b> Parser<'a, 'b> {
     }
 
     fn unexpected(&self, what: &str) -> Diag {
-        Diag::new(
+        let d = Diag::new(
             self.span(),
             format!("expected {what}, found {}", describe(self.peek())),
-        )
+        );
+        match self.python_spelling() {
+            Some(help) => d.help(help),
+            None => d,
+        }
+    }
+
+    /// The Thorn spelling of Python syntax that a parse error ran into: models reach for these.
+    fn python_spelling(&self) -> Option<&'static str> {
+        let word = |t: &Tok, w: &str| matches!(t, Tok::Ident(s) if s == w);
+        let here = self.peek();
+        let prev = &self.toks[self.pos.saturating_sub(1)].tok;
+        if ["and", "or", "not"]
+            .iter()
+            .any(|w| word(here, w) || word(prev, w))
+        {
+            Some("Thorn writes `and`, `or` and `not` as `&&`, `||` and `!` (`not in` is `!in`)")
+        } else if matches!(here, Tok::If) {
+            Some("Thorn writes `a if c else b` as `c?a:b`")
+        } else if word(prev, "lambda") {
+            Some("Thorn writes `lambda x: e` as `{x->e}`, or `{_*2}` for one argument")
+        } else {
+            None
+        }
     }
 
     fn ident(&mut self, what: &str) -> Result<(String, Span)> {
@@ -671,7 +694,8 @@ impl<'a, 'b> Parser<'a, 'b> {
             _ => Err(Diag::new(
                 e.span,
                 "only plain names can be assigned together (`a,b=...`)",
-            )),
+            )
+            .help("assign the elements one at a time, swapping through a name: `t=xs[i]`, `xs[i]=xs[j]`, `xs[j]=t`")),
         }
     }
 
