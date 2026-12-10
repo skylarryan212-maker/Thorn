@@ -1,0 +1,4 @@
+# A module with a private helper.
+LIMIT=5
+_secret()=42
+open()=_secret()

@@ -2,16 +2,22 @@
 
 use crate::ast::*;
 use crate::diag::{Diag, Result, Span};
-use crate::lexer::{describe, lex, lex_fragment, StrPart, Tok, Token};
+use crate::lexer::{describe, lex_at, lex_fragment, StrPart, Tok, Token};
 
 pub fn parse(src: &str, v1: bool) -> Result<Program> {
-    let tokens = lex(src)?;
-    let mut next_id = 0;
+    parse_file(src, 0, &mut 0, v1)
+}
+
+/// Parse one file of a program whose spans start at `base`, numbering nodes from `next_id` so
+/// that node ids stay unique across the program's files.
+pub fn parse_file(src: &str, base: u32, next_id: &mut NodeId, v1: bool) -> Result<Program> {
+    let tokens = lex_at(src, base as usize)?;
     let mut p = Parser {
         src,
+        base: base as usize,
         toks: tokens,
         pos: 0,
-        next_id: &mut next_id,
+        next_id,
         v1,
     };
     p.program()
@@ -19,6 +25,8 @@ pub fn parse(src: &str, v1: bool) -> Result<Program> {
 
 struct Parser<'a, 'b> {
     src: &'a str,
+    /// The offset of `src`'s first byte in the program's spans.
+    base: usize,
     toks: Vec<Token>,
     pos: usize,
     next_id: &'b mut NodeId,
@@ -184,18 +192,25 @@ impl<'a, 'b> Parser<'a, 'b> {
         Ok(prog)
     }
 
-    /// `use name` or `use dir.name`: import the module in `name.th` (or `dir/name.th`).
-    fn use_line(&mut self) -> Result<(String, Span)> {
+    /// `use name`, `use dir.name` or `use dir.name as alias`: import the module in `name.th`
+    /// (or `dir/name.th`).
+    fn use_line(&mut self) -> Result<Use> {
         let lo = self.bump().span;
         let (mut path, _) = self.ident("a module name after `use`")?;
+        let mut alias = path.clone();
         while self.eat(&Tok::Dot) {
             let (seg, _) = self.ident("a module name after `.`")?;
             path.push('.');
             path.push_str(&seg);
+            alias = seg;
+        }
+        if matches!(self.peek(), Tok::Ident(w) if w == "as") {
+            self.bump();
+            alias = self.ident("a name after `as`")?.0;
         }
         let span = lo.to(self.prev_span());
         self.end_of_line()?;
-        Ok((path, span))
+        Ok(Use { path, alias, span })
     }
 
     /// `name(...)=` or `name(...):T=` starts a function definition.
@@ -356,8 +371,15 @@ impl<'a, 'b> Parser<'a, 'b> {
 
     fn type_atom(&mut self) -> Result<TypeExpr> {
         match self.peek().clone() {
-            Tok::Ident(name) => {
-                let span = self.bump().span;
+            Tok::Ident(mut name) => {
+                let mut span = self.bump().span;
+                // v1: `geo.Circle`, a type from a module this file uses
+                if self.v1 && self.peek() == &Tok::Dot && matches!(self.peek_at(1), Tok::Ident(_)) {
+                    self.bump();
+                    let (t, s) = self.ident("a type name after `.`")?;
+                    name = format!("{name}.{t}");
+                    span = span.to(s);
+                }
                 Ok(TypeExpr::Named(name, span))
             }
             Tok::LBrack => {
@@ -1067,9 +1089,10 @@ impl<'a, 'b> Parser<'a, 'b> {
                     match part {
                         StrPart::Lit(s) => pieces.push(StrPiece::Lit(s)),
                         StrPart::Expr { lo, hi, spec } => {
-                            let toks = lex_fragment(&self.src[lo..hi], lo)?;
+                            let toks = lex_fragment(&self.src[lo - self.base..hi - self.base], lo)?;
                             let mut sub = Parser {
                                 src: self.src,
+                                base: self.base,
                                 toks,
                                 pos: 0,
                                 next_id: self.next_id,

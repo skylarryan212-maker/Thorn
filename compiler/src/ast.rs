@@ -14,7 +14,17 @@ pub struct Program {
     /// Top-level statements, in order: the body of the program.
     pub main: Block,
     /// `use name` lines (v1): the modules this file imports, in order.
-    pub uses: Vec<(String, Span)>,
+    pub uses: Vec<Use>,
+}
+
+/// `use lib.geo` or `use lib.geo as g` (v1).
+#[derive(Debug, Clone)]
+pub struct Use {
+    /// The module's path, `lib.geo`: the file `lib/geo.th` in the main file's folder.
+    pub path: String,
+    /// The name this file uses for the module: the path's last part, or the name after `as`.
+    pub alias: String,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]

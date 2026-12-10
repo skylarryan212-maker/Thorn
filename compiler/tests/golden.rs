@@ -245,8 +245,13 @@ fn run_case(case: &Case, cc: &CCompiler) -> Result<(), String> {
         .map_err(|e| format!("cannot read: {e}"))?
         .replace("\r\n", "\n");
     let rel = case.path.strip_prefix(root()).unwrap_or(&case.path);
-    let src = Source::new(rel.display().to_string().replace('\\', "/"), text);
-    let c = thorn::compile_to_c(&src, Options { v1: case.v1 });
+    let mut src = Source::new(rel.display().to_string().replace('\\', "/"), text);
+    src.dir = case
+        .path
+        .parent()
+        .expect("a test file is in a folder")
+        .into();
+    let c = thorn::compile_to_c(&mut src, Options { v1: case.v1 });
     if let Expect::CompileError(want) = &case.expect {
         return match c {
             Ok(_) => Err("compiled, but it should fail to".into()),

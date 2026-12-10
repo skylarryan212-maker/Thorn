@@ -34,6 +34,27 @@
 static char rt_out[1 << 16];
 static size_t rt_out_len;
 static const char *rt_file = "program";
+/* A program of several files (v1 modules): line numbers count through the files in order, and
+   `rt_where` turns one back into a file and a line. */
+static int rt_nfiles = 0;
+static const char *const *rt_fnames;
+static const int *rt_ffirst;
+static void rt_set_files(int n, const char *const *names, const int *first) {
+    rt_nfiles = n;
+    rt_fnames = names;
+    rt_ffirst = first;
+}
+static void rt_where(int line) {
+    const char *file = rt_file;
+    for (int i = rt_nfiles - 1; i >= 0; i--) {
+        if (line >= rt_ffirst[i]) {
+            file = rt_fnames[i];
+            line -= rt_ffirst[i] - 1;
+            break;
+        }
+    }
+    fprintf(stderr, "%s:%d", file, line);
+}
 
 static void rt_flush(void) {
     if (rt_out_len) {
@@ -61,7 +82,8 @@ static inline void rt_putc(char c) {
 
 RT_NORETURN RT_COLD static void rt_panic(int line, const char *fmt, ...) {
     rt_flush();
-    fprintf(stderr, "%s:%d: runtime error: ", rt_file, line);
+    rt_where(line);
+    fputs(": runtime error: ", stderr);
     va_list ap;
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
@@ -426,7 +448,8 @@ static Str rt_errf(const char *fmt, ...) {
 /* `?` in the program body: the error ends the program with exit status 1. */
 RT_NORETURN RT_COLD static void rt_fail_main(Str msg, int line) {
     rt_flush();
-    fprintf(stderr, "%s:%d: error: %.*s\n", rt_file, line, (int)str_bytes(msg), str_ptr(msg));
+    rt_where(line);
+    fprintf(stderr, ": error: %.*s\n", (int)str_bytes(msg), str_ptr(msg));
     exit(1);
 }
 

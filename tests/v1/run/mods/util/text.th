@@ -1,0 +1,6 @@
+# Text helpers; this module uses another one.
+use mods.geo
+shout(s)=s.upper+"!"
+widest(ws)=max(ws.map{len(_)})
+describe(s:geo.Shape)="{s} has area {s.area:.1f}"
+WORDS=len("a b c".split)

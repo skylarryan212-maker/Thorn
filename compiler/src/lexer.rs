@@ -220,7 +220,12 @@ struct Lexer<'a> {
 
 /// Tokenize a whole file (with layout tokens).
 pub fn lex(src: &str) -> Result<Vec<Token>> {
-    Lexer::new(src, 0, true).run()
+    lex_at(src, 0)
+}
+
+/// Tokenize a whole file whose spans start at `base`.
+pub fn lex_at(src: &str, base: usize) -> Result<Vec<Token>> {
+    Lexer::new(src, base, true).run()
 }
 
 /// Tokenize an interpolated expression found at byte offset `base` (no layout tokens).

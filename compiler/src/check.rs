@@ -119,7 +119,7 @@ impl<'p> Checker<'p> {
 
     fn declare(&mut self, prog: &'p ast::Program) -> Result<()> {
         if self.v1 {
-            let builtin = |name: &str| name == "Ok" || name == "Err";
+            let builtin = |name: &str| matches!(short_name(name), "Ok" | "Err");
             let clash = prog
                 .types
                 .iter()
@@ -1651,11 +1651,13 @@ impl<'p> Checker<'p> {
                         })
                     }
                 };
+                // inside a module the name has the module's prefix (see `modules`)
+                let name = short_name(name);
                 if let TyKind::Record(r) = *self.t.kind(bty) {
                     if let Some(i) = self.t.records[r as usize]
                         .fields
                         .iter()
-                        .position(|f| &f.0 == name)
+                        .position(|f| f.0 == name)
                     {
                         let fty = self.t.records[r as usize].fields[i].1;
                         return Ok(TPlace {
@@ -1725,7 +1727,8 @@ impl<'p> Checker<'p> {
         let shadowed = |c: &Self, n: &str| c.fns.contains_key(n) || cx.scope.contains_key(n);
         // for i in range(...)
         if let ExprKind::Call { name, args, .. } = &iter.kind {
-            if name == "range" && !shadowed(self, "range") && (1..=3).contains(&args.len()) {
+            if short_name(name) == "range" && !shadowed(self, name) && (1..=3).contains(&args.len())
+            {
                 if vars.len() != 1 {
                     return Err(Diag::new(iter.span, "a range yields one value per step"));
                 }
@@ -1761,13 +1764,14 @@ impl<'p> Checker<'p> {
             ..
         } = &iter.kind
         {
-            if (name == "enumerate" || name == "items") && !self.fns.contains_key(name.as_str()) {
+            let short = short_name(name);
+            if (short == "enumerate" || short == "items") && !self.fns.contains_key(name.as_str()) {
                 let src = self.expr(cx, recv)?;
                 let sty = match self.need(cx, src.ty, src.span)? {
                     Some(t) => t,
                     None => return Ok(None),
                 };
-                match (name.as_str(), self.t.kind(sty).clone()) {
+                match (short, self.t.kind(sty).clone()) {
                     ("enumerate", TyKind::List(elem)) if vars.len() >= 2 => {
                         let index = self.loop_var(cx, &vars[0], Ty::INT)?;
                         let vs = self.bind_elem(cx, &vars[1..], elem, iter.span)?;
@@ -2139,8 +2143,21 @@ impl<'p> Checker<'p> {
                 }
             }
             Pattern::Variant(name, subs, span) => {
-                let Some(&(ety, idx)) = self.variant_by_name.get(name) else {
-                    return Err(Diag::new(*span, format!("unknown variant `{name}`")));
+                // a variant of the matched value's enum, from whichever module defines it
+                let own = match *self.t.kind(self.t.shallow(ty)) {
+                    TyKind::Enum(eid) => self.t.enums[eid as usize]
+                        .variants
+                        .iter()
+                        .position(|v| short_name(&v.name) == short_name(name))
+                        .map(|i| (self.t.shallow(ty), i as u32)),
+                    _ => None,
+                };
+                let Some((ety, idx)) = own.or_else(|| self.variant_by_name.get(name).copied())
+                else {
+                    return Err(Diag::new(
+                        *span,
+                        format!("unknown variant `{}`", short_name(name)),
+                    ));
                 };
                 self.unify_at(ty, ety, *span, &format!("variant `{name}`"))?;
                 let TyKind::Enum(eid) = *self.t.kind(ety) else {
@@ -2193,8 +2210,8 @@ impl<'p> Checker<'p> {
                 let missing: Vec<String> = self.t.enums[eid as usize]
                     .variants
                     .iter()
-                    .filter(|v| !covered.contains(&v.name))
-                    .map(|v| v.name.clone())
+                    .map(|v| short_name(&v.name).to_string())
+                    .filter(|v| !covered.contains(v))
                     .collect();
                 if missing.is_empty() {
                     return Ok(());
@@ -2698,9 +2715,9 @@ impl<'p> Checker<'p> {
             }
             return Ok(self.mk(ety, span, TExprKind::Variant(idx, vec![])));
         }
-        if BUILTIN_VALUES.contains(&n) {
+        if BUILTIN_VALUES.contains(&short_name(n)) {
             return self
-                .builtin_call(cx, n, None, &[], span)
+                .builtin_call(cx, short_name(n), None, &[], span)
                 .map(|o| o.unwrap());
         }
         if self.global_names.contains(n) && !cx.is_main {
@@ -2710,8 +2727,10 @@ impl<'p> Checker<'p> {
             )
             .help("assign it before the first call of this function"));
         }
+        let full = n;
+        let n = short_name(n);
         let mut candidates: Vec<&str> = cx.scope.keys().map(|s| s.as_str()).collect();
-        candidates.extend(self.fns.keys().copied());
+        candidates.extend(visible(self.fns.keys().copied(), module_of(full)));
         candidates.extend(crate::check_builtins::BUILTIN_NAMES.iter().copied());
         let mut d = Diag::new(span, format!("unknown name `{n}`"));
         if let Some(help) = crate::check_builtins::python_alias(n) {
@@ -2974,6 +2993,9 @@ impl<'p> Checker<'p> {
             let targs = self.fn_args(cx, args)?;
             return self.call_fn(cx, name, targs, span);
         }
+        // inside a module, `geo.len` is the module's own `len` or else the builtin `len`
+        let full = name;
+        let name = short_name(name);
         if self.v1 && (name == "Ok" || name == "Err") {
             if args.len() != 1 {
                 return Err(Diag::new(
@@ -2990,7 +3012,8 @@ impl<'p> Checker<'p> {
             };
             return Ok(self.mk(ty, span, kind));
         }
-        if let Some(&rty) = self.type_by_name.get(name) {
+        if let Some(&rty) = self.type_by_name.get(full) {
+            let name = full;
             let TyKind::Record(rid) = *self.t.kind(rty) else {
                 return Err(Diag::new(
                     name_span,
@@ -3015,7 +3038,8 @@ impl<'p> Checker<'p> {
             }
             return Ok(self.mk(rty, span, TExprKind::Record(vals)));
         }
-        if let Some(&(ety, idx)) = self.variant_by_name.get(name) {
+        if let Some(&(ety, idx)) = self.variant_by_name.get(full) {
+            let name = full;
             let TyKind::Enum(eid) = *self.t.kind(ety) else {
                 unreachable!()
             };
@@ -3042,7 +3066,7 @@ impl<'p> Checker<'p> {
         if let Some(e) = self.builtin_call(cx, name, None, args, span)? {
             return Ok(e);
         }
-        let mut candidates: Vec<&str> = self.fns.keys().copied().collect();
+        let mut candidates = visible(self.fns.keys().copied(), module_of(full));
         candidates.extend(crate::check_builtins::BUILTIN_NAMES.iter().copied());
         let mut d = Diag::new(name_span, format!("unknown function `{name}`"));
         if let Some(help) = crate::check_builtins::python_alias(name) {
@@ -3221,17 +3245,23 @@ impl<'p> Checker<'p> {
         args: Option<&'p [Expr]>,
         span: Span,
     ) -> Result<TExpr> {
-        if crate::check_builtins::MUTATING.contains(&name) && !self.fns.contains_key(name) {
-            if let Some(e) = self.builtin_call(cx, name, Some(recv), args.unwrap_or(&[]), span)? {
+        // the function `x.f` calls: this module's own `f`, or `f` in the module of the type of
+        // `x` when that type is known before `x` is checked (for `&` receivers and builtins)
+        let short = short_name(name);
+        let peeked = self.peek_type(cx, recv);
+        let user = self.method_fn(name, peeked, name_span)?;
+        if crate::check_builtins::MUTATING.contains(&short) && user.is_none() {
+            if let Some(e) = self.builtin_call(cx, short, Some(recv), args.unwrap_or(&[]), span)? {
                 return Ok(e);
             }
         }
         // `x.f(..)` where `f(&p,..)` changes its first parameter: `x` is passed as `&x`
-        let changes_recv = self
-            .fns
-            .get(name)
-            .is_some_and(|d| d.params.first().is_some_and(|p| p.inout));
+        let changes_recv = user
+            .as_ref()
+            .is_some_and(|u| self.fns[u.as_str()].params.first().is_some_and(|p| p.inout));
         if changes_recv {
+            let name = user.expect("checked above");
+            let name = name.as_str();
             let r = self.ref_arg(cx, recv, recv.span).map_err(|d| {
                 d.help(format!(
                     "`{name}` changes its first argument, so the value before `.{name}` must be a variable or a part of one"
@@ -3248,7 +3278,7 @@ impl<'p> Checker<'p> {
                     if let Some(i) = self.t.records[rid as usize]
                         .fields
                         .iter()
-                        .position(|f| f.0 == name)
+                        .position(|f| f.0 == short)
                     {
                         let fty = self.t.records[rid as usize].fields[i].1;
                         return Ok(self.mk(fty, span, TExprKind::Field(Box::new(r), i as u32)));
@@ -3259,11 +3289,114 @@ impl<'p> Checker<'p> {
             }
         }
         let targs = match args {
-            Some(a) if self.fns.contains_key(name) => self.fn_args(cx, a)?,
+            Some(a) if user.is_some() || self.fns.contains_key(name) => self.fn_args(cx, a)?,
             Some(a) => self.args(cx, a)?,
             None => vec![],
         };
         self.method_on(cx, r, name, Some(targs), name_span, span)
+    }
+
+    /// The user function `x.name(..)` calls: this file's own `name`, else `name` of the module
+    /// that defines the type of `x` (`recv`, when known). In v1 a function whose first parameter
+    /// has a written type is a method of that type only, so `s.items.push(x)` still reaches the
+    /// builtin in a file that defines `push(&s:Stack,x)`.
+    fn method_fn(&mut self, name: &str, recv: Option<Ty>, span: Span) -> Result<Option<String>> {
+        if self.fns.contains_key(name) && self.first_param_fits(name, recv)? {
+            return Ok(Some(name.to_string()));
+        }
+        match recv {
+            Some(t) => match self.type_method(t, name, span)? {
+                Some(f) if self.first_param_fits(&f, recv)? => Ok(Some(f)),
+                _ => Ok(None),
+            },
+            None => Ok(None),
+        }
+    }
+
+    /// Whether a receiver of type `recv` fits the first parameter of `f`: always in v0, and
+    /// whenever either type is not written or not known yet.
+    fn first_param_fits(&mut self, f: &str, recv: Option<Ty>) -> Result<bool> {
+        let (Some(recv), true) = (recv, self.v1) else {
+            return Ok(true);
+        };
+        let Some(te) = self.fns[f].params.first().and_then(|p| p.ty.as_ref()) else {
+            return Ok(true);
+        };
+        let want = self.type_expr(te)?;
+        let r = self.t.shallow(recv);
+        if self.t.unbound_var(r).is_some() {
+            return Ok(true);
+        }
+        if let (Some(a), Some(b)) = (self.t.num_info(r), self.t.num_info(want)) {
+            return Ok(a.fits_in(b));
+        }
+        Ok(self.t.resolve(r) == self.t.resolve(want))
+    }
+
+    /// The type of `e` when it can be known without checking `e`: a variable, or fields and
+    /// elements of one.
+    fn peek_type(&mut self, cx: &mut Cx, e: &Expr) -> Option<Ty> {
+        let t = match &e.kind {
+            ExprKind::Name(n) => {
+                if let Some(&id) = cx.scope.get(n) {
+                    cx.locals[id as usize].1
+                } else if let Some(i) = cx.captures.iter().position(|(c, _)| c == n) {
+                    cx.captures[i].1
+                } else {
+                    self.globals[*self.global_ids.get(n)? as usize].1
+                }
+            }
+            ExprKind::Method {
+                recv,
+                name,
+                args: None,
+                ..
+            } => {
+                let r = self.peek_type(cx, recv)?;
+                let TyKind::Record(rid) = *self.t.kind(self.t.shallow(r)) else {
+                    return None;
+                };
+                let rec = &self.t.records[rid as usize];
+                rec.fields.iter().find(|f| f.0 == short_name(name))?.1
+            }
+            ExprKind::Index(x, _) => {
+                let r = self.peek_type(cx, x)?;
+                match self.t.kind(self.t.shallow(r)) {
+                    TyKind::List(e) => *e,
+                    TyKind::Map(_, v) => *v,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        Some(self.t.shallow(t))
+    }
+
+    /// v1 modules: the function `x.name(..)` calls through the type of `x`, which is `f` of the
+    /// module that defines that type. `name` carries the module of the call (`geo.f` inside the
+    /// module `geo`, plain `f` in the main file), which may use the module's private names.
+    fn type_method(&self, ty: Ty, name: &str, span: Span) -> Result<Option<String>> {
+        let type_name = match self.t.kind(self.t.shallow(ty)) {
+            TyKind::Record(r) => &self.t.records[*r as usize].name,
+            TyKind::Enum(e) => &self.t.enums[*e as usize].name,
+            _ => return Ok(None),
+        };
+        let (home, short) = (module_of(type_name), short_name(name));
+        let key = if home.is_empty() {
+            short.to_string()
+        } else {
+            format!("{home}.{short}")
+        };
+        if key == name || !self.fns.contains_key(key.as_str()) {
+            return Ok(None);
+        }
+        if short.starts_with('_') && home != module_of(name) {
+            return Err(
+                Diag::new(span, format!("`{short}` is private to module `{home}`"))
+                    .help("names starting with `_` can only be used inside their own module"),
+            );
+        }
+        Ok(Some(key))
     }
 
     /// `recv.name(args)` once the receiver is checked: a user function or a builtin.
@@ -3279,11 +3412,18 @@ impl<'p> Checker<'p> {
         let recv_ty = r.ty;
         let mut all = vec![r];
         all.extend(targs.unwrap_or_default());
-        if self.fns.contains_key(name) {
-            return self.call_fn(cx, name, all, span);
+        if let Some(f) = self.method_fn(name, Some(recv_ty), name_span)? {
+            return self.call_fn(cx, &f, all, span);
         }
-        if let Some(e) = self.builtin_typed(cx, name, all, span)? {
-            return Ok(e);
+        let full = name;
+        let name = short_name(name);
+        if crate::check_builtins::BUILTIN_NAMES.contains(&name) || !self.fns.contains_key(full) {
+            if let Some(e) = self.builtin_typed(cx, name, all, span)? {
+                return Ok(e);
+            }
+        } else {
+            // this file's `f` whose first parameter does not fit: its own error says why
+            return self.call_fn(cx, full, all, span);
         }
         let mut d = Diag::new(name_span, format!("no field or function named `{name}`"));
         // a record's own fields are the likeliest intent
@@ -3297,7 +3437,7 @@ impl<'p> Checker<'p> {
             _ => Vec::new(),
         };
         let field_refs: Vec<&str> = fields.iter().map(|s| s.as_str()).collect();
-        let mut candidates: Vec<&str> = self.fns.keys().copied().collect();
+        let mut candidates = visible(self.fns.keys().copied(), module_of(full));
         candidates.extend(crate::check_builtins::BUILTIN_NAMES.iter().copied());
         if let Some(help) = crate::check_builtins::python_alias(name) {
             d = d.help(help);
@@ -3722,8 +3862,27 @@ impl Zonk<'_> {
 
 // ==================================================================== AST utilities
 
+/// The last part of a module's name for something: `area` for `lib.geo.area` (v1 modules).
+pub(crate) fn short_name(name: &str) -> &str {
+    name.rsplit('.').next().unwrap_or(name)
+}
+
+/// The module part of a name: `lib.geo` for `lib.geo.area`, empty for the main file's names.
+pub(crate) fn module_of(name: &str) -> &str {
+    name.rsplit_once('.').map_or("", |(m, _)| m)
+}
+
+/// Candidates for "did you mean": the names visible from the module `site`, shortened.
+fn visible<'a>(names: impl Iterator<Item = &'a str>, site: &str) -> Vec<&'a str> {
+    names
+        .filter(|n| module_of(n) == site)
+        .map(short_name)
+        .collect()
+}
+
 fn mangle(name: &str, id: FnId) -> String {
-    format!("f_{name}_{id}")
+    // a module's names have dots (`geo.area`); the id keeps the C name unique
+    format!("f_{}_{id}", name.replace('.', "_"))
 }
 
 pub(crate) fn block_diverges(b: &TBlock) -> bool {
@@ -3765,8 +3924,9 @@ fn irrefutable(p: &Pattern) -> bool {
 
 fn covers(p: &Pattern, out: &mut HashSet<String>) {
     match p {
+        // by short name: a pattern names a variant of the matched value's enum, from any module
         Pattern::Variant(name, subs, _) if subs.iter().all(irrefutable) => {
-            out.insert(name.clone());
+            out.insert(short_name(name).to_string());
         }
         Pattern::Or(alts, _) => alts.iter().for_each(|a| covers(a, out)),
         _ => {}
@@ -3961,7 +4121,7 @@ fn visit_expr_nolambda<'e>(
 }
 
 fn is_err_call(e: &Expr) -> bool {
-    matches!(&e.kind, ExprKind::Call { name, args, .. } if name == "Err" && args.len() == 1)
+    matches!(&e.kind, ExprKind::Call { name, args, .. } if short_name(name) == "Err" && args.len() == 1)
 }
 
 /// A function body that uses `?` or returns `Err(...)` (outside nested lambdas) returns a result.

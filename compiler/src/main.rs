@@ -104,10 +104,10 @@ fn run_check(args: &[String], mut opts: Options) -> Result<ExitCode, String> {
     }
     let (path, format) = check_args(args, &mut opts)?;
     if matches!(format, DiagnosticFormat::Text) {
-        thorn::check_source(&load(path)?, opts)?;
+        thorn::check_source(&mut load(path)?, opts)?;
         return Ok(ExitCode::SUCCESS);
     }
-    let src = match read_source(path) {
+    let mut src = match read_source(path) {
         Ok(src) => src,
         Err(err) => {
             let message = format!("cannot read source: {err}");
@@ -115,7 +115,7 @@ fn run_check(args: &[String], mut opts: Options) -> Result<ExitCode, String> {
             return Ok(ExitCode::FAILURE);
         }
     };
-    match thorn::check_source_diagnostic(&src, opts) {
+    match thorn::check_source_diagnostic(&mut src, opts) {
         Ok(_) => {
             println!("{CHECK_JSON_SUCCESS}");
             Ok(ExitCode::SUCCESS)
@@ -167,8 +167,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         "check" => run_check(&args[1..], opts),
         "emit-c" => {
-            let src = load(&file()?)?;
-            let c = thorn::compile_to_c(&src, opts)?;
+            let mut src = load(&file()?)?;
+            let c = thorn::compile_to_c(&mut src, opts)?;
             match output_flag(&args[2..])? {
                 Some(out) => std::fs::write(&out, c)
                     .map_err(|e| format!("error: cannot write {}: {e}", out.display()))?,
@@ -178,8 +178,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         "build" => {
             let path = file()?;
-            let src = load(&path)?;
-            let c = thorn::compile_to_c(&src, opts)?;
+            let mut src = load(&path)?;
+            let c = thorn::compile_to_c(&mut src, opts)?;
             let cc = CCompiler::find()?;
             let exe = build_cached(&c, &cc, "-O2")?;
             let out = output_flag(&args[2..])?.unwrap_or_else(|| {
@@ -190,8 +190,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         "run" => {
-            let src = load(&file()?)?;
-            let c = thorn::compile_to_c(&src, opts)?;
+            let mut src = load(&file()?)?;
+            let c = thorn::compile_to_c(&mut src, opts)?;
             let cc = CCompiler::find()?;
             let exe = build_cached(&c, &cc, "-O2")?;
             let status = Command::new(&exe)
