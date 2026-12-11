@@ -255,7 +255,7 @@ fn json(size: Size) -> String {
 }
 
 fn ws(r: &mut Rng, out: &mut String) {
-    out.push_str(r.pick(&["", "", " ", "\n", "\n  ", "\t", " \r\n "]));
+    out.push_str(r.pick::<&str>(&["", "", " ", "\n", "\n  ", "\t", " \r\n "]));
 }
 
 fn string(r: &mut Rng, out: &mut String) {
@@ -264,9 +264,10 @@ fn string(r: &mut Rng, out: &mut String) {
         match r.below(20) {
             0 => out.push_str("\\\""),
             1 => out.push_str("\\\\"),
-            2 => out.push_str(r.pick(&["\\n", "\\t", "\\/", "\\b", "\\f", "\\r"])),
-            3 => out.push_str(r.pick(&["\\u00e9", "\\u4e2d", "\\u0041", "\\u00FC", "\\u20ac"])),
-            4 => out.push_str(r.pick(&["é", "ü", "中", "€"])),
+            2 => out.push_str(r.pick::<&str>(&["\\n", "\\t", "\\/", "\\b", "\\f", "\\r"])),
+            3 => out
+                .push_str(r.pick::<&str>(&["\\u00e9", "\\u4e2d", "\\u0041", "\\u00FC", "\\u20ac"])),
+            4 => out.push_str(r.pick::<&str>(&["é", "ü", "中", "€"])),
             5 => out.push(' '),
             _ => out.push_str(&r.word(LOWER, 1, 7)),
         }
