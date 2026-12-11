@@ -440,6 +440,21 @@ impl<'a> Gen<'a> {
         self.t.kind(self.t.shallow(t)).clone()
     }
 
+    /// A list literal of numbers or booleans, such as `[2,3,5,7]`, and its element type.
+    fn number_literal<'e>(&self, list: &'e TExpr) -> Option<(&'e [TExpr], Ty)> {
+        let TExprKind::List(elems) = &list.kind else {
+            return None;
+        };
+        let TyKind::List(elem) = self.kind(list.ty) else {
+            return None;
+        };
+        let number = matches!(
+            self.kind(elem),
+            TyKind::Int | TyKind::Float | TyKind::Bool | TyKind::Num(_)
+        );
+        (number && !elems.is_empty()).then_some((elems.as_slice(), elem))
+    }
+
     fn cty(&self, t: Ty) -> String {
         match self.kind(t) {
             TyKind::Int => "int64_t".into(),
@@ -2366,6 +2381,29 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 let v = lname(fx, *var);
                 fx.line(&format!("release_str({v}); {v} = {piece};"));
                 self.loop_body(fx, body);
+            }
+            TFor::List {
+                vars: ForVars::One(var),
+                list,
+            } if self.number_literal(list).is_some() => {
+                // `for p in [2,3,5,7]`: the elements go in a C array, evaluated in order as the
+                // list's would be, and the loop walks it without building a list.
+                // One statement per element: C leaves the order of an initializer list open.
+                let (elems, elem) = self.number_literal(list).unwrap();
+                let (cty, n) = (self.cty(elem), elems.len());
+                let i = fx.tmp_plain("int64_t".into());
+                let arr = format!("{i}_e");
+                fx.line(&format!("{{ {cty} {arr}[{n}];"));
+                for (k, e) in elems.iter().enumerate() {
+                    let v = self.expr(fx, e);
+                    fx.line(&format!("{arr}[{k}] = {};", v.c));
+                }
+                fx.line(&format!("for ({i} = 0; {i} < {n}; {i}++) {{"));
+                fx.indent += 1;
+                let v = lname(fx, *var);
+                fx.line(&format!("{v} = {arr}[{i}];"));
+                self.loop_body(fx, body);
+                fx.line("}");
             }
             TFor::List { vars, list } if self.list_parts(list).is_some() => {
                 // `for x in xs[1:]+[y]`: one loop over the parts in place, without building the
