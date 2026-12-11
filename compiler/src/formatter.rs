@@ -131,6 +131,7 @@ pub fn run(args: &[String], mut v1: bool) -> Result<(), String> {
     for arg in args {
         match arg.as_str() {
             "--check" if !check => check = true,
+            "--v1" if !v1 => v1 = true,
             s if !s.starts_with('-') && s.ends_with(".th") => files.push(PathBuf::from(s)),
             _ => return Err("usage: thorn fmt [--v1] [--check] [FILE.th ...]".into()),
         }

@@ -45,7 +45,7 @@ decode(raw:[u8]):str!str=
    c=int(raw[i+j])
    if c<128||c>=192:return Err("invalid continuation at {i+j}")
    n=n*64+c-128
-  if !scalar(n)||width(n)? !=k:return Err("invalid UTF-8 at {i}")
+  if !scalar(n)||width(n)?!=k:return Err("invalid UTF-8 at {i}")
   out+=chr(n)
   i+=k
  out

@@ -422,6 +422,7 @@ fn formatting_checks_then_publishes_only_valid_files() {
     fs::remove_file(d.0.join("tests/bad.th")).unwrap();
     d.ok(&["fmt"]);
     d.ok(&["fmt", "--check"]);
+    d.ok(&["fmt", "--check", "--v1", "src/main.th"]);
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         "# note\r\nif true:\r\n a=[1,2]\r\n print(a,\"# {a} 🏁\") # trailing\r\n"
