@@ -383,17 +383,21 @@ static inline int64_t rt_neg(int64_t a, int line) {
     return -a;
 }
 static inline int64_t rt_abs(int64_t a, int line) { return a < 0 ? rt_neg(a, line) : a; }
+/* `//` and `%` divide by the same d (b, or 1 for b == -1, where `//` negates instead, so that
+   INT64_MIN % -1 cannot trap): `n%b` and a later `n//b` can then share one division. */
 static inline int64_t rt_floordiv(int64_t a, int64_t b, int line) {
     if (RT_UNLIKELY(b == 0)) rt_panic(line, "division by zero");
     if (RT_UNLIKELY(a == INT64_MIN && b == -1)) rt_panic(line, "integer overflow in //");
-    int64_t q = a / b;
-    if ((a % b != 0) && ((a < 0) != (b < 0))) q--;
+    int64_t d = b + 2 * (int64_t)(b == -1); /* 1 for b == -1, else b; no branch, so GCC sees one value */
+    int64_t q = a / d, r = a % d;
+    if (b == -1) q = -q;
+    if (r != 0 && ((r < 0) != (b < 0))) q--;
     return q;
 }
 static inline int64_t rt_mod(int64_t a, int64_t b, int line) {
     if (RT_UNLIKELY(b == 0)) rt_panic(line, "modulo by zero");
-    if (RT_UNLIKELY(b == -1)) return 0;
-    int64_t r = a % b;
+    int64_t d = b + 2 * (int64_t)(b == -1); /* 1 for b == -1, else b; no branch, so GCC sees one value */
+    int64_t r = a % d;
     if (r != 0 && ((r < 0) != (b < 0))) r += b;
     return r;
 }
@@ -687,7 +691,7 @@ static Str rt_char_strs[256];
 static inline Str str_char(unsigned char c) { return rt_char_strs[c]; }
 
 /* Make *sb unique with room for `extra` more bytes, for in-place appends. */
-static void str_reserve(Str *sb, int64_t extra) {
+static void str_reserve_more(Str *sb, int64_t extra) {
     Str s = *sb;
     int64_t len = str_bytes(s), need = rt_len_add(len, extra);
     if (s && s->rc == 1 && s->cap >= need) return;
@@ -706,6 +710,12 @@ static void str_reserve(Str *sb, int64_t extra) {
         s = t;
     }
     *sb = s;
+}
+
+static inline void str_reserve(Str *sb, int64_t extra) {
+    Str s = *sb;
+    if (RT_LIKELY(s && s->rc == 1 && extra >= 0 && s->cap - s->len >= extra)) return;
+    str_reserve_more(sb, extra);
 }
 
 static void sb_add(Str *sb, const char *p, int64_t n) {
@@ -980,6 +990,17 @@ static inline bool str_contains(Str hay, Str needle) {
 
 /* `x in "..."` with a literal: a one-byte needle is compared with the literal's bytes, which the C
    compiler sees as constants. Anything else is an ordinary substring search. */
+/* Whether byte b is one of an ASCII literal's bytes: lo and hi hold its bytes below 64 and
+   from 64 to 127. */
+static inline bool rt_byte_in_mask(unsigned b, uint64_t lo, uint64_t hi) {
+    /* without branches: text mixes bytes below and above 64 unpredictably */
+    return ((b < 64 ? lo : hi) >> (b & 63)) & (b < 128);
+}
+/* needle in an ASCII literal, also given as its masks */
+static inline bool rt_in_mask(Str needle, Str hay, uint64_t lo, uint64_t hi) {
+    if (needle && needle->len == 1) return rt_byte_in_mask((unsigned char)needle->data[0], lo, hi);
+    return str_contains(hay, needle);
+}
 static inline bool rt_in_lit(Str needle, Str hay, const char *lit, int64_t n) {
     if (needle && needle->len == 1) {
         char c = needle->data[0];
@@ -1339,6 +1360,13 @@ static inline bool rt_ch_eq_str(RtCh a, Str t) {
 static inline bool rt_ch_eq_byte(RtCh a, int32_t byte, Str t) {
     if (RT_LIKELY(a.b >= 0)) return a.b == byte;
     return rt_ch_eq_slow(a, t);
+}
+/* a in an ASCII literal, given as its masks */
+static inline bool rt_ch_in_mask(RtCh a, Str hay, uint64_t lo, uint64_t hi) {
+    if (RT_LIKELY(a.b >= 0)) return rt_byte_in_mask((unsigned)a.b, lo, hi);
+    bool r = str_contains(hay, a.s);
+    release_str(a.s);
+    return r;
 }
 /* a in "...", the literal also given as its bytes */
 static inline bool rt_ch_in_lit(RtCh a, Str hay, const char *lit, int64_t n) {

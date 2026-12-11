@@ -156,6 +156,22 @@ enum Seq {
 
 /// A string builtin whose list result can be walked one piece at a time: the runtime cursor
 /// kind, the string, and the separator of `split(sep)`.
+/// The bytes of a non-empty ASCII literal as two C masks, for bytes below 64 and from 64 to 127.
+fn ascii_masks(lit: &str) -> Option<(String, String)> {
+    if lit.is_empty() || !lit.is_ascii() {
+        return None;
+    }
+    let (mut lo, mut hi) = (0u64, 0u64);
+    for b in lit.bytes() {
+        if b < 64 {
+            lo |= 1 << b;
+        } else {
+            hi |= 1 << (b - 64);
+        }
+    }
+    Some((format!("UINT64_C({lo:#x})"), format!("UINT64_C({hi:#x})")))
+}
+
 /// Local strings that a statement appends to: `s+=t`, `s=s+t` or `s=t+s`.
 fn appended_strings(f: &TFn, t: &TypeTable) -> HashSet<LocalId> {
     let mut out = HashSet::new();
@@ -3102,11 +3118,14 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 }
                 let c = self.ch_at(fx, a)?;
                 let hay = self.expr(fx, b).c;
-                format!(
-                    "rt_ch_in_lit({c}, {hay}, \"{}\", {})",
-                    c_escape(lit),
-                    lit.len()
-                )
+                match ascii_masks(lit) {
+                    Some((lo, hi)) => format!("rt_ch_in_mask({c}, {hay}, {lo}, {hi})"),
+                    None => format!(
+                        "rt_ch_in_lit({c}, {hay}, \"{}\", {})",
+                        c_escape(lit),
+                        lit.len()
+                    ),
+                }
             }
             Eq | Ne if self.is_ch(a) => {
                 if !plain_operand(b) {
@@ -3217,9 +3236,13 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         match op {
             In | NotIn => {
                 let test = match (self.kind(b.ty), &b.kind) {
-                    (TyKind::Str, TExprKind::Str(lit)) if lit.len() <= 32 => {
-                        format!("rt_in_lit({x}, {y}, \"{}\", {})", c_escape(lit), lit.len())
-                    }
+                    (TyKind::Str, TExprKind::Str(lit)) if lit.len() <= 32 => match ascii_masks(lit)
+                    {
+                        Some((lo, hi)) => format!("rt_in_mask({x}, {y}, {lo}, {hi})"),
+                        None => {
+                            format!("rt_in_lit({x}, {y}, \"{}\", {})", c_escape(lit), lit.len())
+                        }
+                    },
                     (TyKind::Str, _) => format!("str_contains({y}, {x})"),
                     (TyKind::List(_), _) => format!("contains_{}({y}, {x})", self.key(b.ty)),
                     _ => format!("has_{}({y}, {x})", self.key(b.ty)),
