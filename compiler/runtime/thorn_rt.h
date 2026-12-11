@@ -774,6 +774,20 @@ static void str_prepend(Str *s, Str t) {
     d->ascii = ascii;
 }
 
+/* s = "": keep the buffer when nothing else holds the string, for the appends that follow. */
+static inline void str_clear(Str *s) {
+    Str d = *s;
+    if (d && d->rc == 1) {
+        d->len = 0;
+        d->data[0] = 0;
+        d->hash = 0;
+        d->ascii = 1;
+        return;
+    }
+    *s = NULL;
+    release_str(d);
+}
+
 /* s += t, in place when s is unique. In `s+=s` the bytes to add belong to the string that grows,
    and growing may move or free them: a second reference keeps them until they are copied. */
 static inline void str_append(Str *s, Str t) {
@@ -786,17 +800,36 @@ static inline void str_append(Str *s, Str t) {
     sb_addstr(s, t);
 }
 
+/* Whether the bytes are all ASCII: eight at a time, 64 between exits. */
+static bool rt_bytes_ascii(const char *p, int64_t n) {
+    uint64_t any = 0;
+    while (n >= 64) {
+        for (int k = 0; k < 8; k++) {
+            uint64_t w;
+            memcpy(&w, p + 8 * k, 8);
+            any |= w;
+        }
+        if (any & 0x8080808080808080ULL) return false;
+        p += 64;
+        n -= 64;
+    }
+    while (n >= 8) {
+        uint64_t w;
+        memcpy(&w, p, 8);
+        any |= w;
+        p += 8;
+        n -= 8;
+    }
+    while (n > 0) {
+        any |= (unsigned char)*p++;
+        n--;
+    }
+    return !(any & 0x8080808080808080ULL);
+}
+
 static bool str_is_ascii(Str s) {
     if (!s) return true;
-    if (s->ascii < 0) {
-        int32_t a = 1;
-        for (int64_t i = 0; i < s->len; i++)
-            if ((unsigned char)s->data[i] >= 0x80) {
-                a = 0;
-                break;
-            }
-        s->ascii = a;
-    }
+    if (s->ascii < 0) s->ascii = rt_bytes_ascii(s->data, s->len);
     return s->ascii == 1;
 }
 
@@ -807,6 +840,11 @@ static int64_t str_len(Str s) {
     for (int64_t i = 0; i < s->len; i++) n += ((unsigned char)s->data[i] & 0xC0) != 0x80;
     return n;
 }
+
+/* `s.len` in a program: the length of a string already known to be ASCII without a call. (The
+   runtime's own callers keep str_len out of line: inlining it there changed register allocation
+   in unrelated hot loops, 18% on Life.) */
+static inline int64_t rt_str_len(Str s) { return s && s->ascii == 1 ? s->len : str_len(s); }
 
 /* Byte offset of code point `cp` (cp may equal the length). */
 static int64_t str_offset(Str s, int64_t cp) {
@@ -1230,6 +1268,83 @@ static int64_t rt_ord(Str s, int line) {
     return cp;
 }
 
+/* s[i] read only by a comparison, an `in "..."` test, a character test or ord(): an ASCII
+   character stays a byte and makes no string. Any other character is the one-character string
+   str_at gives, a new reference that the operation releases. It is made where str_at would have
+   run, so the index check and its error stay where they were. */
+typedef struct {
+    int32_t b; /* the byte of an ASCII character, or -1 */
+    Str s;     /* otherwise the character */
+} RtCh;
+RT_COLD static RtCh rt_ch_at_slow(Str s, int64_t i, int line) {
+    Str c = str_at_e(s, i, line, NULL);
+    if (c && c->len == 1 && (unsigned char)c->data[0] < 0x80) {
+        int32_t b = (unsigned char)c->data[0];
+        release_str(c);
+        return (RtCh){b, NULL};
+    }
+    return (RtCh){-1, c};
+}
+static inline RtCh rt_ch_at(Str s, int64_t i, int line) {
+    if (RT_LIKELY(s && s->ascii == 1)) return (RtCh){(unsigned char)s->data[rt_index(i, s->len, line)], NULL};
+    return rt_ch_at_slow(s, i, line);
+}
+/* The character as a string again, for the slow paths: borrowed. */
+static inline Str rt_ch_str(RtCh c) { return c.b >= 0 ? str_char((unsigned char)c.b) : c.s; }
+RT_COLD static bool rt_ch_eq_slow(RtCh a, Str b) {
+    bool r = str_eq(rt_ch_str(a), b);
+    release_str(a.s);
+    return r;
+}
+/* a == b for two characters */
+static inline bool rt_ch_eq(RtCh a, RtCh b) {
+    if (RT_LIKELY((a.b | b.b) >= 0)) return a.b == b.b;
+    bool r = rt_ch_eq_slow(a, rt_ch_str(b));
+    release_str(b.s);
+    return r;
+}
+/* a == t for a character and any string */
+static inline bool rt_ch_eq_str(RtCh a, Str t) {
+    if (RT_LIKELY(a.b >= 0)) return t && t->len == 1 && (unsigned char)t->data[0] == (unsigned)a.b;
+    return rt_ch_eq_slow(a, t);
+}
+/* a == t for a character and a literal of one ASCII byte, `byte` */
+static inline bool rt_ch_eq_byte(RtCh a, int32_t byte, Str t) {
+    if (RT_LIKELY(a.b >= 0)) return a.b == byte;
+    return rt_ch_eq_slow(a, t);
+}
+/* a in "...", the literal also given as its bytes */
+static inline bool rt_ch_in_lit(RtCh a, Str hay, const char *lit, int64_t n) {
+    if (RT_LIKELY(a.b >= 0)) {
+        for (int64_t k = 0; k < n; k++)
+            if ((unsigned char)lit[k] == (unsigned)a.b) return true;
+        return false;
+    }
+    bool r = str_contains(hay, a.s);
+    release_str(a.s);
+    return r;
+}
+/* Character tests and ord() on a character: the byte's own test when it is ASCII. */
+#define RT_CH_TEST(name, test, slow)                       \
+    static inline bool name(RtCh a) {                      \
+        if (RT_LIKELY(a.b >= 0)) return test((unsigned char)a.b); \
+        bool r = slow;                                     \
+        release_str(a.s);                                  \
+        return r;                                          \
+    }
+RT_CH_TEST(rt_ch_isdigit, rt_is_digit, str_isdigit(a.s))
+RT_CH_TEST(rt_ch_isalpha, rt_is_alpha, str_isalpha(a.s))
+RT_CH_TEST(rt_ch_isalnum, rt_is_alnum, str_isalnum(a.s))
+RT_CH_TEST(rt_ch_isspace, rt_is_space, str_isspace(a.s))
+RT_CH_TEST(rt_ch_isupper, rt_is_upper, str_cased(a.s, true))
+RT_CH_TEST(rt_ch_islower, rt_is_lower, str_cased(a.s, false))
+static inline int64_t rt_ch_ord(RtCh a, int line) {
+    if (RT_LIKELY(a.b >= 0)) return a.b;
+    int64_t r = rt_ord(a.s, line);
+    release_str(a.s);
+    return r;
+}
+
 static Str rt_chr(int64_t cp, int line) {
     if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) rt_panic(line, "chr(%lld) is not a valid code point", (long long)cp);
     if (cp < 0x80) return str_char((unsigned char)cp);
@@ -1280,14 +1395,26 @@ static inline void rt_fn_release(RtFnEnv *e) {
 
 /* ------------------------------------------------------------------ number <-> text */
 
+static const char rt_digit_pairs[201] =
+    "00010203040506070809101112131415161718192021222324252627282930313233343536373839"
+    "40414243444546474849505152535455565758596061626364656667686970717273747576777879"
+    "8081828384858687888990919293949596979899";
+/* v in decimal: count the digits, then write them two at a time from the end. */
 static int rt_fmt_u64(char *buf, uint64_t v) {
-    char tmp[24];
-    int n = 0;
-    do {
-        tmp[n++] = (char)('0' + v % 10);
-        v /= 10;
-    } while (v);
-    for (int i = 0; i < n; i++) buf[i] = tmp[n - 1 - i];
+    int n = 1;
+    for (uint64_t t = v; t >= 10; t /= 10) n++;
+    char *p = buf + n;
+    while (v >= 100) {
+        uint64_t q = v / 100;
+        p -= 2;
+        memcpy(p, rt_digit_pairs + 2 * (v - q * 100), 2);
+        v = q;
+    }
+    if (v >= 10) {
+        memcpy(p - 2, rt_digit_pairs + 2 * v, 2);
+    } else {
+        p[-1] = (char)('0' + v);
+    }
     return n;
 }
 

@@ -156,6 +156,35 @@ enum Seq {
 
 /// A string builtin whose list result can be walked one piece at a time: the runtime cursor
 /// kind, the string, and the separator of `split(sep)`.
+/// Local strings that a statement appends to: `s+=t`, `s=s+t` or `s=t+s`.
+fn appended_strings(f: &TFn, t: &TypeTable) -> HashSet<LocalId> {
+    let mut out = HashSet::new();
+    visit_block(&f.body, &mut |n| {
+        let Node::Stmt(st) = n else { return };
+        let (place, l) = match st {
+            TStmt::Compound(p, BinOp::Add, _) => match p.kind {
+                TPlaceKind::Local(l) => (p, l),
+                _ => return,
+            },
+            TStmt::Assign(p, v) => match (&p.kind, &v.kind) {
+                (&TPlaceKind::Local(l), TExprKind::Binary(BinOp::Add, a, b))
+                    if [a, b]
+                        .iter()
+                        .any(|e| matches!(e.kind, TExprKind::Local(x) if x == l)) =>
+                {
+                    (p, l)
+                }
+                _ => return,
+            },
+            _ => return,
+        };
+        if matches!(t.kind(t.shallow(place.ty)), TyKind::Str) {
+            out.insert(l);
+        }
+    });
+    out
+}
+
 fn string_pieces(e: &TExpr) -> Option<(&'static str, &TExpr, Option<&TExpr>)> {
     let TExprKind::Builtin(b, a) = &e.kind else {
         return None;
@@ -232,6 +261,8 @@ struct Fx<'f> {
     moving: Option<LocalId>,
     /// Locals kept as narrow tables (see `narrow.rs`).
     narrow: HashSet<LocalId>,
+    /// Local strings that a statement appends to (see `appended_strings`).
+    appended: HashSet<LocalId>,
 }
 
 impl<'a> Gen<'a> {
@@ -1163,6 +1194,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 .collect(),
             moving: None,
             narrow: narrow::narrow_locals(f, &self.t),
+            appended: appended_strings(f, &self.t),
         };
         for (i, (_, ty)) in f.locals.iter().enumerate() {
             let i = i as LocalId;
@@ -1411,6 +1443,13 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
     fn assign(&mut self, fx: &mut Fx<'a>, place: &'a TPlace, value: &'a TExpr) {
         if self.narrow_assign(fx, place, value) || self.concat_in_place(fx, place, value) {
             return;
+        }
+        // `s=""` on a local string that is appended to keeps the buffer for the appends.
+        if let (&TPlaceKind::Local(x), TExprKind::Str(lit)) = (&place.kind, &value.kind) {
+            if lit.is_empty() && fx.appended.contains(&x) && !fx.inout.contains(&x) {
+                fx.line(&format!("str_clear(&{});", fx.lv(x)));
+                return;
+            }
         }
         if let TPlaceKind::Local(x) = place.kind {
             if self.movable_into_call(fx, x, value) {
@@ -3005,6 +3044,123 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         Some(Val::b(format!("eq_rev_{}({local})", self.key(a.ty))))
     }
 
+    /// `s[i]` on a string, for an operation that reads only the character: an `RtCh` (see the
+    /// runtime), made where `str_at` would have run, after the same operands in the same order.
+    fn ch_at(&mut self, fx: &mut Fx<'a>, e: &'a TExpr) -> Option<String> {
+        let TExprKind::Index(base, idx) = &e.kind else {
+            return None;
+        };
+        if self.kind(base.ty) != TyKind::Str {
+            return None;
+        }
+        let line = self.line(e.span);
+        let b = self.operand_before(fx, base, std::iter::once(idx.as_ref()));
+        let i = self.expr(fx, idx);
+        let t = fx.tmp_plain("RtCh".into());
+        fx.line(&format!("{t} = rt_ch_at({}, {}, {line});", b.c, i.c));
+        Some(t)
+    }
+
+    fn is_ch(&self, e: &TExpr) -> bool {
+        matches!(&e.kind, TExprKind::Index(s, _) if self.kind(s.ty) == TyKind::Str)
+    }
+
+    /// `s[i]==t[j]`, `s[i]=="x"`, `x!=s[i]` and `s[i] in "..."` on strings: the character is
+    /// compared without making a string of it. A character made for the first operand is
+    /// released by the comparison, so the second must be unable to leave the statement except
+    /// by stopping the program.
+    fn char_binary(
+        &mut self,
+        fx: &mut Fx<'a>,
+        op: BinOp,
+        a: &'a TExpr,
+        b: &'a TExpr,
+    ) -> Option<Val> {
+        use BinOp::*;
+        let test = match op {
+            In | NotIn => {
+                let TExprKind::Str(lit) = &b.kind else {
+                    return None;
+                };
+                if !self.is_ch(a) || lit.len() > 32 {
+                    return None;
+                }
+                let c = self.ch_at(fx, a)?;
+                let hay = self.expr(fx, b).c;
+                format!(
+                    "rt_ch_in_lit({c}, {hay}, \"{}\", {})",
+                    c_escape(lit),
+                    lit.len()
+                )
+            }
+            Eq | Ne if self.is_ch(a) => {
+                if !plain_operand(b) {
+                    return None;
+                }
+                let x = self.ch_at(fx, a)?;
+                if self.is_ch(b) {
+                    let y = self.ch_at(fx, b)?;
+                    format!("rt_ch_eq({x}, {y})")
+                } else {
+                    self.ch_eq_str(fx, &x, b)
+                }
+            }
+            Eq | Ne if self.is_ch(b) => {
+                let y = self.operand_before(fx, a, std::slice::from_ref(b)).c;
+                let x = self.ch_at(fx, b)?;
+                format!("rt_ch_eq_str({x}, {y})")
+            }
+            _ => return None,
+        };
+        let t = fx.tmp_plain("bool".into());
+        let not = if matches!(op, Ne | NotIn) { "!" } else { "" };
+        fx.line(&format!("{t} = {not}{test};"));
+        Some(Val::b(t))
+    }
+
+    /// The character `c` equals the string `e`: a byte comparison for a one-byte ASCII literal.
+    fn ch_eq_str(&mut self, fx: &mut Fx<'a>, c: &str, e: &'a TExpr) -> String {
+        let y = self.expr(fx, e).c;
+        match &e.kind {
+            TExprKind::Str(lit) if lit.len() == 1 && lit.as_bytes()[0] < 0x80 => {
+                format!("rt_ch_eq_byte({c}, {}, {y})", lit.as_bytes()[0])
+            }
+            _ => format!("rt_ch_eq_str({c}, {y})"),
+        }
+    }
+
+    /// A character test or `ord` of `s[i]` on a string, made on the character's byte.
+    fn char_builtin(
+        &mut self,
+        fx: &mut Fx<'a>,
+        b: Builtin,
+        args: &'a [TExpr],
+        line: usize,
+    ) -> Option<Val> {
+        use Builtin as B;
+        let (f, ty) = match b {
+            B::IsDigit => ("rt_ch_isdigit", "bool"),
+            B::IsAlpha => ("rt_ch_isalpha", "bool"),
+            B::IsAlnum => ("rt_ch_isalnum", "bool"),
+            B::IsSpace => ("rt_ch_isspace", "bool"),
+            B::IsUpper => ("rt_ch_isupper", "bool"),
+            B::IsLower => ("rt_ch_islower", "bool"),
+            B::Ord => ("rt_ch_ord", "int64_t"),
+            _ => return None,
+        };
+        let [arg] = args else {
+            return None;
+        };
+        let c = self.ch_at(fx, arg)?;
+        let t = fx.tmp_plain(ty.into());
+        if matches!(b, B::Ord) {
+            fx.line(&format!("{t} = {f}({c}, {line});"));
+        } else {
+            fx.line(&format!("{t} = {f}({c});"));
+        }
+        Some(Val::b(t))
+    }
+
     fn binary(
         &mut self,
         fx: &mut Fx<'a>,
@@ -3015,6 +3171,11 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         line: usize,
     ) -> Val {
         use BinOp::*;
+        if self.kind(a.ty) == TyKind::Str {
+            if let Some(v) = self.char_binary(fx, op, a, b) {
+                return v;
+            }
+        }
         let unsigned_shift =
             matches!(op, Shl | Shr | WShl) && self.kind(b.ty) == TyKind::Num(Num::U64);
         let x = self.operand_before(fx, a, std::slice::from_ref(b));
@@ -3534,6 +3695,9 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         line: usize,
     ) -> Val {
         use Builtin as B;
+        if let Some(v) = self.char_builtin(fx, b, args, line) {
+            return v;
+        }
         let fused = match args.first() {
             Some(first) => self.seq_arg(fx, b, first, line),
             None => None,
@@ -3601,7 +3765,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 Val::b("")
             }
             B::Len => Val::b(match self.kind(at(0)) {
-                TyKind::Str => format!("str_len({})", a[0]),
+                TyKind::Str => format!("rt_str_len({})", a[0]),
                 _ => format!("len_{k0}({})", a[0]),
             }),
             B::Stdin => Val::b("rt_stdin()"),

@@ -1,0 +1,19 @@
+# s[i] read by ==, !=, in "...", a character test or ord() is compared as a byte when s is ASCII,
+# and as a string otherwise; s="" keeps the buffer of a string nothing else holds.
+s="ab,é😀 9Zz";t="aé😀"
+n=s.len
+for i in range(n):
+ c=s[i]
+ print(i,c,s[i]==s[(i+1)%n],s[i]=="a",s[i]!="é","é"==s[i],c==s[i],s[i]==t[i%3],s[i] in "a,9 ",s[i] in "é😀",s[i] !in "Zz",s[i].isdigit,s[i].isalpha,s[i].isalnum,s[i].isspace,s[i].isupper,s[i].islower,ord(s[i]))
+for i in [-1,-2,-n]:print(s[i]==s[i],s[i]=="z",s[i] in "zé",ord(s[i]))
+o=""
+for w in ["ab","","cd"]:
+ o=""
+ for c in w:o+=c
+ print("[{o}]",o.len,o=="",!o)
+k=o;o="";print(k,o,k.len,o.len)
+m={}
+for w in ["x",""]:
+ o="";o+=w;m[o]=1
+print(m)
+e="";print(e=="",e.len)
