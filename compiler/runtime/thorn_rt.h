@@ -183,6 +183,37 @@ static inline void *rt_realloc(void *p, size_t n) {
 static inline void rt_free(void *p) { free(p); }
 #endif
 
+/* Tables: the storage of a local `[int]` list that the compiler keeps narrow (codegen/narrow.rs).
+   On Linux a table of 2 MiB or more starts on a 2 MiB boundary, so transparent huge pages can
+   back it: far fewer page faults and TLB misses for a big table read at random (Collatz). */
+static void *rt_table_alloc(size_t bytes) {
+    if (!bytes) return NULL;
+#if defined(__linux__) && !defined(THORN_DEBUG_ALLOC)
+    if (bytes >= ((size_t)2 << 20)) {
+        void *p;
+        if (posix_memalign(&p, (size_t)2 << 20, bytes)) rt_oom();
+        return p;
+    }
+#endif
+    return rt_alloc(bytes);
+}
+static void rt_table_free(void *p) {
+#if defined(__linux__) && !defined(THORN_DEBUG_ALLOC)
+    free(p);
+#else
+    rt_free(p);
+#endif
+}
+static void *rt_table_realloc(void *p, size_t bytes) {
+#if defined(__linux__) && !defined(THORN_DEBUG_ALLOC)
+    void *q = realloc(p, bytes);
+    if (RT_UNLIKELY(!q)) rt_oom();
+    return q;
+#else
+    return rt_realloc(p, bytes);
+#endif
+}
+
 static inline int64_t rt_grow(int64_t cap, int64_t need) {
     int64_t c = 4;
     /* If speculative growth doesn't fit, request only the size actually needed. */
@@ -337,6 +368,73 @@ static inline int64_t rt_index(int64_t i, int64_t n, int line) {
     int64_t j = i < 0 ? i + n : i;
     if (RT_UNLIKELY((uint64_t)j >= (uint64_t)n)) rt_panic(line, "index %lld out of range (length %lld)", (long long)i, (long long)n);
     return j;
+}
+
+/* A narrow list: 32-bit values until one does not fit, then 64-bit. Only the function that owns
+   it sees it, through these functions, so no other code depends on the representation. */
+typedef struct {
+    int64_t len;
+    void *data;
+    bool wide;
+} RtNarrow;
+
+static inline bool rt_fits_i32(int64_t v) { return v >= INT32_MIN && v <= INT32_MAX; }
+
+/* `l=[c]*n`. The old storage is released after the new one is made, as for a list. */
+static void rt_narrow_new(RtNarrow *l, int64_t c, int64_t n) {
+    if (n < 0) n = 0;
+    bool wide = !rt_fits_i32(c);
+    void *d = rt_table_alloc(rt_array_bytes(0, (uint64_t)n, wide ? 8 : 4));
+    if (wide) {
+        for (int64_t j = 0; j < n; j++) ((int64_t *)d)[j] = c;
+    } else if (c == 0) {
+        if (n) memset(d, 0, (size_t)n * 4);
+    } else {
+        for (int64_t j = 0; j < n; j++) ((int32_t *)d)[j] = (int32_t)c;
+    }
+    rt_table_free(l->data);
+    l->data = d;
+    l->len = n;
+    l->wide = wide;
+}
+
+static inline void rt_narrow_free(RtNarrow *l) {
+    rt_table_free(l->data);
+    l->data = NULL;
+    l->len = 0;
+}
+
+/* Every value to 64 bits, in place from the end: element j moves from bytes [4j, 4j+4) to
+   [8j, 8j+8), which hold only elements already moved. memcpy keeps the C compiler from
+   reordering the two views of the same bytes. */
+RT_COLD static void rt_narrow_widen(RtNarrow *l) {
+    int64_t n = l->len;
+    char *d = (char *)rt_table_realloc(l->data, rt_array_bytes(0, (uint64_t)n, 8));
+    for (int64_t j = n - 1; j >= 0; j--) {
+        int32_t v;
+        memcpy(&v, d + 4 * j, 4);
+        int64_t w = v;
+        memcpy(d + 8 * j, &w, 8);
+    }
+    l->data = d;
+    l->wide = true;
+}
+
+static inline int64_t rt_narrow_get(const RtNarrow *l, int64_t i, int line) {
+    int64_t j = rt_index(i, l->len, line);
+    return l->wide ? ((const int64_t *)l->data)[j] : ((const int32_t *)l->data)[j];
+}
+
+static inline void rt_narrow_set(RtNarrow *l, int64_t i, int64_t v, int line) {
+    int64_t j = rt_index(i, l->len, line);
+    if (!l->wide) {
+        if (__builtin_expect(rt_fits_i32(v), 1)) {
+            ((int32_t *)l->data)[j] = (int32_t)v;
+            return;
+        }
+        rt_narrow_widen(l);
+    }
+    ((int64_t *)l->data)[j] = v;
 }
 
 /* Ranges that are iterated without being built (`range(a,b,s).map{...}`). */

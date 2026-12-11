@@ -7,6 +7,7 @@
 //! released on every exit path, so no path leaks or double-frees.
 
 mod guarded;
+mod narrow;
 mod templates;
 
 use crate::ast::{BinOp, UnOp};
@@ -229,6 +230,8 @@ struct Fx<'f> {
     inout: HashSet<LocalId>,
     /// `x=f(..x..)`: the local being moved into `f`'s changed parameter.
     moving: Option<LocalId>,
+    /// Locals kept as narrow tables (see `narrow.rs`).
+    narrow: HashSet<LocalId>,
 }
 
 impl<'a> Gen<'a> {
@@ -1159,13 +1162,19 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 .map(|(&l, _)| l)
                 .collect(),
             moving: None,
+            narrow: narrow::narrow_locals(f, &self.t),
         };
         for (i, (_, ty)) in f.locals.iter().enumerate() {
             let i = i as LocalId;
             let param = f.params.iter().position(|&p| p == i);
             if param.is_none() {
+                let cty = if fx.narrow.contains(&i) {
+                    "RtNarrow".to_string()
+                } else {
+                    self.cty(*ty)
+                };
                 fx.decls
-                    .push(format!("{} {} = {{0}};", self.cty(*ty), local_name(f, i)));
+                    .push(format!("{cty} {} = {{0}};", local_name(f, i)));
             }
             // A parameter the body changes arrived +1 (it is consumed); other parameters are
             // borrowed, and `&` parameters belong to the caller.
@@ -1251,6 +1260,10 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         let owned = fx.owned_locals.clone();
         for l in owned {
             let ty = fx.f.locals[l as usize].1;
+            if fx.narrow.contains(&l) {
+                fx.line(&format!("rt_narrow_free(&{});", local_name(fx.f, l)));
+                continue;
+            }
             fx.line(&format!(
                 "release_{}({});",
                 self.key(ty),
@@ -1346,7 +1359,59 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         self.pop_frame(fx);
     }
 
+    /// The C name of a narrow table that `p` indexes (`l[i]`), if it is one.
+    fn narrow_place(&self, fx: &Fx<'a>, p: &TPlace) -> Option<String> {
+        let TPlaceKind::Index(base, _) = &p.kind else {
+            return None;
+        };
+        match base.kind {
+            TPlaceKind::Local(l) if fx.narrow.contains(&l) => Some(local_name(fx.f, l)),
+            _ => None,
+        }
+    }
+
+    /// `l=[c]*n` and `l[i]=v` on a narrow table. The value is evaluated first, then the
+    /// subscript, as for a list.
+    fn narrow_assign(&mut self, fx: &mut Fx<'a>, place: &'a TPlace, value: &'a TExpr) -> bool {
+        if let TPlaceKind::Local(l) = place.kind {
+            if !fx.narrow.contains(&l) {
+                return false;
+            }
+            let (elem, count, elem_first) =
+                narrow::repeat_of(value).expect("narrow tables are made by [c]*n");
+            let (first, second) = if elem_first {
+                (elem, count)
+            } else {
+                (count, elem)
+            };
+            let a = self.expr(fx, first);
+            let a = self.stable(fx, a, first.ty);
+            let b = self.expr(fx, second);
+            let (c, n) = if elem_first { (a.c, b.c) } else { (b.c, a.c) };
+            fx.line(&format!(
+                "rt_narrow_new(&{}, {c}, {n});",
+                local_name(fx.f, l)
+            ));
+            return true;
+        }
+        let Some(l) = self.narrow_place(fx, place) else {
+            return false;
+        };
+        let TPlaceKind::Index(_, idx) = &place.kind else {
+            unreachable!()
+        };
+        let v = self.expr(fx, value);
+        let v = self.stable(fx, v, value.ty);
+        let i = self.expr(fx, idx);
+        let line = self.line(idx.span);
+        fx.line(&format!("rt_narrow_set(&{l}, {}, {}, {line});", i.c, v.c));
+        true
+    }
+
     fn assign(&mut self, fx: &mut Fx<'a>, place: &'a TPlace, value: &'a TExpr) {
+        if self.narrow_assign(fx, place, value) {
+            return;
+        }
         if let TPlaceKind::Local(x) = place.kind {
             if self.movable_into_call(fx, x, value) {
                 fx.moving = Some(x);
@@ -1465,6 +1530,33 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
 
     fn compound(&mut self, fx: &mut Fx<'a>, place: &'a TPlace, op: BinOp, value: &'a TExpr) {
         if op == BinOp::Add && self.append_in_place(fx, place, value) {
+            return;
+        }
+        if let Some(l) = self.narrow_place(fx, place) {
+            // As with a list: the subscript, its check, the right-hand side, then the store
+            // (checked again, as the right-hand side cannot change the table's length).
+            let TPlaceKind::Index(_, idx) = &place.kind else {
+                unreachable!()
+            };
+            let line = self.line(idx.span);
+            let i = self.expr(fx, idx);
+            let i = self.stable(fx, i, idx.ty);
+            let old = fx.tmp_plain("int64_t".into());
+            fx.line(&format!("{old} = rt_narrow_get(&{l}, {}, {line});", i.c));
+            let v = self.expr(fx, value);
+            let vline = self.line(value.span);
+            let f = match op {
+                BinOp::Add => "rt_add",
+                BinOp::Sub => "rt_sub",
+                BinOp::Mul => "rt_mul",
+                BinOp::FloorDiv => "rt_floordiv",
+                BinOp::Mod => "rt_mod",
+                _ => unreachable!("narrow tables take only checked integer updates"),
+            };
+            fx.line(&format!(
+                "rt_narrow_set(&{l}, {}, {f}({old}, {}, {vline}), {line});",
+                i.c, v.c
+            ));
             return;
         }
         // Augmented assignment reads the target first. Evaluate its keys once, but do not
@@ -1712,6 +1804,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 };
                 let proof = if !fx.versioned {
                     guarded::prove(fx.f, &self.t, header, body)
+                        .filter(|p| !fx.narrow.contains(&p.local))
                 } else {
                     None
                 };
@@ -2342,9 +2435,28 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 let call = self.call_code(*fid, &cv, &a);
                 self.call_result(fx, e.ty, call)
             }
+            TExprKind::Builtin(Builtin::Len, args) if matches!(args[0].kind, TExprKind::Local(l) if fx.narrow.contains(&l)) =>
+            {
+                let TExprKind::Local(l) = args[0].kind else {
+                    unreachable!()
+                };
+                Val::b(format!("{}.len", local_name(fx.f, l)))
+            }
             TExprKind::Builtin(b, args) => self.builtin(fx, *b, args, e.ty, line),
             TExprKind::BuiltinMut(b, place, args) => {
                 self.builtin_mut(fx, *b, place, args, e.ty, line)
+            }
+            TExprKind::Index(base, idx) if matches!(base.kind, TExprKind::Local(l) if fx.narrow.contains(&l)) =>
+            {
+                let TExprKind::Local(l) = base.kind else {
+                    unreachable!()
+                };
+                let i = self.expr(fx, idx);
+                Val::b(format!(
+                    "rt_narrow_get(&{}, {}, {line})",
+                    local_name(fx.f, l),
+                    i.c
+                ))
             }
             TExprKind::Index(base, idx) => {
                 let b = self.operand_before(fx, base, std::iter::once(idx.as_ref()));
