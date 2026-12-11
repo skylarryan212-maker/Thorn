@@ -32,8 +32,8 @@ could be consulted but not copied; nothing here is taken from it.
 The two build-time goals are met, the Rust one by a wide margin (27 against the 19 asked). The
 standing aim of beating Rust in every category on two thirds of the tasks is not: run time is the
 gap, at 1.25× Rust on the Phase 1 tasks and 1.77× on the Phase 4 ones, and this work did not move
-it much. Ten-base-convert, at or below Rust in both on main, is at 1.00× Rust's time here and on
-the other side of the line.
+it much. One task changed sides: 10-base-convert, at or below Rust in both on main, takes 1.00×
+Rust's time here (2.43 ms against 2.42), because short programs lost a little speed (below).
 
 ## How it was measured
 
@@ -226,9 +226,17 @@ changes, and all passed as first written.
   adaptive mmap threshold, so later large lists grow in the heap, which fragments. With the
   threshold fixed it falls to 26.0 MB, but fixing it for every program would slow those that
   allocate and free large blocks often.
-- **Short tasks** pay a little for calls into the runtime that used to be inlined: rle about 0.2 ms
-  (7%) against a single-file build. Inlining more of the runtime again cost 7 to 15 ms of build
-  time per program for no measurable gain.
+- **Short programs run a little slower than on main**: rle 7.1% (0.18 ms), brackets 5.2%, fizzbuzz
+  5.2%, base conversion 3.6%, caesar 3.5%, and 2.1% or less on the other tasks (main against the
+  branch in the JSON). A single-file build of the same program is as fast as main, and changing the
+  alignment of loops and functions does not move the gap, so it is the boundary itself: GCC no
+  longer inlines the runtime's functions into the program, or knows what they leave unchanged.
+  Moving small functions back into each program was measured one at a time. `ord`, `chr` and
+  string append are back (caesar 3.7% faster, about 2 ms more build). The others were left out:
+  the buffered path of output saved 0.1 to 3.2% but added 1 to 2 ms to every build, `str` of an
+  int saved fizzbuzz 2%, prepending saved base conversion 0.9% for 7 ms more build time (1.3% for
+  13 ms when inlined whole), and integer formatting with line reading made rle slower. Link-time
+  optimization would remove the boundary, at 20 to 35 ms more per build.
 - **Windows** still compiles one whole file; the precompiled runtime and the two-file builds are
   for Unix, where the build cache is.
 - The precompiled header is built for GCC only; with Clang or Zig a build reads the header each
