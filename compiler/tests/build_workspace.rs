@@ -14,9 +14,14 @@ impl Drop for Scratch {
 /// umask of 002 would otherwise make the directory group-writable.
 fn scratch(name: &str) -> Scratch {
     let path = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
-    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    let builder = {
+        let mut b = fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b
+    };
+    #[cfg(not(unix))]
+    let builder = fs::DirBuilder::new();
     builder.create(&path).unwrap();
     Scratch(path)
 }
