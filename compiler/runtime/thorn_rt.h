@@ -586,20 +586,59 @@ static inline uint64_t hash_float(double x) {
     memcpy(&bits, &x, sizeof bits);
     return rt_mix(bits);
 }
+/* Fixed-size loads, so that GCC never calls memcpy for a short key. */
+static inline uint64_t rt_r8(const char *p) {
+    uint64_t v;
+    memcpy(&v, p, 8);
+    return v;
+}
+static inline uint64_t rt_r4(const char *p) {
+    uint32_t v;
+    memcpy(&v, p, 4);
+    return v;
+}
+/* The low and high halves of a 64x64-bit product, folded: one multiply that mixes every bit. */
+static inline uint64_t rt_mum(uint64_t a, uint64_t b) {
+#ifdef __SIZEOF_INT128__
+    unsigned __int128 r = (unsigned __int128)a * b;
+    return (uint64_t)r ^ (uint64_t)(r >> 64);
+#else
+    uint64_t ha = a >> 32, la = (uint32_t)a, hb = b >> 32, lb = (uint32_t)b;
+    uint64_t rh = ha * hb, rm0 = ha * lb, rm1 = hb * la, rl = la * lb, t = rl + (rm0 << 32);
+    uint64_t c = t < rl, lo = t + (rm1 << 32);
+    c += lo < t;
+    return lo ^ (rh + (rm0 >> 32) + (rm1 >> 32) + c);
+#endif
+}
+/* wyhash's structure: up to 16 bytes are read with at most four fixed-size loads, longer keys
+   16 bytes per multiply. Only the layout of hash tables depends on it; iteration follows the order
+   of insertion. */
 static uint64_t rt_hash_bytes(const char *p, int64_t n) {
-    uint64_t h = 0x243f6a8885a308d3ULL ^ (uint64_t)n;
-    while (n >= 8) {
-        uint64_t w;
-        memcpy(&w, p, 8);
-        h = (h ^ w) * 0x9e3779b97f4a7c15ULL;
-        h ^= h >> 29;
-        p += 8;
-        n -= 8;
+    const uint64_t s0 = 0xa0761d6478bd642fULL, s1 = 0xe7037ed1a0b428dbULL;
+    uint64_t a, b, seed = 0x243f6a8885a308d3ULL;
+    if (RT_LIKELY(n <= 16)) {
+        if (n >= 4) {
+            int64_t d = (n >> 3) << 2;
+            a = (rt_r4(p) << 32) | rt_r4(p + d);
+            b = (rt_r4(p + n - 4) << 32) | rt_r4(p + n - 4 - d);
+        } else if (n > 0) {
+            a = ((uint64_t)(unsigned char)p[0] << 16) | ((uint64_t)(unsigned char)p[n >> 1] << 8) |
+                (unsigned char)p[n - 1];
+            b = 0;
+        } else {
+            a = b = 0;
+        }
+    } else {
+        int64_t i = n;
+        while (i > 16) {
+            seed = rt_mum(rt_r8(p) ^ s1, rt_r8(p + 8) ^ seed);
+            p += 16;
+            i -= 16;
+        }
+        a = rt_r8(p + i - 16);
+        b = rt_r8(p + i - 8);
     }
-    uint64_t w = 0;
-    memcpy(&w, p, (size_t)n);
-    h = (h ^ w) * 0x9e3779b97f4a7c15ULL;
-    return rt_mix(h);
+    return rt_mum(s1 ^ (uint64_t)n, rt_mum(a ^ s1, b ^ seed ^ s0));
 }
 
 /* ------------------------------------------------------------------ strings */
@@ -937,16 +976,49 @@ static Str str_slice(Str s, bool has_lo, int64_t lo, bool has_hi, int64_t hi) {
     return str_new(str_ptr(s) + x, y - x);
 }
 
+/* Equal bytes; up to 16 bytes compared with overlapping fixed-size loads instead of a memcmp call.
+   No load reads outside [p, p+n) or [q, q+n). */
+static inline bool rt_bytes_eq(const char *p, const char *q, int64_t n) {
+    if (n >= 8) {
+        if (n > 16) return memcmp(p, q, (size_t)n) == 0;
+        return (rt_r8(p) ^ rt_r8(q)) == 0 && (rt_r8(p + n - 8) ^ rt_r8(q + n - 8)) == 0;
+    }
+    if (n >= 4) return rt_r4(p) == rt_r4(q) && rt_r4(p + n - 4) == rt_r4(q + n - 4);
+    for (int64_t i = 0; i < n; i++)
+        if (p[i] != q[i]) return false;
+    return true;
+}
 static inline bool str_eq(Str a, Str b) {
     if (a == b) return true;
     int64_t n = str_bytes(a);
-    return n == str_bytes(b) && memcmp(str_ptr(a), str_ptr(b), (size_t)n) == 0;
+    return n == str_bytes(b) && rt_bytes_eq(str_ptr(a), str_ptr(b), n);
 }
 
+/* Byte order: the first eight bytes are compared as one big-endian word, as is the last word of a
+   common prefix up to 16 bytes long; longer prefixes go to memcmp. */
 static inline int cmp_str(Str a, Str b) {
-    int64_t n = str_bytes(a), m = str_bytes(b);
-    int c = memcmp(str_ptr(a), str_ptr(b), (size_t)(n < m ? n : m));
-    if (c) return c < 0 ? -1 : 1;
+    int64_t n = str_bytes(a), m = str_bytes(b), k = n < m ? n : m;
+    const char *p = str_ptr(a), *q = str_ptr(b);
+    if (k >= 8) {
+        uint64_t x = rt_r8(p), y = rt_r8(q);
+        if (x == y && k > 8) {
+            if (k > 16) {
+                int c = memcmp(p + 8, q + 8, (size_t)(k - 8));
+                if (c) return c < 0 ? -1 : 1;
+            } else {
+                x = rt_r8(p + k - 8);
+                y = rt_r8(q + k - 8);
+            }
+        }
+        if (x != y) {
+            x = __builtin_bswap64(x);
+            y = __builtin_bswap64(y);
+            return x < y ? -1 : 1;
+        }
+    } else {
+        for (int64_t i = 0; i < k; i++)
+            if (p[i] != q[i]) return (unsigned char)p[i] < (unsigned char)q[i] ? -1 : 1;
+    }
     return n < m ? -1 : n > m;
 }
 static inline bool eq_str(Str a, Str b) { return str_eq(a, b); }
