@@ -119,3 +119,27 @@ fn invalid_manifest_and_cycles_fail_without_running() {
     assert!(!o.status.success() && o.stderr.is_empty());
     assert!(String::from_utf8_lossy(&o.stdout).contains("duplicate key name"));
 }
+
+#[test]
+fn laps_checks_the_bundled_library_and_runs_both_tests() {
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/laps");
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_thorn"))
+            .current_dir(&example)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [&["check", "--library"][..], &["test"]] {
+        let o = cli(args);
+        assert!(o.status.success(), "{o:?}");
+    }
+    let o = cli(&["run", "--", "fixtures/laps.csv"]);
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(
+        String::from_utf8(o.stdout).unwrap().trim(),
+        r#"{"file":"laps.csv","results":[{"car":"Vega","laps":3,"best_ms":71425,"mean_ms":72248},{"car":"Comet","laps":3,"best_ms":72190,"mean_ms":72553}]}"#
+    );
+    let missing = cli(&["run", "--", "fixtures/not-found.csv"]);
+    assert_eq!(missing.status.code(), Some(1));
+}

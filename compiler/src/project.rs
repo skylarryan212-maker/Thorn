@@ -347,4 +347,18 @@ impl Project {
     }
 }
 
-fn insert_std(_files: &mut ProjectSources) {}
+fn insert_std(files: &mut ProjectSources) {
+    for (name, text) in [
+        ("files", include_str!("../std/files.th")),
+        ("path", include_str!("../std/path.th")),
+        ("json", include_str!("../std/json.th")),
+    ] {
+        files.modules.insert(
+            format!("std.{name}"),
+            ModuleFile {
+                path: PathBuf::from(format!("<std>/{name}.th")),
+                text: text.replace("\r\n", "\n"),
+            },
+        );
+    }
+}

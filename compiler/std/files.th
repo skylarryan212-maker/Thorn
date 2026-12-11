@@ -1,0 +1,7 @@
+# UTF-8 text and errors as values. Never truncate a name at a NUL.
+_path(p:str):str!str=
+ if p==""||"\0" in p:return Err("invalid file name")
+ p
+text(p:str):str!str=read(_path(p)?)?
+lines(p:str):[str]!str=text(p)?.lines
+save(p:str,s:str):()!str=write(_path(p)?,s)?
