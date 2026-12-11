@@ -153,6 +153,9 @@ pub fn load(src: &mut Source, v1: bool) -> std::result::Result<Program, (Diagnos
     });
     let mut prog = merge(l.files).map_err(|d| (DiagnosticCode::Type, d))?;
     // the main file starts at offset 0, and each module one byte after the file before it
+    if let Some(project) = &src.project {
+        prog.bindings = project.bindings.clone();
+    }
     prog.main_end = text.len() as u32 + 1;
     Ok(prog)
 }

@@ -178,3 +178,59 @@ if (f.text("sample.txt\0extra")??"blocked")!="blocked":panic("NUL path")
     d.ok(&["check", "--library"]);
     d.ok(&["run"]);
 }
+
+#[test]
+fn abi_text_ownership_errors_and_header_changes() {
+    let d = Scratch::project();
+    d.write(
+        "thorn.toml",
+        "[package]\nname=\"race_day\"\nversion=\"0.1.0\"\nedition=\"v1\"\nnative=\"bridge-v1\"\n",
+    );
+    fs::create_dir(d.0.join("native")).unwrap();
+    d.write(
+        "native/bridge.abi",
+        "gain(float):float\nflag(bool):bool\ncount():int\nreply(str,int):str!str\n",
+    );
+    d.write("native/tuning.h", "#define GAIN 2.0\n");
+    d.write(
+        "native/bridge.c",
+        r#"
+#include "thorn.h"
+#include "tuning.h"
+#include <stdlib.h>
+#include <string.h>
+static int64_t released = 0;
+static void dispose(const char *p) { ++released; free((void*)p); }
+double th_user_gain(double x){ return x*GAIN; }
+bool th_user_flag(bool b){ return !b; }
+int64_t th_user_count(void){ return released; }
+ThornResult th_user_reply(ThornView s,int64_t mode){
+    char *out=malloc(s.len+1);
+    if(!out) abort();
+    memcpy(out,s.data,s.len);
+    if(mode==2) out[0]=(char)0xff;
+    return (ThornResult){mode!=1,out,s.len,dispose};
+}
+"#,
+    );
+    d.write(
+        "src/main.th",
+        r#"use native
+print(native.gain(1.5),native.flag(true))
+s="Café 🏁\0"
+if native.reply(s,0)? !=s:panic("bad Unicode")
+if native.reply("",0)? !="":panic("bad empty")
+match native.reply("problem",1):
+ Err(e):print(e)
+ Ok(_):panic("error expected")
+if (native.reply("x",2)??"invalid")!="invalid":panic("invalid UTF-8 accepted")
+print(native.count())
+"#,
+    );
+    d.ok(&["check", "--library"]);
+    assert_eq!(d.ok(&["run"]), "3.0 false\nproblem\n4\n");
+    d.write("native/tuning.h", "#define GAIN 4.0\n");
+    assert_eq!(d.ok(&["run"]), "6.0 false\nproblem\n4\n");
+    d.write("native/bridge.abi", "reply(pointer):str\n");
+    assert!(!d.invoke(&["check"]).status.success());
+}

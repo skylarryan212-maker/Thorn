@@ -95,6 +95,7 @@ pub fn new(path: &Path) -> Result<(), String> {
 #[derive(Debug)]
 struct Manifest {
     name: String,
+    native: bool,
 }
 
 impl Manifest {
@@ -124,7 +125,7 @@ impl Manifest {
                 .and_then(|s| s.strip_suffix('"'))
                 .ok_or_else(bad)?;
             if table != "package"
-                || !matches!(key, "name" | "version" | "edition")
+                || !matches!(key, "name" | "version" | "edition" | "native")
                 || value.contains(['"', '\\'])
                 || value.chars().any(char::is_control)
             {
@@ -157,6 +158,11 @@ impl Manifest {
         }
         Ok(Self {
             name: name.to_owned(),
+            native: match package.get("native") {
+                None => false,
+                Some(&"bridge-v1") => true,
+                _ => return Err("the only supported native interface is bridge-v1".into()),
+            },
         })
     }
 }
@@ -209,7 +215,7 @@ fn modules(dir: &Path) -> Result<BTreeMap<String, ModuleFile>, String> {
             }
             names.push(name);
         }
-        if matches!(names[0], "pkg" | "std") {
+        if matches!(names[0], "pkg" | "std" | "native") {
             return Err(format!("reserved project namespace in {}", path.display()));
         }
         result.insert(
@@ -235,11 +241,26 @@ impl Project {
             .map_err(|e| format!("{MANIFEST}: {e}"))?;
         let mut files = ProjectSources {
             modules: modules(&root.join("src"))?,
+            bindings: Vec::new(),
         };
         if !files.modules.contains_key("main") {
             return Err("missing src/main.th".into());
         }
         insert_std(&mut files);
+        if manifest.native {
+            for (name, dir) in [
+                ("native", true),
+                ("native/bridge.abi", false),
+                ("native/bridge.c", false),
+            ] {
+                let meta = fs::symlink_metadata(root.join(name))
+                    .map_err(|e| format!("cannot inspect {name}: {e}"))?;
+                if (dir && !meta.is_dir()) || (!dir && !meta.is_file()) {
+                    return Err(format!("invalid project native path {name}"));
+                }
+            }
+            files.bind(&read(&root.join("native/bridge.abi"))?, false)?;
+        }
         Ok(Self {
             root,
             manifest,
@@ -264,7 +285,13 @@ impl Project {
     }
     fn compile(&self, mut src: Source, cc: &CCompiler) -> Result<BuildArtifact, String> {
         let code = thorn::compile_to_c(&mut src, Options { v1: true })?;
-        build_cached(&code, cc, "-O2")
+        let uses = |name: &str| src.imports.iter().any(|(_, m)| m == name);
+        if uses("native") {
+            let bridge = self.root.join("native/bridge.c");
+            thorn::driver::build_native(&code, cc, &self.files.header(), Some(&bridge), None)
+        } else {
+            build_cached(&code, cc, "-O2")
+        }
     }
 
     pub fn build(&self) -> Result<(), String> {

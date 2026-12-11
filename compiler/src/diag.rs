@@ -151,6 +151,7 @@ pub fn render_check_read_error_json(path: &str, message: &str) -> String {
 /// mix of disk and editor versions while following a diamond of imports.
 #[derive(Clone, Default)]
 pub struct ProjectSources {
+    pub bindings: Vec<crate::native::Binding>,
     pub modules: std::collections::BTreeMap<String, ModuleFile>,
 }
 #[derive(Clone)]
