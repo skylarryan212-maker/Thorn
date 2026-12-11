@@ -192,17 +192,46 @@ static inline int64_t rt_grow(int64_t cap, int64_t need) {
 
 /* ------------------------------------------------------------------ checked integer arithmetic */
 
+/* With a constant operand (`i+1`, `3*x`), `+` and `*` check overflow as a range test on the other
+   operand before plain arithmetic. The result and the check are the same as the overflow
+   builtins', but the C compiler can still see what the arithmetic does to known bits and
+   ranges, which it cannot through the builtins: after `x=3*x+1` with x odd, it knows x is even
+   (Collatz, 10% faster). */
 static inline int64_t rt_add(int64_t a, int64_t b, int line) {
+    if (__builtin_constant_p(a) && !__builtin_constant_p(b)) {
+        int64_t t = a;
+        a = b;
+        b = t;
+    }
+    if (__builtin_constant_p(b)) {
+        if (RT_UNLIKELY(b >= 0 ? a > INT64_MAX - b : a < INT64_MIN - b)) rt_panic(line, "integer overflow in +");
+        return a + b;
+    }
     int64_t r;
     if (RT_UNLIKELY(__builtin_add_overflow(a, b, &r))) rt_panic(line, "integer overflow in +");
     return r;
 }
+/* Not for `-`: with `r-1` and `r+2` both visible, GCC relates the bounds of a 3x3 neighbour
+   loop (Life) and reshapes it with a spilled counter, 18% slower. */
 static inline int64_t rt_sub(int64_t a, int64_t b, int line) {
     int64_t r;
     if (RT_UNLIKELY(__builtin_sub_overflow(a, b, &r))) rt_panic(line, "integer overflow in -");
     return r;
 }
 static inline int64_t rt_mul(int64_t a, int64_t b, int line) {
+    if (__builtin_constant_p(a) && !__builtin_constant_p(b)) {
+        int64_t t = a;
+        a = b;
+        b = t;
+    }
+    if (__builtin_constant_p(b)) {
+        bool over = b > 1    ? a > INT64_MAX / b || a < INT64_MIN / b
+                    : b < -1 ? a < INT64_MAX / b || a > INT64_MIN / b
+                    : b == -1 ? a == INT64_MIN
+                              : false;
+        if (RT_UNLIKELY(over)) rt_panic(line, "integer overflow in *");
+        return b == -1 ? -a : a * b;
+    }
     int64_t r;
     if (RT_UNLIKELY(__builtin_mul_overflow(a, b, &r))) rt_panic(line, "integer overflow in *");
     return r;
