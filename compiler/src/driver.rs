@@ -574,6 +574,7 @@ mod windows_workspace {
     use std::ffi::c_void;
     use std::io;
     use std::os::windows::ffi::OsStrExt;
+    use std::path::{Component, Prefix};
     use std::ptr;
 
     #[repr(C)]
@@ -706,7 +707,6 @@ mod windows_workspace {
                 .map_err(|e| format!("cannot resolve Windows per-user build folder: {e}"))?;
             let profile = std::fs::canonicalize(known_folder(&PROFILE)?)
                 .map_err(|e| format!("cannot resolve Windows user profile: {e}"))?;
-            use std::path::{Component, Prefix};
             // Don't build on shared or redirected folders outside the local profile.
             if !matches!(profile.components().next(), Some(Component::Prefix(p))
                 if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
@@ -730,6 +730,40 @@ mod windows_workspace {
             }
             Err("could not allocate a fresh private build directory".into())
         }
+    }
+
+    // Zig/Clang can open a verbatim filename but cannot resolve quoted
+    // includes through a verbatim -I directory. Only change that argument;
+    // keep the workspace, forced header and executable paths canonical.
+    pub(super) fn include_dir(dir: &Path) -> Result<PathBuf, String> {
+        let mut parts = dir.components();
+        if let Some(Component::Prefix(prefix)) = parts.next() {
+            if let Prefix::VerbatimDisk(drive) = prefix.kind() {
+                let plain = PathBuf::from(format!("{}:", char::from(drive))).join(parts.as_path());
+                if std::fs::canonicalize(&plain).ok().as_deref() != Some(dir) {
+                    return Err(
+                        "cannot represent native include directory as a Windows path".into(),
+                    );
+                }
+                return Ok(plain);
+            }
+        }
+        Ok(dir.to_owned())
+    }
+
+    #[test]
+    fn native_include_path_with_spaces_round_trips() {
+        let workspace = Workspace::new().unwrap();
+        let subdir = workspace.0.join("include files");
+        std::fs::create_dir(&subdir).unwrap();
+        let verbatim = std::fs::canonicalize(subdir).unwrap();
+        let plain = include_dir(&verbatim).unwrap();
+        assert!(
+            matches!(plain.components().next(), Some(Component::Prefix(p))
+            if matches!(p.kind(), Prefix::Disk(_)))
+        );
+        assert_eq!(std::fs::canonicalize(&plain).unwrap(), verbatim);
+        assert_eq!(include_dir(&plain).unwrap(), plain);
     }
 
     impl Drop for Workspace {
@@ -790,6 +824,10 @@ pub fn build_native(
     let exe = dir.join("program.exe");
     std::fs::write(&c, c_source).map_err(|e| e.to_string())?;
     std::fs::write(&h, header).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let include_dir = windows_workspace::include_dir(dir)?;
+    #[cfg(unix)]
+    let include_dir = dir;
     let mut command = cc.command("-O2");
     // Force identical declarations on both sides. A conflicting implementation
     // must be a C compile error, not a link that happens to have a matching name.
@@ -797,7 +835,7 @@ pub fn build_native(
         .arg("-include")
         .arg(&h)
         .arg("-I")
-        .arg(dir)
+        .arg(include_dir)
         .arg("-o")
         .arg(&exe)
         .arg(&c);
