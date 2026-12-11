@@ -1163,9 +1163,23 @@ static void str_append_repeat_more(Str *s, Str t, int64_t k, int line) {
     d->hash = 0;
     d->ascii = d->ascii == 1 && t->ascii == 1 ? 1 : -1;
 }
-/* The count is often 0 (roman numerals): no call then. */
+/* The count is often 0 (roman numerals): no call then. A few copies of a short string go into a
+   string that nothing else holds and has room for them without a call. */
 static inline void str_append_repeat(Str *s, Str t, int64_t k, int line) {
-    if (k > 0 && t) str_append_repeat_more(s, t, k, line);
+    if (k <= 0 || !t) return;
+    Str d = *s;
+    int64_t n = t->len;
+    if (d && d != t && d->rc == 1 && k <= 8 && n <= 8 && d->cap - d->len >= n * k) {
+        char *q = d->data + d->len;
+        for (int64_t i = 0; i < k; i++)
+            for (int64_t j = 0; j < n; j++) *q++ = t->data[j];
+        *q = 0;
+        d->len = q - d->data;
+        d->hash = 0;
+        d->ascii = d->ascii == 1 && t->ascii == 1 ? 1 : -1;
+        return;
+    }
+    str_append_repeat_more(s, t, k, line);
 }
 
 static inline bool rt_isspace(unsigned char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
@@ -1324,6 +1338,13 @@ static void strs_push(RtStrs *v, Str s) {
    at 0. The list builders below are made from them, so a loop that walks the pieces without
    building the list (generated code does this for `for l in s.lines` and `s.split.map{...}`)
    sees exactly the pieces the list would hold. */
+/* p[0..n), a piece of s: a piece of a string known to be ASCII is ASCII. */
+static inline Str rt_piece(Str s, const char *p, int64_t n) {
+    Str r = str_new(p, n);
+    if (r && s->ascii == 1) r->ascii = 1;
+    return r;
+}
+
 static inline bool str_next_ws(Str s, int64_t *pos, Str *out) {
     int64_t n = str_bytes(s), i = *pos;
     const char *p = str_ptr(s);
@@ -1333,7 +1354,7 @@ static inline bool str_next_ws(Str s, int64_t *pos, Str *out) {
         return false;
     }
     int64_t j = rt_ws_end(p, i + 1, n);
-    *out = j - i == 1 ? str_char((unsigned char)p[i]) : str_new(p + i, j - i);
+    *out = j - i == 1 ? str_char((unsigned char)p[i]) : rt_piece(s, p + i, j - i);
     *pos = j;
     return true;
 }
@@ -1344,10 +1365,10 @@ static inline bool str_next_sep(Str s, Str sep, int64_t *pos, Str *out) {
     if (i < 0) return false;
     int64_t j = str_find_bytes(s, sep, i);
     if (j >= 0) {
-        *out = str_new(s->data + i, j - i);
+        *out = rt_piece(s, s->data + i, j - i);
         *pos = j + str_bytes(sep);
     } else {
-        *out = str_new(str_ptr(s) + i, str_bytes(s) - i);
+        *out = s ? rt_piece(s, s->data + i, s->len - i) : NULL;
         *pos = -1;
     }
     return true;
@@ -1413,7 +1434,7 @@ static inline bool str_next_line(Str s, int64_t *pos, Str *out) {
     const char *nl = memchr(p + i, '\n', (size_t)(n - i));
     int64_t j = nl ? nl - p : n;
     int64_t e = (j > i && p[j - 1] == '\r') ? j - 1 : j;
-    *out = str_new(p + i, e - i);
+    *out = rt_piece(s, p + i, e - i);
     *pos = j + 1;
     return true;
 }
@@ -1428,7 +1449,7 @@ static inline bool str_next_word(Str s, int64_t *pos, Str *out) {
     }
     int64_t j = i;
     while (j < n && rt_is_alpha((unsigned char)p[j])) j++;
-    *out = j - i == 1 ? str_char((unsigned char)p[i]) : str_new(p + i, j - i);
+    *out = j - i == 1 ? str_char((unsigned char)p[i]) : rt_piece(s, p + i, j - i);
     *pos = j;
     return true;
 }
@@ -2043,8 +2064,15 @@ static Str rt_stdin(void) {
         Str s = NULL;
         char buf[1 << 16];
         size_t n;
-        while ((n = fread(buf, 1, sizeof buf, stdin)) > 0) sb_add(&s, buf, (int64_t)n);
-        if (s) s->rc = -1;
+        bool ascii = true;
+        while ((n = fread(buf, 1, sizeof buf, stdin)) > 0) {
+            if (ascii) ascii = rt_bytes_ascii(buf, (int64_t)n);
+            sb_add(&s, buf, (int64_t)n);
+        }
+        if (s) {
+            s->rc = -1;
+            s->ascii = ascii ? 1 : 0;
+        }
         rt_stdin_cache = s;
     }
     return rt_stdin_cache;

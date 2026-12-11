@@ -1809,6 +1809,36 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 fx.line(&format!("rt_ch_add(&{s}, {c});"));
                 true
             }
+            // `s+=a+b`: every operand is evaluated, in order, then each is appended; the
+            // concatenation is never built.
+            TExprKind::Binary(BinOp::Add, ..) => {
+                let mut leaves = Vec::new();
+                let mut stack = vec![value];
+                while let Some(e) = stack.pop() {
+                    match &e.kind {
+                        TExprKind::Binary(BinOp::Add, a, b) if self.kind(e.ty) == TyKind::Str => {
+                            stack.push(b);
+                            stack.push(a);
+                        }
+                        _ => leaves.push(e),
+                    }
+                }
+                if !leaves.iter().all(|e| plain_operand(e)) {
+                    return false;
+                }
+                let vals: Vec<String> = leaves
+                    .iter()
+                    .map(|e| {
+                        let v = self.expr(fx, e);
+                        self.stable(fx, v, e.ty).c
+                    })
+                    .collect();
+                let s = fx.lv(l);
+                for v in vals {
+                    fx.line(&format!("str_append(&{s}, {v});"));
+                }
+                true
+            }
             _ => false,
         }
     }
