@@ -143,3 +143,38 @@ fn laps_checks_the_bundled_library_and_runs_both_tests() {
     let missing = cli(&["run", "--", "fixtures/not-found.csv"]);
     assert_eq!(missing.status.code(), Some(1));
 }
+
+#[test]
+fn std_algorithms_and_unicode() {
+    let d = Scratch::project();
+    d.write("src/main.th",r#"use std.collections as c
+use std.math as m
+use std.path as p
+use std.files as f
+use std.strings as s
+use std.unicode as u
+xs=[3,1,3,4]
+if c.chunks(xs,3)!=[[3,1,3],[4]]:panic("chunks")
+if c.distinct(xs)!=[3,1,4]||c.intersection(xs,[1,3])!=[3,1]:panic("set order")
+if c.binary_search([1,3,3,5],3)!=1||c.binary_search([3],2)!=-1:panic("search")
+if c.indexed(["a"])!=[(0,"a")]:panic("indexed")
+positive(n:int)=n>0
+if c.partition([-1,2,0],positive)!=([2],[-1,0]):panic("partition")
+if m.clamp(10,1,3)!=3||m.gcd(12,-18)!=6||m.hypot(3.0,4.0)!=5.0:panic("math")
+if m.mean([2.0,3.0])? !=2.5||m.lerp(1.0,2.0,0.5)!=1.5:panic("statistics")
+if p.clean("a/b/../c")!="a/c"||p.clean("/../b")!="/b"||p.extension(".data")!="":panic("paths")
+if s.cut("🏁-car","-")!=("🏁","car",true)||s.collapse("a  b  ")!="a b":panic("strings")
+text="aé中🏁\0"
+if u.bytes(text)!=11||u.decode(u.encode(text))? !=text||u.from_points(u.points(text))? !=text:panic("UTF-8")
+bad:[[u8]]=[[128],[192,128],[224,128,128],[237,160,128],[244,144,128,128],[226,130],[240,145,65,66]]
+for seq in bad:
+ match u.decode(seq):
+  Ok(_):panic("invalid bytes accepted")
+  Err(_):print("rejected")
+f.save("sample.txt",text)?
+if f.text("sample.txt")? !=text:panic("file roundtrip")
+if (f.text("sample.txt\0extra")??"blocked")!="blocked":panic("NUL path")
+"#);
+    d.ok(&["check", "--library"]);
+    d.ok(&["run"]);
+}

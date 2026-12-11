@@ -349,6 +349,10 @@ impl Project {
 
 fn insert_std(files: &mut ProjectSources) {
     for (name, text) in [
+        ("collections", include_str!("../std/collections.th")),
+        ("strings", include_str!("../std/strings.th")),
+        ("unicode", include_str!("../std/unicode.th")),
+        ("math", include_str!("../std/math.th")),
         ("files", include_str!("../std/files.th")),
         ("path", include_str!("../std/path.th")),
         ("json", include_str!("../std/json.th")),
