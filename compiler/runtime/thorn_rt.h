@@ -853,9 +853,9 @@ static inline void str_reserve(Str *sb, int64_t extra) {
 /* Out of line: inlined, it changed register allocation in hot loops that only end with output
    (Life 9.7 -> 11.9 ms). */
 #ifdef THORN_RT_DECL
-RT_FN __attribute__((noinline)) void sb_add(Str *sb, const char *p, int64_t n);
-#else
-RT_FN __attribute__((noinline)) void sb_add(Str *sb, const char *p, int64_t n) {
+#endif
+/* static in every mode: small, and called per character or piece, so worth inlining */
+static __attribute__((noinline)) void sb_add(Str *sb, const char *p, int64_t n) {
     if (n == 0) return;
     str_reserve(sb, n);
     Str s = *sb;
@@ -865,7 +865,6 @@ RT_FN __attribute__((noinline)) void sb_add(Str *sb, const char *p, int64_t n) {
     s->hash = 0;
     s->ascii = -1;
 }
-#endif
 static inline void sb_addc(Str *sb, char c) { sb_add(sb, &c, 1); }
 static inline void sb_adds(Str *sb, const char *z) { sb_add(sb, z, (int64_t)strlen(z)); }
 static inline void sb_addstr(Str *sb, Str s) { sb_add(sb, str_ptr(s), str_bytes(s)); }
@@ -1663,7 +1662,6 @@ RT_FN RtStrs str_split_sep(Str s, Str sep, int line);
 RT_FN RtStrs str_lines(Str s);
 RT_FN RtStrs str_words(Str s);
 RT_FN RtStrs str_chars(Str s);
-RT_FN int64_t rt_ord(Str s, int line);
 #else
 RT_FN RtStrs str_split_ws(Str s) {
     RtStrs v = {0};
@@ -1706,7 +1704,9 @@ RT_FN RtStrs str_chars(Str s) {
     return v;
 }
 
-RT_FN int64_t rt_ord(Str s, int line) {
+#endif
+/* static in every mode: small, and called per character or piece, so worth inlining */
+static int64_t rt_ord(Str s, int line) {
     if (s && s->len == 1 && (unsigned char)s->data[0] < 0x80) return (unsigned char)s->data[0];
     if (str_len(s) != 1) rt_panic(line, "ord() needs a string of length 1, got length %lld", (long long)str_len(s));
     const unsigned char *p = (const unsigned char *)s->data;
@@ -1716,7 +1716,6 @@ RT_FN int64_t rt_ord(Str s, int line) {
     for (int64_t i = 1; i < w && i < s->len; i++) cp = (cp << 6) | (p[i] & 0x3F);
     return cp;
 }
-#endif
 
 /* s[i] read only by a comparison, an `in "..."` test, a character test or ord(): an ASCII
    character stays a byte and makes no string. Any other character is the one-character string
@@ -1828,9 +1827,9 @@ static inline int64_t rt_ch_ord(RtCh a, int line) {
 }
 
 #ifdef THORN_RT_DECL
-RT_FN Str rt_chr(int64_t cp, int line);
-#else
-RT_FN Str rt_chr(int64_t cp, int line) {
+#endif
+/* static in every mode: small, and called per character or piece, so worth inlining */
+static Str rt_chr(int64_t cp, int line) {
     if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) rt_panic(line, "chr(%lld) is not a valid code point", (long long)cp);
     if (cp < 0x80) return str_char((unsigned char)cp);
     char b[4];
@@ -1853,7 +1852,6 @@ RT_FN Str rt_chr(int64_t cp, int line) {
     }
     return str_new(b, n);
 }
-#endif
 
 /* ------------------------------------------------------------------ function values (v1) */
 
