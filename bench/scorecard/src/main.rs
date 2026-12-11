@@ -11,6 +11,8 @@
 //! with `-O2 -std=c++17`, and `rustc -C opt-level=3`. Without `--thorn`, the Thorn build is this
 //! checkout's `target/release/thorn`, labelled `th`. `--thorn base=/other/thorn` adds another
 //! compiler, and flags after a comma go to its `thorn build` (`new=target/release/thorn,--v1`).
+//! `--exe-dir LABEL=DIR` adds executables built some other way, one per task named after it
+//! (`DIR/07-anagrams`), for experiments such as hand-edited generated C.
 //!
 //! Every build of a task runs once as a warmup, then once per round in a fresh random order.
 //! Each run reads `tests/3.in` as a file and writes its output to a file, which must match
@@ -39,6 +41,8 @@ struct Args {
     seed: u64,
     tasks: Vec<String>,
     thorns: Vec<ThornBuild>,
+    /// Prebuilt executables, one per task, named after the task: (label, directory).
+    prebuilt: Vec<(String, PathBuf)>,
     rust: bool,
     json: Option<PathBuf>,
     md: Option<PathBuf>,
@@ -55,7 +59,7 @@ struct ThornBuild {
 fn usage() -> ! {
     eprintln!(
         "usage: scorecard [--rounds N] [--seed N] [-t TASK]... [--thorn LABEL=PATH[,FLAG...]]...\n\
-         \x20                [--no-rust] [--json OUT] [--md OUT] [--max-busy PERCENT]"
+         \x20                [--exe-dir LABEL=DIR]... [--no-rust] [--json OUT] [--md OUT] [--max-busy PERCENT]"
     );
     std::process::exit(2)
 }
@@ -66,6 +70,7 @@ fn parse_args() -> Args {
         seed: 34501,
         tasks: Vec::new(),
         thorns: Vec::new(),
+        prebuilt: Vec::new(),
         rust: true,
         json: None,
         md: None,
@@ -88,6 +93,11 @@ fn parse_args() -> Args {
                     compiler,
                     flags: parts.map(String::from).collect(),
                 });
+            }
+            "--exe-dir" => {
+                let v = value();
+                let (label, dir) = v.split_once('=').unwrap_or_else(|| usage());
+                a.prebuilt.push((label.to_string(), PathBuf::from(dir)));
             }
             "--no-rust" => a.rust = false,
             "--json" => a.json = Some(PathBuf::from(value())),
@@ -466,10 +476,18 @@ fn real_main() -> Result<(), String> {
     result
 }
 
+/// The builds compared with C++: every Thorn compiler, then every prebuilt directory.
+fn compared(args: &Args) -> Vec<String> {
+    let mut v: Vec<String> = args.thorns.iter().map(|t| t.label.clone()).collect();
+    v.extend(args.prebuilt.iter().map(|(l, _)| l.clone()));
+    v
+}
+
 fn measure(args: &Args, tasks: &[Task], work: &Path) -> Result<(), String> {
     let cxx = cxx();
     // Builds: label -> how to make it from a task directory.
     let mut labels: Vec<String> = args.thorns.iter().map(|t| t.label.clone()).collect();
+    labels.extend(args.prebuilt.iter().map(|(l, _)| l.clone()));
     labels.push("cpp".into());
     if args.rust {
         labels.push("rs".into());
@@ -488,6 +506,13 @@ fn measure(args: &Args, tasks: &[Task], work: &Path) -> Result<(), String> {
                 .env("THORN_CACHE", &cache);
             checked(&mut cmd, &format!("{}/{}", task.name, t.label))?;
             exes.insert((i, t.label.clone()), exe);
+        }
+        for (label, dir) in &args.prebuilt {
+            let exe = dir.join(&task.name);
+            if !exe.is_file() {
+                return Err(format!("{}: no {}", task.name, exe.display()));
+            }
+            exes.insert((i, label.clone()), exe);
         }
         let exe = work.join(format!("{i}-cpp"));
         checked(
@@ -581,7 +606,12 @@ fn measure(args: &Args, tasks: &[Task], work: &Path) -> Result<(), String> {
         let cpp_t = stats(&wall("cpp")).median;
         let cpp_m = stats(&rss("cpp")).median;
         let mut line = format!("{:18}", task.name);
-        for t in &args.thorns {
+        for label in compared(args) {
+            let t = ThornBuild {
+                label: label.clone(),
+                compiler: PathBuf::new(),
+                flags: Vec::new(),
+            };
             let tw = stats(&wall(&t.label));
             let tm = stats(&rss(&t.label)).median;
             let faster = samples[&t.label]
@@ -674,7 +704,12 @@ fn measure(args: &Args, tasks: &[Task], work: &Path) -> Result<(), String> {
         floor as f64 / 1024.0
     );
     let mut sums = Vec::new();
-    for t in &args.thorns {
+    for label in compared(args) {
+        let t = ThornBuild {
+            label,
+            compiler: PathBuf::new(),
+            flags: Vec::new(),
+        };
         let (tr, mr, both, tok, mok) = &summary[&t.label];
         let s = format!(
             "{}: at or below C++ on both time and memory in {}/{} tasks ({}); time {}/{}, memory {}/{}; \
