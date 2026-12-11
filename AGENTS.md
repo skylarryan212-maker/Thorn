@@ -11,12 +11,12 @@ This is the handoff file for anyone who works on Thorn, AI agent or person. It c
 | 1. First working Thorn | Compiler, benchmark corpus, token and speed evidence | **Done**, merged 2026-12-09 |
 | 2. Can models write Thorn? | Measure tokens per correct finished task on held-out work | **Done in the revised Sol-only scope**, [report](bench/report/agent-eval.md) |
 | 3. Semantics v1 | Memory model, types, errors and modules for the whole roadmap | **Done behind `--v1`**, [decisions](docs/decisions/phase-3.md), [reviewed](docs/decisions/phase-3.md#review); a partial max-effort review left [open bugs](docs/decisions/phase-3.md#a-max-effort-review-stopped-early) |
-| 4. Compiler v1 | Optimizing middle end, backend choice, Rust-level speed | Planned, review checkpoint at the start |
+| 4. Compiler v1 | Optimizing middle end, backend choice, Rust-level speed | **In progress**: 12 of 22 tasks at or below C++ in time and peak memory ([report](bench/report/phase4-cpp-parity.md)); architecture review not yet held |
 | 5. Usable | Standard library in Thorn, C interop, build tool, formatter, language server | Planned |
 | 6. AI learnability at scale | The headline claim, measured on realistic multi-file work | Planned, with review checkpoint |
 | 7+. Domains | Servers, web, desktop, real time, GPU, embedded, operating systems; self-hosting | Planned |
 
-**Next phase:** [Phase 4](#phase-4-compiler-v1-speed), starting with its architecture review. First, as the review rules require, fix the bugs that the [max-effort review](docs/decisions/phase-3.md#a-max-effort-review-stopped-early) left open. The [#21 follow-up checklist](docs/decisions/phase-3-followup-review.md) records what was subsequently checked on the #22 base and the limits of that evidence. Making v1 the default is the owner's call. The [long-session study](https://github.com/skylarryan212-maker/Thorn/issues/12) is planned separately and is not a prerequisite.
+**Next phase:** [Phase 4](#phase-4-compiler-v1-speed), starting with its architecture review. Optimization inside the existing C backend went ahead of the review, toward the owner's working milestone: at or below C++ in both time and peak memory on 12 of the 22 tasks, with the benchmark programs unchanged. It [is reached](bench/report/phase4-cpp-parity.md) on `phase-4/cpp-parity`. First, as the review rules require, fix the bugs that the [max-effort review](docs/decisions/phase-3.md#a-max-effort-review-stopped-early) left open. The [#21 follow-up checklist](docs/decisions/phase-3-followup-review.md) records what was subsequently checked on the #22 base and the limits of that evidence. Making v1 the default is the owner's call. The [long-session study](https://github.com/skylarryan212-maker/Thorn/issues/12) is planned separately and is not a prerequisite.
 
 The first plan agreed with the owner had seven phases: 0 Measure, 1 Syntax, 2 Semantics, 3 Compiler v0, 4 Usable, 5 AI test, 6+ Domains. Phase 1 delivered the first two, plus first versions of the semantics and the compiler, so the rest were renumbered as above. The short-task AI test moved forward to establish a baseline before the language grew.
 
@@ -120,6 +120,7 @@ compiler/              the thorn compiler: Rust, no dependencies
   src/check.rs         type inference and monomorphization (check_builtins.rs, types.rs)
   src/tir.rs           typed IR handed to the backend
   src/codegen/         C emission; templates.rs holds the per-type list, map and set code
+                       guarded.rs versions proven numeric list loops; narrow.rs keeps int tables 32-bit
   src/format.rs        format specs such as {x:.2f}; diag.rs renders diagnostics
   src/driver.rs        finds a C compiler (THORN_CC, clang, gcc, cc, Zig) and caches builds
   runtime/thorn_rt.h   C runtime: strings, checked math, panics, debug allocator
@@ -133,6 +134,7 @@ bench/                 benchmark corpus and tools
   compare.py           times another compiler against this one, v0 against v1, and reference-count variants
   run.py               build, check and time solutions; derive outputs by consensus
   measure.py           paired, randomized timing; summarize_timings.py renders it
+  scorecard/           Rust tool: run time and peak memory of every task against C++ and Rust
   tokens/              tokenizer registry, counter, report generator, syntax probe
   report/              published evidence: tokens, timings, Jelly outcomes
   gen_inputs.py        deterministic test inputs
@@ -172,6 +174,7 @@ A v0 program either means the same under `--v1` or fails to compile with the fix
 
 - The checker runs soft passes, which defer anything not yet known, then a hard pass that reports errors.
 - The C backend specializes every operation for its concrete types. Values are reference counted; temporaries belong to scope frames and are released when their scope ends.
+- Release builds take blocks of up to 512 bytes from free lists per 16-byte size class (`runtime/thorn_rt.h`). ASan and MSan builds, `-DTHORN_PLAIN_MALLOC` and the debug allocator use malloc for every block, so a golden run under UBSan alone is the sanitizer run that covers the free lists.
 - `thorn run` caches builds by a hash of the generated C, the options and the C compiler.
 - With `--v1`, the modules pass loads every file the program uses, prefixes each module's names and merges the files, so the checker and backend still see one program. Runtime errors map line numbers back to each file.
 
@@ -220,7 +223,7 @@ A v0 program either means the same under `--v1` or fails to compile with the fix
   - v1 programs were 4.4% (Haiku) and 5.2% (Sonnet) shorter, almost all of it on the one task whose errors pass through every level. Without that task, they were 3.3% longer and 1.3% shorter.
   - Reading the larger spec raised Sonnet's tokens per correct program by 18.8%. Haiku's rose 19.7%, mostly because it solved one task fewer.
   - The answers rarely used `&` or fixed-width numbers and never used function types, so the pilot says little about how well models learn those.
-- **Not measured:** memory use and compile time. Claude's tokenizer was measured through Claude Code subagent usage in the [Phase 3 pilot](bench/report/phase3-pilot.md#claudes-tokenizer): Thorn uses 41.8% fewer tokens than Python and 62.0% fewer than Rust.
+- **Not measured:** compile time. Peak memory is measured by [bench/scorecard](bench/scorecard/src/main.rs) since Phase 4. Claude's tokenizer was measured through Claude Code subagent usage in the [Phase 3 pilot](bench/report/phase3-pilot.md#claudes-tokenizer): Thorn uses 41.8% fewer tokens than Python and 62.0% fewer than Rust.
 - Hosted CI status is visible on pull requests; see [the workflow](.github/workflows/ci.yml).
 - **Missing from the language** (v1 adds modules, recoverable errors and fixed-width numbers behind `--v1`):
   - interfaces for generic code
@@ -232,7 +235,8 @@ A v0 program either means the same under `--v1` or fails to compile with the fix
   - The `&` rule for top-level variables, type inference across modules and the checking of generic functions all need the whole program. Functions that nothing calls are not checked. Separate compilation must revisit all of this.
   - Changing a loop variable or a `match` binding changes only a copy, and nothing warns yet.
   - Deep recursion ends the program with a signal instead of a panic message.
-- **Performance:** read-only parameters are borrowed and `x=f(..x..)` hands the value over, but locals, loop variables and temporaries still count references, and nothing removes copy-on-write checks (no elision or uniqueness analysis). There is no optimizing IR between the typed IR and C. Two v1 features cost time ([phase3-runtime.md](bench/report/phase3-runtime.md)):
+- **Speed against C++ and Rust** ([Phase 4 report](bench/report/phase4-cpp-parity.md)): over the 22 tasks, 1.21× C++'s time and 0.62× its peak memory (geometric means), and 1.45× Rust's time. Ten tasks are still behind C++ in time or memory; the report gives the cause in each.
+- **Performance:** read-only parameters are borrowed and `x=f(..x..)` hands the value over, but locals, loop variables and temporaries still count references, and nothing removes copy-on-write checks outside loops that the guarded-loop proof accepts (no elision or uniqueness analysis). There is no optimizing IR between the typed IR and C. Two v1 features cost time ([phase3-runtime.md](bench/report/phase3-runtime.md)):
   - Calls through function values cannot be inlined: 1.42 times as long as a branch on independent calls.
   - Results passed up through real calls take 1.20 times as long as v0's sentinel values. Half of that is a stack-protector check, which zeroing the result temporaries brings in.
 
@@ -290,7 +294,7 @@ Hold the **review checkpoint** before spec v1 is merged.
 
 ### Phase 4: Compiler v1, speed
 
-**Goal.** Match the speed of C++ and Rust on the benchmark set when the algorithms are the same, with competitive memory use and no loss of safety. The proposed target is a geometric mean of at least 0.9× the faster of the two.
+**Goal.** Match the speed of C++ and Rust on the benchmark set when the algorithms are the same, with competitive memory use and no loss of safety. The proposed target is a geometric mean of at least 0.9× the faster of the two. The owner's working milestone, at or below C++ in both time and peak memory on 12 of the 22 tasks, is [reached](bench/report/phase4-cpp-parity.md); against the target above, the branch runs at 0.64×.
 
 - [ ] **Architecture review first** (review checkpoint), covering:
   - an optimizing middle-level IR between the typed IR and the backends (control-flow graph, SSA)
@@ -298,10 +302,10 @@ Hold the **review checkpoint** before spec v1 is merged.
   - fast debug builds, incremental and parallel compilation, and programs of several files
   - separate compilation, which must settle what Phase 3 left whole-program ([deferred](docs/decisions/phase-3.md#deferred-and-to-which-phase))
 - [ ] **Measure more.**
-  - Add peak memory and compile time to `bench/measure.py`.
+  - Add peak memory and compile time to `bench/measure.py`. Peak memory is measured by [bench/scorecard](bench/scorecard/src/main.rs) instead: `measure.py` starts its children with vfork, so their peak would include Python's pages. Compile time is still open.
   - Add matched-algorithm variants where solutions differ, such as 11-spiral.
   - Profile every slow task before optimizing it.
-- [ ] **Optimize, guided by the profiles.** Candidates:
+- [ ] **Optimize, guided by the profiles.** A first pass inside the C backend is [done](bench/report/phase4-cpp-parity.md#what-changed): size classes for small blocks, string pieces without lists, streamed stdin, narrow int tables, guarded loops (bounds checks removed from proven loops) and fast paths for characters. Candidates:
   - reference-count elision and in-place reuse, as in Koka's Perceus
   - uniqueness inference to drop copy-on-write checks
   - bounds-check elimination and inlining
@@ -309,7 +313,7 @@ Hold the **review checkpoint** before spec v1 is merged.
   - zeroing only the temporaries that need it, without taking their address (Phase 3's `results_deep`)
 
   Phase 1 suspects: character-by-character string work (05, 09), word splitting and maps (13, 15), and the heap of tuples in Dijkstra (20).
-- [ ] **Report** speed, memory and compile time against the Phase 1 numbers, on one idle machine.
+- [ ] **Report** speed, memory and compile time against the Phase 1 numbers, on one idle machine. Speed and memory against main, C++ and Rust on one machine: [phase4-cpp-parity.md](bench/report/phase4-cpp-parity.md). The Phase 1 timings came from another machine, so they are not compared; compile time is open.
 
 ### Phase 5: Usable for real software
 
@@ -361,10 +365,14 @@ cargo run --release -- run --v1 prog.th            # Thorn v1
 cargo fmt --all && cargo clippy --all-targets -- -D warnings && cargo test --workspace
 THORN_CC="gcc -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all" ASAN_OPTIONS=detect_leaks=0 \
   cargo test --release --test golden               # the golden suite under ASan and UBSan; clang takes the same flags
+THORN_CC="gcc -fsanitize=undefined,float-cast-overflow -fno-sanitize-recover=all" \
+  cargo test --release --test golden               # UBSan alone, which keeps the size-class allocator
 
 # Benchmarks, in a Python virtual environment:
 python -m pip install -r bench/requirements.txt
 python bench/prepare_large.py                      # download and verify the large fixtures
+cargo build --release -p thorn-scorecard           # then, on an idle machine:
+nice -n 10 taskset -c 4 target/release/scorecard --rounds 15 --json bench/.work/scorecard.json   # time and peak memory against C++ and Rust
 python bench/run.py check -l th --large            # Thorn against every fixture
 python bench/test_harness.py
 python bench/tokens/report.py --check              # the token report still matches the sources
