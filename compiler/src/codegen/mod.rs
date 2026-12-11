@@ -244,6 +244,14 @@ fn appended_strings(f: &TFn, t: &TypeTable) -> HashSet<LocalId> {
     out
 }
 
+/// A one-byte string literal, as a C `char` expression: a separator the byte splitters take.
+fn byte_literal(e: &TExpr) -> Option<String> {
+    match &e.kind {
+        TExprKind::Str(s) if s.len() == 1 => Some(format!("(char){}", s.as_bytes()[0])),
+        _ => None,
+    }
+}
+
 fn string_pieces(e: &TExpr) -> Option<(&'static str, &TExpr, Option<&TExpr>)> {
     let TExprKind::Builtin(b, a) = &e.kind else {
         return None;
@@ -330,6 +338,9 @@ struct Fx<'f> {
     /// `print(xs.join(sep))`: the arguments of that `join` call, which prints its pieces instead
     /// of building the string.
     print_join: Option<usize>,
+    /// Keys of the place being walked that are plain locals may be read where they are, without
+    /// a held copy: nothing evaluated before the place is used can change a variable.
+    borrow_keys: bool,
 }
 
 impl<'a> Gen<'a> {
@@ -1284,6 +1295,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             char_locals: char_locals(f),
             top_k: None,
             print_join: None,
+            borrow_keys: false,
         };
         for (i, (_, ty)) in f.locals.iter().enumerate() {
             let i = i as LocalId;
@@ -1497,13 +1509,22 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         }
         let line = self.line(value.span);
         fx.frames.push(vec![]);
-        // Held, so that writing a piece into a target cannot change the string being split.
+        // Held, so that writing a piece into a target cannot change the string being split. A
+        // local that is no target needs no hold: a piece is written into a target's buffer only
+        // when nothing else holds it, so never into the string the local holds.
         let sv = self.expr(fx, src);
-        let sv = self.hold(fx, sv, Ty::STR);
-        let sepv = sep.map(|e| {
-            let v = self.expr(fx, e);
-            self.hold(fx, v, Ty::STR).c
-        });
+        let sv = match src.kind {
+            TExprKind::Local(l) if !targets.contains(&l) => sv,
+            _ => self.hold(fx, sv, Ty::STR),
+        };
+        let byte = sep.and_then(byte_literal);
+        let sepv = match (sep, &byte) {
+            (Some(e), None) => {
+                let v = self.expr(fx, e);
+                Some(self.hold(fx, v, Ty::STR).c)
+            }
+            _ => None,
+        };
         if let Some(sp) = &sepv {
             fx.line(&format!(
                 "if (str_bytes({sp}) == 0) rt_panic({line}, \"split separator is empty\");"
@@ -1513,12 +1534,17 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         fx.line(&format!("{pos} = 0;"));
         let calls: Vec<String> = targets
             .iter()
-            .map(|t| match &sepv {
-                None => format!("str_next_ws_into({}, &{pos}, &{})", sv.c, fx.lv(*t)),
-                Some(sp) => format!("str_next_sep_into({}, {sp}, &{pos}, &{})", sv.c, fx.lv(*t)),
+            .map(|t| match (&sepv, &byte) {
+                (_, Some(c)) => {
+                    format!("str_next_byte_into({}, {c}, &{pos}, &{})", sv.c, fx.lv(*t))
+                }
+                (None, None) => format!("str_next_ws_into({}, &{pos}, &{})", sv.c, fx.lv(*t)),
+                (Some(sp), None) => {
+                    format!("str_next_sep_into({}, {sp}, &{pos}, &{})", sv.c, fx.lv(*t))
+                }
             })
             .collect();
-        let more = match &sepv {
+        let more = match sep {
             None => format!("str_more_ws({}, {pos})", sv.c),
             Some(_) => format!("{pos} >= 0"),
         };
@@ -1679,7 +1705,9 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         fx.moving = None;
         // place_ptr evaluates every key in order. Keep v in its frame until all keys have
         // completed: an error or loop exit in a key still has to clean it up.
+        fx.borrow_keys = !place_mutates(place);
         let p = self.place_ptr(fx, place);
+        fx.borrow_keys = false;
         self.store_at(fx, &p, v, place.ty);
     }
 
@@ -1887,7 +1915,9 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         // A map slot is created by a write, not by reading its default. The RHS can
         // observe the map, or leave before the write (e.g. a recovery that continues).
         let defer_write = contains_mutation(value) || (!is_pure(value) && self.has_map_slot(place));
+        fx.borrow_keys = !place_mutates(place) && !contains_mutation(value);
         let (pp, read) = self.place_access(fx, place, defer_write);
+        fx.borrow_keys = false;
         let old = read.map(|v| self.hold(fx, Val::b(v), place.ty));
         let p = match &old {
             Some(v) => format!("(&{})", v.c),
@@ -2007,7 +2037,10 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                     fx.line(&format!("(void)({prior});"));
                 }
                 let value = if read { value } else { None };
-                let i = self.owned_tmp(fx, idx);
+                let i = match idx.kind {
+                    TExprKind::Local(_) if fx.borrow_keys => self.expr(fx, idx).c,
+                    _ => self.owned_tmp(fx, idx),
+                };
                 if let TPlaceKind::Local(id) = base.kind {
                     if fx.guarded_list == Some(id) {
                         let list = fx.lv(id);
@@ -2131,7 +2164,13 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 };
                 if let Some(p) = proof {
                     let list = fx.lv(p.local);
-                    fx.line(&format!("/* guarded list loop */ if ({list} && {list}->rc == 1 && {list}->len >= INT64_C({})) {{",p.length));
+                    // Run-time bounds: every value of the counter is in [start, end), within the list.
+                    let dynamic = if p.dynamic {
+                        format!(" && {st} > 0 && {i} >= 0 && {hi} <= {list}->len")
+                    } else {
+                        String::new()
+                    };
+                    fx.line(&format!("/* guarded list loop */ if ({list} && {list}->rc == 1 && {list}->len >= INT64_C({}){dynamic}) {{",p.length));
                     fx.indent += 1;
                     fx.versioned = true;
                     fx.guarded_list = Some(p.local);
@@ -3518,6 +3557,22 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         Some(Val::b(t))
     }
 
+    /// A tuple literal whose parts are borrowed, in a plain temporary: evaluated here, in order,
+    /// and valid until the parts' own temporaries are released at the end of the scope.
+    fn borrowed_tuple(&mut self, fx: &mut Fx<'a>, e: &'a TExpr) -> Val {
+        let TExprKind::Tuple(items) = &e.kind else {
+            unreachable!("a tuple literal")
+        };
+        let parts: Vec<String> = self.operands(fx, items).into_iter().map(|v| v.c).collect();
+        let t = fx.tmp_plain(self.cty(e.ty));
+        fx.line(&format!(
+            "{t} = (({}){{{}}});",
+            self.cty(e.ty),
+            parts.join(", ")
+        ));
+        Val::b(t)
+    }
+
     fn binary(
         &mut self,
         fx: &mut Fx<'a>,
@@ -3535,6 +3590,30 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         }
         let unsigned_shift =
             matches!(op, Shl | Shr | WShl) && self.kind(b.ty) == TyKind::Num(Num::U64);
+        // A tuple built only to be compared (`(-v,n)<best`) borrows its parts: it is read once and
+        // dropped, so its strings and lists need no counts. The left one only when the right
+        // operand cannot change a variable the borrowed parts come from.
+        let compared = matches!(op, Eq | Ne | Lt | Gt | Le | Ge);
+        let borrowed = |e: &TExpr| compared && matches!(e.kind, TExprKind::Tuple(_));
+        if borrowed(a) && !contains_mutation(b) || borrowed(b) {
+            let x = if borrowed(a) && !contains_mutation(b) {
+                self.borrowed_tuple(fx, a)
+            } else {
+                let v = self.operand_before(fx, a, std::slice::from_ref(b));
+                self.stable(fx, v, a.ty)
+            };
+            let y = if borrowed(b) {
+                self.borrowed_tuple(fx, b)
+            } else {
+                self.expr(fx, b)
+            };
+            let ak = self.key(a.ty);
+            return Val::b(match op {
+                Eq => format!("eq_{ak}({}, {})", x.c, y.c),
+                Ne => format!("(!eq_{ak}({}, {}))", x.c, y.c),
+                _ => format!("(cmp_{ak}({}, {}) {} 0)", x.c, y.c, op.symbol()),
+            });
+        }
         let x = self.operand_before(fx, a, std::slice::from_ref(b));
         // The generated unsigned-count check can trap: evaluate a deferred left operand first.
         let x = if unsigned_shift {
@@ -3926,6 +4005,13 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         line: usize,
     ) -> Seq {
         let src = self.owned_tmp(fx, s);
+        if let Some(c) = sep.and_then(byte_literal) {
+            return Seq::Pieces {
+                kind: "byte",
+                src,
+                sep: Some(c),
+            };
+        }
         let sep = sep.map(|x| {
             let v = self.owned_tmp(fx, x);
             fx.line(&format!(
@@ -4676,7 +4762,10 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 Val::b("")
             }
             B::Split => owned!(format!("pieces_ws_{rk}({})", a[0])),
-            B::SplitSep => owned!(format!("pieces_sep_{rk}({}, {}, {line})", a[0], a[1])),
+            B::SplitSep => match byte_literal(&args[1]) {
+                Some(c) => owned!(format!("pieces_byte_{rk}({}, {c})", a[0])),
+                None => owned!(format!("pieces_sep_{rk}({}, {}, {line})", a[0], a[1])),
+            },
             B::Lines => owned!(format!("pieces_line_{rk}({})", a[0])),
             B::Words => owned!(format!("pieces_word_{rk}({})", a[0])),
             B::Chars => owned!(format!("pieces_char_{rk}({})", a[0])),
@@ -4766,7 +4855,9 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         line: usize,
     ) -> Val {
         use Builtin as B;
+        fx.borrow_keys = !place_mutates(place) && !args.iter().any(contains_mutation);
         let p = self.place_ptr(fx, place);
+        fx.borrow_keys = false;
         if indexed_place(place) && args.iter().any(|arg| !is_pure(arg)) {
             // Resolve the receiver before its arguments (including its bounds checks), but do
             // not keep a pointer to a container slot across a call that could move that slot.
@@ -4933,6 +5024,15 @@ fn c_escape(s: &str) -> String {
         }
     }
     out
+}
+
+/// Whether evaluating a place's subscripts can change a variable.
+fn place_mutates(p: &TPlace) -> bool {
+    match &p.kind {
+        TPlaceKind::Index(base, i) => contains_mutation(i) || place_mutates(base),
+        TPlaceKind::Field(base, _) => place_mutates(base),
+        TPlaceKind::Local(_) | TPlaceKind::Global(_) => false,
+    }
 }
 
 fn indexed_place(p: &TPlace) -> bool {

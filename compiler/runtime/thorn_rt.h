@@ -1419,6 +1419,34 @@ static inline bool str_more_ws(Str s, int64_t pos) {
     while (pos < n && rt_isspace((unsigned char)p[pos])) pos++;
     return pos < n;
 }
+/* `split(sep)` with a one-byte separator known when compiling: the pieces str_next_sep and
+   str_next_sep_into give, with the search inlined on a constant byte and no separator string. */
+static inline bool str_next_byte(Str s, char c, int64_t *pos, Str *out) {
+    int64_t i = *pos;
+    if (i < 0) return false;
+    int64_t n = str_bytes(s), j = i < n ? rt_find_byte(str_ptr(s), i, n, c) : -1;
+    if (j >= 0) {
+        *out = rt_piece(s, s->data + i, j - i);
+        *pos = j + 1;
+    } else {
+        *out = s ? rt_piece(s, s->data + i, s->len - i) : NULL;
+        *pos = -1;
+    }
+    return true;
+}
+static inline bool str_next_byte_into(Str s, char c, int64_t *pos, Str *out) {
+    int64_t i = *pos;
+    if (i < 0) return false;
+    int64_t n = str_bytes(s), j = i < n ? rt_find_byte(str_ptr(s), i, n, c) : -1;
+    if (j >= 0) {
+        rt_piece_into(out, s, i, j - i);
+        *pos = j + 1;
+    } else {
+        rt_piece_into(out, s, i, n - i);
+        *pos = -1;
+    }
+    return true;
+}
 static inline bool str_next_sep_into(Str s, Str sep, int64_t *pos, Str *out) {
     int64_t i = *pos;
     if (i < 0) return false;

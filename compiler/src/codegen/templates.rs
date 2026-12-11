@@ -121,8 +121,15 @@ static $L repeat_$K($L a, int64_t k, int line) {
     if (k <= 0 || !n) return NULL;
     if (__builtin_mul_overflow(n, k, &t)) rt_panic(line, \"list repetition is too large\");
     $L r = alloc_$K(t);
-    for (int64_t j = 0; j < k; j++)
-        for (int64_t i = 0; i < n; i++) r->data[j * n + i] = retain_$EK(a->data[i]);
+    if (n == 1) {
+        /* `[x]*k`: the value is read once, so for plain values the fill is a memset or a vector
+           loop (a store into r could otherwise change a, as far as the C compiler knows) */
+        $E v = a->data[0];
+        for (int64_t j = 0; j < t; j++) r->data[j] = retain_$EK(v);
+    } else {
+        for (int64_t j = 0; j < k; j++)
+            for (int64_t i = 0; i < n; i++) r->data[j * n + i] = retain_$EK(a->data[i]);
+    }
     r->len = t;
     return r;
 }
@@ -309,6 +316,7 @@ pub const LIST_PIECES_PROTOS: &str = "\
 static $L pieces_fit_$K($L r);
 static $L pieces_ws_$K(Str s);
 static $L pieces_sep_$K(Str s, Str sep, int line);
+static $L pieces_byte_$K(Str s, char c);
 static $L pieces_line_$K(Str s);
 static $L pieces_word_$K(Str s);
 static $L pieces_char_$K(Str s);
@@ -341,6 +349,13 @@ static $L pieces_sep_$K(Str s, Str sep, int line) {
     int64_t i = 0;
     Str x;
     while (str_next_sep(s, sep, &i, &x)) push_$K(&r, x);
+    return pieces_fit_$K(r);
+}
+static $L pieces_byte_$K(Str s, char c) {
+    $L r = NULL;
+    int64_t i = 0;
+    Str x;
+    while (str_next_byte(s, c, &i, &x)) push_$K(&r, x);
     return pieces_fit_$K(r);
 }
 static $L pieces_line_$K(Str s) {
