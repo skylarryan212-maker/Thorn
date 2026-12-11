@@ -579,7 +579,10 @@ static Str str_at_e(Str s, int64_t i, int line, Str *err) {
     int64_t off = str_offset(s, j);
     return str_new(s->data + off, utf8_bounded_width((unsigned char)s->data[off], s->len - off));
 }
-static inline Str str_at(Str s, int64_t i, int line) { return str_at_e(s, i, line, NULL); }
+static inline Str str_at(Str s, int64_t i, int line) {
+    if (s && s->ascii == 1) return str_char((unsigned char)s->data[rt_index(i, s->len, line)]);
+    return str_at_e(s, i, line, NULL);
+}
 
 static inline void slice_bounds(int64_t n, bool has_lo, int64_t lo, bool has_hi, int64_t hi, int64_t *a, int64_t *b) {
     lo = has_lo ? (lo < 0 ? lo + n : lo) : 0;
@@ -618,10 +621,23 @@ static inline uint64_t hash_str(Str s) {
     return s->hash;
 }
 
+/* The first `c` in h[from..n), or -1. A short range is scanned inline: a call to memchr costs
+   more than the scan for the few bytes of a typical `c in "([{"`. */
+static inline int64_t rt_find_byte(const char *h, int64_t from, int64_t n, char c) {
+    if (n - from <= 32) {
+        for (int64_t i = from; i < n; i++)
+            if (h[i] == c) return i;
+        return -1;
+    }
+    const char *p = (const char *)memchr(h + from, c, (size_t)(n - from));
+    return p ? p - h : -1;
+}
+
 static int64_t str_find_bytes(Str hay, Str needle, int64_t from) {
     int64_t n = str_bytes(hay), m = str_bytes(needle);
     if (m == 0) return from <= n ? from : -1;
     const char *h = str_ptr(hay), *nd = str_ptr(needle);
+    if (m == 1) return from < n ? rt_find_byte(h, from, n, nd[0]) : -1;
     for (int64_t i = from; i + m <= n; i++) {
         const char *p = memchr(h + i, nd[0], (size_t)(n - m - i + 1));
         if (!p) return -1;
@@ -631,7 +647,22 @@ static int64_t str_find_bytes(Str hay, Str needle, int64_t from) {
     return -1;
 }
 
-static inline bool str_contains(Str hay, Str needle) { return str_find_bytes(hay, needle, 0) >= 0; }
+static inline bool str_contains(Str hay, Str needle) {
+    if (needle && needle->len == 1) return rt_find_byte(str_ptr(hay), 0, str_bytes(hay), needle->data[0]) >= 0;
+    return str_find_bytes(hay, needle, 0) >= 0;
+}
+
+/* `x in "..."` with a literal: a one-byte needle is compared with the literal's bytes, which the C
+   compiler sees as constants. Anything else is an ordinary substring search. */
+static inline bool rt_in_lit(Str needle, Str hay, const char *lit, int64_t n) {
+    if (needle && needle->len == 1) {
+        char c = needle->data[0];
+        for (int64_t i = 0; i < n; i++)
+            if (lit[i] == c) return true;
+        return false;
+    }
+    return str_contains(hay, needle);
+}
 
 /* index in code points, or -1 */
 static int64_t str_find(Str hay, Str needle) {
@@ -671,10 +702,34 @@ static Str str_repeat(Str s, int64_t k, int line) {
     if (k <= 0 || !s) return NULL;
     int64_t total;
     if (__builtin_mul_overflow(str_bytes(s), k, &total)) rt_panic(line, "string repetition is too large");
-    Str r = NULL;
-    str_reserve(&r, total);
-    for (int64_t i = 0; i < k; i++) sb_addstr(&r, s);
+    Str r = str_alloc(total);
+    int64_t n = s->len;
+    for (int64_t i = 0; i < k; i++) memcpy(r->data + i * n, s->data, (size_t)n);
+    r->data[total] = 0;
+    r->len = total;
+    r->ascii = s->ascii;
     return r;
+}
+
+/* s += t*k without making t*k. */
+static void str_append_repeat(Str *s, Str t, int64_t k, int line) {
+    if (k <= 0 || !t) return;
+    int64_t total;
+    if (__builtin_mul_overflow(str_bytes(t), k, &total)) rt_panic(line, "string repetition is too large");
+    if (RT_UNLIKELY(t == *s)) {
+        Str r = str_repeat(t, k, line);
+        str_append(s, r);
+        release_str(r);
+        return;
+    }
+    str_reserve(s, total);
+    Str d = *s;
+    int64_t n = t->len;
+    for (int64_t i = 0; i < k; i++) memcpy(d->data + d->len + i * n, t->data, (size_t)n);
+    d->len += total;
+    d->data[d->len] = 0;
+    d->hash = 0;
+    d->ascii = -1;
 }
 
 static inline bool rt_isspace(unsigned char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
@@ -691,12 +746,20 @@ static Str str_trim(Str s) {
 static Str str_case(Str s, bool upper) {
     int64_t n = str_bytes(s);
     if (!n) return NULL;
-    Str r = str_new(s->data, n);
-    for (int64_t i = 0; i < n; i++) {
-        char c = r->data[i];
-        if (upper && c >= 'a' && c <= 'z') r->data[i] = (char)(c - 32);
-        if (!upper && c >= 'A' && c <= 'Z') r->data[i] = (char)(c + 32);
+    /* Only ASCII letters change. A string with none to change is shared, not copied. */
+    const unsigned char from = upper ? 'a' : 'A';
+    const unsigned char *p = (const unsigned char *)s->data;
+    int64_t i = 0;
+    while (i < n && (unsigned char)(p[i] - from) >= 26) i++;
+    if (i == n) return retain_str(s);
+    Str r = str_alloc(n);
+    memcpy(r->data, p, (size_t)i);
+    for (; i < n; i++) {
+        unsigned char c = p[i];
+        r->data[i] = (char)(c ^ ((unsigned char)(c - from) < 26 ? 32 : 0));
     }
+    r->data[n] = 0;
+    r->len = n;
     r->ascii = s->ascii;
     return r;
 }
@@ -726,21 +789,40 @@ static Str str_rev(Str s) {
 }
 
 typedef bool (*rt_charpred)(unsigned char);
-static bool rt_is_digit(unsigned char c) { return c >= '0' && c <= '9'; }
-static bool rt_is_alpha(unsigned char c) { return (c | 32) >= 'a' && (c | 32) <= 'z'; }
-static bool rt_is_alnum(unsigned char c) { return rt_is_digit(c) || rt_is_alpha(c); }
-static bool rt_is_space(unsigned char c) { return rt_isspace(c); }
-static bool rt_is_upper(unsigned char c) { return c >= 'A' && c <= 'Z'; }
-static bool rt_is_lower(unsigned char c) { return c >= 'a' && c <= 'z'; }
-static bool str_all(Str s, rt_charpred f) {
+static inline bool rt_is_digit(unsigned char c) { return c >= '0' && c <= '9'; }
+static inline bool rt_is_alpha(unsigned char c) { return (c | 32) >= 'a' && (c | 32) <= 'z'; }
+static inline bool rt_is_alnum(unsigned char c) { return rt_is_digit(c) || rt_is_alpha(c); }
+static inline bool rt_is_space(unsigned char c) { return rt_isspace(c); }
+static inline bool rt_is_upper(unsigned char c) { return c >= 'A' && c <= 'Z'; }
+static inline bool rt_is_lower(unsigned char c) { return c >= 'a' && c <= 'z'; }
+static inline bool str_all(Str s, rt_charpred f) {
     int64_t n = str_bytes(s);
     if (!n) return false;
     for (int64_t i = 0; i < n; i++)
         if (!f((unsigned char)s->data[i])) return false;
     return true;
 }
+/* `isdigit` and friends: true for a non-empty string of such characters. Spelled out per test so
+   the test is inlined; a one-character string (from `chars` or indexing) is the common case. */
+#define RT_ALL_CHARS(name, pred)                                          \
+    static inline bool name(Str s) {                                      \
+        int64_t n = str_bytes(s);                                         \
+        if (n == 1) return pred((unsigned char)s->data[0]);              \
+        if (!n) return false;                                             \
+        for (int64_t i = 0; i < n; i++)                                   \
+            if (!pred((unsigned char)s->data[i])) return false;          \
+        return true;                                                      \
+    }
+RT_ALL_CHARS(str_isdigit, rt_is_digit)
+RT_ALL_CHARS(str_isalpha, rt_is_alpha)
+RT_ALL_CHARS(str_isalnum, rt_is_alnum)
+RT_ALL_CHARS(str_isspace, rt_is_space)
 /* Python semantics: isupper/islower need at least one cased character and no opposite case. */
-static bool str_cased(Str s, bool upper) {
+static inline bool str_cased(Str s, bool upper) {
+    if (s && s->len == 1) {
+        unsigned char c = (unsigned char)s->data[0];
+        return upper ? rt_is_upper(c) : rt_is_lower(c);
+    }
     bool any = false;
     for (int64_t i = 0; i < str_bytes(s); i++) {
         unsigned char c = (unsigned char)s->data[i];
@@ -877,6 +959,7 @@ static RtStrs str_chars(Str s) {
 }
 
 static int64_t rt_ord(Str s, int line) {
+    if (s && s->len == 1 && (unsigned char)s->data[0] < 0x80) return (unsigned char)s->data[0];
     if (str_len(s) != 1) rt_panic(line, "ord() needs a string of length 1, got length %lld", (long long)str_len(s));
     const unsigned char *p = (const unsigned char *)s->data;
     int64_t w = utf8_width(p[0]);
