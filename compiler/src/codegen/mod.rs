@@ -123,6 +123,54 @@ fn stream_source(list: &TExpr) -> Option<(&'static str, i64)> {
     }
 }
 
+/// How many times a range loop runs, when that is a small constant and the body is small, so
+/// that the C compiler may unroll it completely, as it does on its own only when that does not
+/// grow the code: `range(3)`, `range(1,4)`, or `range(r-1,r+2)` with the same variable on both
+/// sides (checked arithmetic panics rather than wrap, so the bounds differ by the constants), with
+/// no step or a constant positive one. The neighbours of a cell in a grid are the usual case.
+fn unroll_count(start: &TExpr, end: &TExpr, step: Option<&TExpr>, body: &TBlock) -> Option<i128> {
+    #[derive(PartialEq, Clone, Copy)]
+    enum Base {
+        Constant,
+        Local(LocalId),
+        Global(GlobalId),
+    }
+    /// The expression as a variable (or nothing) plus a constant.
+    fn parts(e: &TExpr) -> Option<(Base, i128)> {
+        match &e.kind {
+            TExprKind::Int(k) => Some((Base::Constant, *k)),
+            TExprKind::Local(l) => Some((Base::Local(*l), 0)),
+            TExprKind::Global(g) => Some((Base::Global(*g), 0)),
+            TExprKind::Binary(BinOp::Add, a, b) => match (&a.kind, &b.kind) {
+                (_, TExprKind::Int(k)) => parts(a).and_then(|(v, c)| Some((v, c.checked_add(*k)?))),
+                (TExprKind::Int(k), _) => parts(b).and_then(|(v, c)| Some((v, c.checked_add(*k)?))),
+                _ => None,
+            },
+            TExprKind::Binary(BinOp::Sub, a, b) => match &b.kind {
+                TExprKind::Int(k) => parts(a).and_then(|(v, c)| Some((v, c.checked_sub(*k)?))),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    let by = match step.map(|s| &s.kind) {
+        None => 1,
+        Some(TExprKind::Int(k)) if *k > 0 => *k,
+        _ => return None,
+    };
+    let ((from, lo), (to, hi)) = (parts(start)?, parts(end)?);
+    if from != to {
+        return None;
+    }
+    let span = hi.checked_sub(lo)?;
+    let trips = if span <= 0 { 0 } else { (span + by - 1) / by };
+    let mut nodes = 0i128;
+    visit_block(body, &mut |_| nodes += 1);
+    // Up to four times: a 3x3 neighbourhood gained a fifth of its run time, while unrolling the
+    // five bodies of n-body five times gained nothing and cost 7% more build time.
+    ((2..=4).contains(&trips) && nodes * trips <= 512).then_some(trips)
+}
+
 struct Gen<'a> {
     t: TypeTable,
     /// Per function, per parameter: whether callers pass it +1 (see `generate`).
@@ -2204,7 +2252,11 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                     None => fx.line(&format!("{st} = 1;")),
                 }
                 let v = lname(fx, *var);
+                let unroll = unroll_count(start, end, step.as_ref(), body);
                 let emit_loop = |this: &mut Self, fx: &mut Fx<'a>| {
+                    if let Some(n) = unroll {
+                        fx.line(&format!("#pragma GCC unroll {n}"));
+                    }
                     fx.line(&format!("for (; {st} > 0 ? {i} < {hi} : {i} > {hi}; ) {{"));
                     fx.indent += 1;
                     fx.line(&format!("{v} = {i};"));
