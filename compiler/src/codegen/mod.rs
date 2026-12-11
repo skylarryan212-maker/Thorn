@@ -6,6 +6,7 @@
 //! into a slot). Temporaries are declared at the top of the function, zeroed after release, and
 //! released on every exit path, so no path leaks or double-frees.
 
+mod folds;
 mod guarded;
 mod narrow;
 mod templates;
@@ -308,6 +309,14 @@ impl Val {
     }
 }
 
+/// The C variables holding a folded list's measures (see `folds.rs`).
+struct FoldVars {
+    len: String,
+    sum: String,
+    bad: String,
+    bad_el: String,
+}
+
 struct Fx<'f> {
     versioned: bool,
     guarded_list: Option<LocalId>,
@@ -328,6 +337,12 @@ struct Fx<'f> {
     moving: Option<LocalId>,
     /// Locals kept as narrow tables (see `narrow.rs`).
     narrow: HashSet<LocalId>,
+    /// Lists that are only measured, so never built (see `folds.rs`): the measures each needs,
+    /// the C variables holding them once its assignment has run, and the assignment being
+    /// emitted (the local, and the arguments of its `filter` or `map`).
+    folds: HashMap<LocalId, folds::Uses>,
+    fold_vars: HashMap<LocalId, FoldVars>,
+    fold_sink: Option<(LocalId, usize)>,
     /// Local strings that a statement appends to (see `appended_strings`).
     appended: HashSet<LocalId>,
     /// Loop variables that walk the characters of a string (see `char_locals`).
@@ -1296,6 +1311,9 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 .collect(),
             moving: None,
             narrow: narrow::narrow_locals(f, &self.t),
+            folds: folds::fold_locals(f, &self.t),
+            fold_vars: HashMap::new(),
+            fold_sink: None,
             appended: appended_strings(f, &self.t),
             char_locals: char_locals(f),
             top_k: None,
@@ -1571,7 +1589,30 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 let v = self.expr(fx, e);
                 fx.discard(v);
             }
-            TStmt::Assign(place, value) => self.assign(fx, place, value),
+            TStmt::Assign(place, value) => match (&place.kind, &value.kind) {
+                (TPlaceKind::Local(l), TExprKind::Builtin(_, args))
+                    if fx.folds.contains_key(l) && folds::foldable(value) =>
+                {
+                    let l = *l;
+                    if !fx.fold_vars.contains_key(&l) {
+                        let st = fx.folds[&l].sum.unwrap_or(Ty::INT);
+                        let v = FoldVars {
+                            len: fx.tmp_plain("int64_t".into()),
+                            sum: fx.tmp_plain(self.cty(st)),
+                            bad: fx.tmp_plain("bool".into()),
+                            bad_el: fx.tmp_plain(self.cty(st)),
+                        };
+                        fx.fold_vars.insert(l, v);
+                    }
+                    fx.fold_sink = Some((l, args.as_ptr() as usize));
+                    self.assign(fx, place, value);
+                    // Not emitted through the sink: the list was built, and its uses read it.
+                    if fx.fold_sink.take().is_some() {
+                        fx.fold_vars.remove(&l);
+                    }
+                }
+                _ => self.assign(fx, place, value),
+            },
             TStmt::Compound(place, op, value) => self.compound(fx, place, *op, value),
             TStmt::If(arms, els) => self.if_stmt(fx, arms, els.as_ref(), None),
             TStmt::While(cond, body) => {
@@ -2575,6 +2616,51 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
     // ============================================================ expressions
 
     /// The checked `+` of an integer type, or None for float types.
+    /// The folded local whose assignment emits the `filter` or `map` with these arguments.
+    fn fold_sink_for(&self, fx: &Fx<'a>, args: &[TExpr]) -> Option<LocalId> {
+        match fx.fold_sink {
+            Some((l, at)) if at == args.as_ptr() as usize => Some(l),
+            _ => None,
+        }
+    }
+
+    /// Reset a folded list's measures before the loop that would build it.
+    fn fold_start(&self, fx: &mut Fx<'a>, l: LocalId) {
+        let v = &fx.fold_vars[&l];
+        let line = format!(
+            "/* folded list */ {} = 0; {} = 0; {} = false;",
+            v.len, v.sum, v.bad
+        );
+        fx.line(&line);
+    }
+
+    /// Count and add one element of a folded list, `el`: added in the type of `l.sum` and
+    /// checked as `sum` checks, the first addition that would overflow is kept for the `sum` that
+    /// reads it.
+    fn fold_step(&self, fx: &mut Fx<'a>, l: LocalId, el: &str) {
+        let v = &fx.fold_vars[&l];
+        let uses = fx.folds[&l];
+        let mut code = String::new();
+        if uses.len {
+            write!(code, "{}++;", v.len).unwrap();
+        }
+        if let Some(st) = uses.sum {
+            let ct = self.cty(st);
+            match self.checked_add(st) {
+                Some(_) => write!(
+                    code,
+                    " {{ {ct} e = ({ct})({el}), s; if (!{bad}) {{ if (__builtin_add_overflow({sum}, e, &s)) {{ {bad} = true; {be} = e; }} else {sum} = s; }} }}",
+                    bad = v.bad,
+                    sum = v.sum,
+                    be = v.bad_el
+                )
+                .unwrap(),
+                None => write!(code, " {} += ({ct})({el});", v.sum).unwrap(),
+            }
+        }
+        fx.line(code.trim_start());
+    }
+
     fn checked_add(&self, ty: Ty) -> Option<String> {
         match self.kind(ty) {
             TyKind::Int => Some("rt_add".into()),
@@ -4359,6 +4445,28 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         if let Some(v) = self.char_builtin(fx, b, args, line) {
             return v;
         }
+        // `len(l)` and `l.sum` of a list that was folded instead of built (see `folds.rs`).
+        if let (
+            B::Len | B::Sum,
+            [TExpr {
+                kind: TExprKind::Local(l),
+                ..
+            }],
+        ) = (b, args)
+        {
+            if let Some(v) = fx.fold_vars.get(l) {
+                if b == B::Len {
+                    return Val::b(v.len.clone());
+                }
+                return Val::b(match self.checked_add(ty) {
+                    Some(add) => format!(
+                        "({} ? {add}({}, {}, {line}) : {})",
+                        v.bad, v.sum, v.bad_el, v.sum
+                    ),
+                    None => v.sum.clone(),
+                });
+            }
+        }
         // `print(xs.join(sep))` of strings or ints: the pieces go straight to the output. Only
         // as the sole argument: with others, nothing may be printed before all are evaluated.
         if let (B::Print, [arg]) = (b, args) {
@@ -4589,6 +4697,35 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 }
                 _ => owned!(format!("rev_{k0}({})", a[0])),
             },
+            B::MapF(f) if self.fold_sink_for(fx, args).is_some() => {
+                let l = self.fold_sink_for(fx, args).expect("checked");
+                fx.fold_sink = None;
+                self.fold_start(fx, l);
+                let clo = self.addressable(fx, vals[1].clone(), at(1));
+                let (_, el) = self.open_seq(fx, &seq);
+                let r = self.lambda_call(fx, f, &clo, &[el]);
+                let rv = self.take(fx, r, self.elem(ty));
+                self.fold_step(fx, l, &rv);
+                self.close_loop(fx);
+                self.new_owned(fx, ty, &format!("(({})NULL)", self.cty(ty)))
+            }
+            B::Filter(f) if self.fold_sink_for(fx, args).is_some() => {
+                let l = self.fold_sink_for(fx, args).expect("checked");
+                fx.fold_sink = None;
+                self.fold_start(fx, l);
+                let clo = self.addressable(fx, vals[1].clone(), at(1));
+                let (_, el) = self.open_seq(fx, &seq);
+                let rt = self.fns[f as usize].ret;
+                let r = self.lambda_call(fx, f, &clo, std::slice::from_ref(&el));
+                let c = self.cond_of(&r, rt);
+                fx.line(&format!("if ({c}) {{"));
+                fx.indent += 1;
+                self.fold_step(fx, l, &el);
+                fx.indent -= 1;
+                fx.line("}");
+                self.close_loop(fx);
+                self.new_owned(fx, ty, &format!("(({})NULL)", self.cty(ty)))
+            }
             B::MapF(f) => {
                 let sized = !matches!(seq, Seq::Pieces { .. });
                 let res = if sized {

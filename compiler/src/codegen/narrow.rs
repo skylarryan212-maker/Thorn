@@ -173,7 +173,7 @@ pub(super) fn narrow_locals(f: &TFn, t: &TypeTable) -> HashSet<LocalId> {
         .collect()
 }
 
-fn bound_by(p: &TPat, out: &mut HashSet<LocalId>) {
+pub(super) fn bound_by(p: &TPat, out: &mut HashSet<LocalId>) {
     match p {
         TPat::Bind(l) => {
             out.insert(*l);
