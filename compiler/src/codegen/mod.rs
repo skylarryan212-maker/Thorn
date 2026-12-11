@@ -1346,9 +1346,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
 
     /// Emit a block's statements; returns its trailing value expression (not yet taken).
     fn block_stmts(&mut self, fx: &mut Fx<'a>, b: &'a TBlock) -> Option<Val> {
-        for s in &b.stmts {
-            self.stmt(fx, s);
-        }
+        self.stmts(fx, &b.stmts);
         b.value.as_ref().map(|v| {
             if self.is_void(v.ty) {
                 fx.frames.push(vec![]);
@@ -1397,6 +1395,134 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
 
     // ============================================================ statements
 
+    fn stmts(&mut self, fx: &mut Fx<'a>, ss: &'a [TStmt]) {
+        let mut i = 0;
+        while i < ss.len() {
+            if let Some(n) = self.split_unpack(fx, &ss[i..]) {
+                i += n;
+                continue;
+            }
+            self.stmt(fx, &ss[i]);
+            i += 1;
+        }
+    }
+
+    /// `a,b,c=s.split(sep)` on local strings, which the checker lowers to `t=s.split(sep)`,
+    /// `if t.len!=3: panic(...)` and `a=t[0]` ...: each piece goes straight into its variable,
+    /// reusing the variable's buffer when nothing else holds it, and no list is built. Returns
+    /// how many statements it replaced.
+    fn split_unpack(&mut self, fx: &mut Fx<'a>, ss: &'a [TStmt]) -> Option<usize> {
+        let TStmt::Assign(
+            TPlace {
+                kind: TPlaceKind::Local(tmp),
+                ..
+            },
+            value,
+        ) = ss.first()?
+        else {
+            return None;
+        };
+        let (src, sep) = match &value.kind {
+            TExprKind::Builtin(Builtin::Split, a) => (&a[0], None),
+            TExprKind::Builtin(Builtin::SplitSep, a) => (&a[0], Some(&a[1])),
+            _ => return None,
+        };
+        let TStmt::If(arms, None) = ss.get(1)? else {
+            return None;
+        };
+        let [(cond, body)] = arms.as_slice() else {
+            return None;
+        };
+        let is_tmp = |e: &TExpr| matches!(e.kind, TExprKind::Local(x) if x == *tmp);
+        let TExprKind::Binary(BinOp::Ne, len, want) = &cond.kind else {
+            return None;
+        };
+        let n = match (&len.kind, &want.kind) {
+            (TExprKind::Builtin(Builtin::Len, la), TExprKind::Int(n)) if is_tmp(&la[0]) => {
+                usize::try_from(*n).ok()?
+            }
+            _ => return None,
+        };
+        let ([fail @ TStmt::Expr(f)], None) = (body.stmts.as_slice(), &body.value) else {
+            return None;
+        };
+        if !matches!(&f.kind, TExprKind::Builtin(Builtin::Panic, pa) if matches!(pa[0].kind, TExprKind::Str(_)))
+        {
+            return None;
+        }
+        let mut targets: Vec<LocalId> = Vec::with_capacity(n);
+        for (k, st) in ss.get(2..2 + n)?.iter().enumerate() {
+            let TStmt::Assign(
+                TPlace {
+                    kind: TPlaceKind::Local(t),
+                    ..
+                },
+                get,
+            ) = st
+            else {
+                return None;
+            };
+            let TExprKind::Index(b, idx) = &get.kind else {
+                return None;
+            };
+            let at_k = matches!(idx.kind, TExprKind::Int(j) if j == k as i128);
+            if !is_tmp(b)
+                || !at_k
+                || *t == *tmp
+                || targets.contains(t)
+                || fx.inout.contains(t)
+                || self.kind(fx.f.locals[*t as usize].1) != TyKind::Str
+            {
+                return None;
+            }
+            targets.push(*t);
+        }
+        // The hidden list is read nowhere else.
+        let mut uses = 0;
+        visit_block(&fx.f.body, &mut |nd| match nd {
+            Node::Expr(e) if is_tmp(e) => uses += 1,
+            Node::Place(p) if matches!(p.kind, TPlaceKind::Local(x) if x == *tmp) => uses += 1,
+            _ => {}
+        });
+        if uses != n + 2 {
+            return None;
+        }
+        let line = self.line(value.span);
+        fx.frames.push(vec![]);
+        // Held, so that writing a piece into a target cannot change the string being split.
+        let sv = self.expr(fx, src);
+        let sv = self.hold(fx, sv, Ty::STR);
+        let sepv = sep.map(|e| {
+            let v = self.expr(fx, e);
+            self.hold(fx, v, Ty::STR).c
+        });
+        if let Some(sp) = &sepv {
+            fx.line(&format!(
+                "if (str_bytes({sp}) == 0) rt_panic({line}, \"split separator is empty\");"
+            ));
+        }
+        let pos = fx.tmp_plain("int64_t".into());
+        fx.line(&format!("{pos} = 0;"));
+        let calls: Vec<String> = targets
+            .iter()
+            .map(|t| match &sepv {
+                None => format!("str_next_ws_into({}, &{pos}, &{})", sv.c, fx.lv(*t)),
+                Some(sp) => format!("str_next_sep_into({}, {sp}, &{pos}, &{})", sv.c, fx.lv(*t)),
+            })
+            .collect();
+        let more = match &sepv {
+            None => format!("str_more_ws({}, {pos})", sv.c),
+            Some(_) => format!("{pos} >= 0"),
+        };
+        fx.line(&format!("if (!({}) || {more}) {{", calls.join(" && ")));
+        fx.indent += 1;
+        self.stmt(fx, fail);
+        fx.indent -= 1;
+        fx.line("}");
+        self.pop_frame(fx);
+        Some(n + 2)
+    }
+
     fn stmt(&mut self, fx: &mut Fx<'a>, s: &'a TStmt) {
         fx.frames.push(vec![]);
         match s {
@@ -1417,9 +1543,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 self.pop_frame(fx);
                 fx.line(&format!("if (!{cv}) break;"));
                 fx.loops.push(fx.frames.len());
-                for st in &body.stmts {
-                    self.stmt(fx, st);
-                }
+                self.stmts(fx, &body.stmts);
                 fx.loops.pop();
                 fx.indent -= 1;
                 fx.line("}");
@@ -1903,9 +2027,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
 
     /// Emit a branch body; when `result` is set, move the body's value into it.
     fn branch(&mut self, fx: &mut Fx<'a>, b: &'a TBlock, result: Option<(&str, Ty)>) {
-        for s in &b.stmts {
-            self.stmt(fx, s);
-        }
+        self.stmts(fx, &b.stmts);
         if let Some(v) = &b.value {
             fx.frames.push(vec![]);
             let val = self.expr(fx, v);
@@ -2103,9 +2225,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
 
     fn loop_body(&mut self, fx: &mut Fx<'a>, body: &'a TBlock) {
         fx.loops.push(fx.frames.len());
-        for st in &body.stmts {
-            self.stmt(fx, st);
-        }
+        self.stmts(fx, &body.stmts);
         fx.loops.pop();
         fx.indent -= 1;
         fx.line("}");

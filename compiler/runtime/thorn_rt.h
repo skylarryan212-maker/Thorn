@@ -1033,14 +1033,23 @@ static inline uint64_t hash_str(Str s) {
 
 /* The first `c` in h[from..n), or -1. A short range is scanned inline: a call to memchr costs
    more than the scan for the few bytes of a typical `c in "([{"`. */
+/* The first c in h[from..n), or -1. The first 64 bytes are tested eight at a time (the lowest byte
+   the zero-byte test flags is a real match), the rest by memchr. No load reads past h[n-1]. */
 static inline int64_t rt_find_byte(const char *h, int64_t from, int64_t n, char c) {
-    if (n - from <= 32) {
-        for (int64_t i = from; i < n; i++)
-            if (h[i] == c) return i;
-        return -1;
+    const uint64_t ones = 0x0101010101010101ULL, pat = ones * (unsigned char)c;
+    int64_t i = from, stop = from + 64 < n ? from + 64 : n;
+    for (; i + 8 <= stop; i += 8) {
+        uint64_t w = rt_r8(h + i) ^ pat;
+        uint64_t m = (w - ones) & ~w & 0x8080808080808080ULL;
+        if (m) return i + (__builtin_ctzll(m) >> 3);
     }
-    const char *p = (const char *)memchr(h + from, c, (size_t)(n - from));
-    return p ? p - h : -1;
+    if (i + 8 <= n) {
+        const char *p = (const char *)memchr(h + i, c, (size_t)(n - i));
+        return p ? p - h : -1;
+    }
+    for (; i < n; i++)
+        if (h[i] == c) return i;
+    return -1;
 }
 
 static int64_t str_find_bytes(Str hay, Str needle, int64_t from) {
@@ -1339,6 +1348,59 @@ static inline bool str_next_sep(Str s, Str sep, int64_t *pos, Str *out) {
         *pos = j + str_bytes(sep);
     } else {
         *out = str_new(str_ptr(s) + i, str_bytes(s) - i);
+        *pos = -1;
+    }
+    return true;
+}
+
+/* s[i..i+n) into *out in place of its old value: the old buffer is reused when nothing else
+   holds it and it is large enough (the caller holds s, so it is never that buffer). A piece of an
+   ASCII string is ASCII. */
+static void rt_piece_into(Str *out, Str s, int64_t i, int64_t n) {
+    Str d = *out;
+    const char *p = str_ptr(s) + i;
+    if (n > 0 && d && d->rc == 1 && d->cap >= n) {
+        rt_copy(d->data, p, n);
+        d->data[n] = 0;
+        d->len = n;
+        d->hash = 0;
+    } else {
+        release_str(d);
+        d = n == 1 ? str_char((unsigned char)p[0]) : str_new(p, n);
+        *out = d;
+    }
+    if (d && d->rc > 0) d->ascii = s->ascii == 1 ? 1 : -1;
+}
+/* str_next_ws and str_next_sep writing the piece into *out (see rt_piece_into). */
+static inline bool str_next_ws_into(Str s, int64_t *pos, Str *out) {
+    int64_t n = str_bytes(s), i = *pos;
+    const char *p = str_ptr(s);
+    while (i < n && rt_isspace((unsigned char)p[i])) i++;
+    if (i >= n) {
+        *pos = n;
+        return false;
+    }
+    int64_t j = rt_ws_end(p, i + 1, n);
+    rt_piece_into(out, s, i, j - i);
+    *pos = j;
+    return true;
+}
+/* Whether a piece of s.split follows position pos. */
+static inline bool str_more_ws(Str s, int64_t pos) {
+    int64_t n = str_bytes(s);
+    const char *p = str_ptr(s);
+    while (pos < n && rt_isspace((unsigned char)p[pos])) pos++;
+    return pos < n;
+}
+static inline bool str_next_sep_into(Str s, Str sep, int64_t *pos, Str *out) {
+    int64_t i = *pos;
+    if (i < 0) return false;
+    int64_t j = str_find_bytes(s, sep, i);
+    if (j >= 0) {
+        rt_piece_into(out, s, i, j - i);
+        *pos = j + str_bytes(sep);
+    } else {
+        rt_piece_into(out, s, i, str_bytes(s) - i);
         *pos = -1;
     }
     return true;
