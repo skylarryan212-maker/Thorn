@@ -72,6 +72,9 @@ The working model does the building. Hard decisions that are expensive to undo a
 | Phase 4 optimizations in [#30](https://github.com/skylarryan212-maker/Thorn/pull/30), [#33](https://github.com/skylarryan212-maker/Thorn/pull/33), [#36](https://github.com/skylarryan212-maker/Thorn/pull/36) and [#37](https://github.com/skylarryan212-maker/Thorn/pull/37), whose guarded loops remove safety checks | Before more Phase 4 work builds on them | Recommended, by Fable 5.2 or GPT-6.3 Astra: [#34](https://github.com/skylarryan212-maker/Thorn/issues/34), which replaces #31 |
 | Any result that looks too good | Any time | As needed |
 
+For #34, see the [compiler behavior review and raw scorecard checks](docs/decisions/phase-4-optimization-review.md).
+Four regressions have tests and fixes. The remaining independent review is open.
+
 Give the reviewer the code, data and reproduction commands, **not your conclusions**, so your reasoning does not anchor its judgment. Ask it to attack fairness, evidence and design. Record its verdict and the fixes in `docs/decisions/`, and fix what it finds before the next phase starts. Routine work needs no review: tests, benchmark programs, the standard library, tooling and bug fixes.
 
 ### Rules for evidence
@@ -318,6 +321,7 @@ Hold the **review checkpoint** before spec v1 is merged.
 **Goal.** Match the speed of C++ and Rust on the benchmark set when the algorithms are the same, with competitive memory use and no loss of safety. The proposed target is a geometric mean of at least 0.9× the faster of the two. The owner's working milestone, at or below C++ in both time and peak memory on 12 of the 22 tasks, is [reached](bench/report/phase4-cpp-parity.md). The next, the same against Rust, stands at 11 of 22 ([report](bench/report/phase4-rust-parity.md)). Against the target above, the Phase 1 tasks run at 0.75× (main before that work 0.64×), and all 28 tasks at 0.70×.
 
 - [ ] **Architecture review first** (review checkpoint), covering:
+  - [Design review, alternatives and matched workload controls](docs/decisions/phase-4-architecture.md) for #24. Independent sign-off is pending.
   - an optimizing middle-level IR between the typed IR and the backends (control-flow graph, SSA)
   - which backends: C stays for portability; evaluate LLVM and Cranelift, which would add dependencies
   - fast debug builds, incremental and parallel compilation, and programs of several files
