@@ -637,10 +637,37 @@ static Str str_alloc(int64_t cap) {
     return s;
 }
 
+/* memmove for the short strings most programs make, without a call: all reads come before any
+   write, so the regions may overlap. */
+static inline void rt_copy(char *d, const char *s, int64_t n) {
+    if (n <= 16) {
+        if (n >= 8) {
+            uint64_t a, b;
+            memcpy(&a, s, 8);
+            memcpy(&b, s + n - 8, 8);
+            memcpy(d, &a, 8);
+            memcpy(d + n - 8, &b, 8);
+        } else if (n >= 4) {
+            uint32_t a, b;
+            memcpy(&a, s, 4);
+            memcpy(&b, s + n - 4, 4);
+            memcpy(d, &a, 4);
+            memcpy(d + n - 4, &b, 4);
+        } else if (n > 0) {
+            char a = s[0], b = s[n / 2], c = s[n - 1];
+            d[0] = a;
+            d[n / 2] = b;
+            d[n - 1] = c;
+        }
+        return;
+    }
+    memmove(d, s, (size_t)n);
+}
+
 static Str str_new(const char *p, int64_t n) {
     if (n == 0) return NULL;
     Str s = str_alloc(n);
-    memcpy(s->data, p, (size_t)n);
+    rt_copy(s->data, p, n);
     s->data[n] = 0;
     s->len = n;
     return s;
@@ -685,7 +712,7 @@ static void sb_add(Str *sb, const char *p, int64_t n) {
     if (n == 0) return;
     str_reserve(sb, n);
     Str s = *sb;
-    memcpy(s->data + s->len, p, (size_t)n);
+    rt_copy(s->data + s->len, p, n);
     s->len += n;
     s->data[s->len] = 0;
     s->hash = 0;
@@ -767,8 +794,8 @@ static void str_prepend(Str *s, Str t) {
     int32_t ascii = d->ascii == 1 && t->ascii == 1 ? 1 : -1;
     str_reserve(s, m);
     d = *s;
-    memmove(d->data + m, d->data, (size_t)n + 1);
-    memcpy(d->data, t->data, (size_t)m);
+    rt_copy(d->data + m, d->data, n + 1);
+    rt_copy(d->data, t->data, m);
     d->len = n + m;
     d->hash = 0;
     d->ascii = ascii;
@@ -1566,6 +1593,24 @@ static Str to_str_float(double v) {
 static inline Str to_str_bool(bool v) { return v ? str_new("true", 4) : str_new("false", 5); }
 
 /* Parse an integer for `what` (int or u64; u64 takes no minus sign), returning its bits. */
+/* The value of a digit character in bases up to 36, or 99. */
+static const uint8_t rt_digit_val[256] = {
+#define RT_D99_16 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99
+    RT_D99_16, RT_D99_16, RT_D99_16,
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 99, 99, 99, 99, 99, 99,
+    99, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+    25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 99, 99, 99, 99, 99,
+    99, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+    25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 99, 99, 99, 99, 99,
+    RT_D99_16, RT_D99_16, RT_D99_16, RT_D99_16, RT_D99_16, RT_D99_16, RT_D99_16, RT_D99_16,
+#undef RT_D99_16
+};
+/* The most digits in each base whose value cannot pass INT64_MAX: the largest k with
+   base^k <= 2^63. Below every limit of rt_parse_bits, so such a number needs no checks. */
+static const uint8_t rt_safe_digits[37] = {0,  0,  63, 39, 31, 27, 24, 22, 21, 19, 18, 18, 17,
+                                           17, 16, 16, 15, 15, 15, 14, 14, 14, 14, 13, 13, 13,
+                                           13, 13, 13, 12, 12, 12, 12, 12, 12, 12, 12};
+
 static uint64_t rt_parse_bits(Str s, int64_t base, bool u64, const char *what, int line, Str *err) {
     /* a bad base is a bug in the program, not bad data: always a runtime error */
     if (base < 2 || base > 36) rt_panic(line, "%s() base must be between 2 and 36", what);
@@ -1577,17 +1622,22 @@ static uint64_t rt_parse_bits(Str s, int64_t base, bool u64, const char *what, i
     if (i < n && (p[i] == '+' || (p[i] == '-' && !u64))) neg = p[i++] == '-';
     if (i >= n) goto bad;
     uint64_t v = 0, limit = u64 ? UINT64_MAX : neg ? (uint64_t)INT64_MAX + 1 : (uint64_t)INT64_MAX;
-    bool any = false;
+    bool any = false, unchecked = n - i <= rt_safe_digits[base];
     for (; i < n; i++) {
-        char c = p[i];
-        if (c == '_' && any && i + 1 < n && p[i + 1] != '_') continue;
-        int d = (c >= '0' && c <= '9') ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'z' ? (c | 32) - 'a' + 10 : 99;
-        if (d >= base) goto bad;
-        /* v*base+d > limit, tested without a division per digit */
-        uint64_t t;
-        if (__builtin_mul_overflow(v, (uint64_t)base, &t) || __builtin_add_overflow(t, (uint64_t)d, &t) || t > limit)
-            RT_FAIL(err, line, 0, "%s() value is too large: '%.*s'", what, (int)(str_bytes(s) > 60 ? 60 : str_bytes(s)), str_ptr(s));
-        v = t;
+        unsigned d = rt_digit_val[(unsigned char)p[i]];
+        if (RT_UNLIKELY(d >= (unsigned)base)) {
+            if (p[i] == '_' && any && i + 1 < n && p[i + 1] != '_') continue;
+            goto bad;
+        }
+        if (unchecked) {
+            v = v * (uint64_t)base + d;
+        } else {
+            /* v*base+d > limit, tested without a division per digit */
+            uint64_t t;
+            if (__builtin_mul_overflow(v, (uint64_t)base, &t) || __builtin_add_overflow(t, (uint64_t)d, &t) || t > limit)
+                RT_FAIL(err, line, 0, "%s() value is too large: '%.*s'", what, (int)(str_bytes(s) > 60 ? 60 : str_bytes(s)), str_ptr(s));
+            v = t;
+        }
         any = true;
     }
     return neg ? 0 - v : v;
