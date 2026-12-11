@@ -990,6 +990,9 @@ static inline bool str_contains(Str hay, Str needle) {
 
 /* `x in "..."` with a literal: a one-byte needle is compared with the literal's bytes, which the C
    compiler sees as constants. Anything else is an ordinary substring search. */
+/* The byte of a one-byte ASCII string, or -1: the keys a text map keeps a direct table for. */
+static inline int rt_key_byte(Str k) { return k && k->len == 1 && (unsigned char)k->data[0] < 128 ? (unsigned char)k->data[0] : -1; }
+
 /* Whether byte b is one of an ASCII literal's bytes: lo and hi hold its bytes below 64 and
    from 64 to 127. */
 static inline bool rt_byte_in_mask(unsigned b, uint64_t lo, uint64_t hi) {
@@ -1059,8 +1062,7 @@ static Str str_repeat(Str s, int64_t k, int line) {
 }
 
 /* s += t*k without making t*k. */
-static void str_append_repeat(Str *s, Str t, int64_t k, int line) {
-    if (k <= 0 || !t) return;
+static void str_append_repeat_more(Str *s, Str t, int64_t k, int line) {
     int64_t total;
     if (__builtin_mul_overflow(str_bytes(t), k, &total)) rt_panic(line, "string repetition is too large");
     if (RT_UNLIKELY(t == *s)) {
@@ -1072,11 +1074,15 @@ static void str_append_repeat(Str *s, Str t, int64_t k, int line) {
     str_reserve(s, total);
     Str d = *s;
     int64_t n = t->len;
-    for (int64_t i = 0; i < k; i++) memcpy(d->data + d->len + i * n, t->data, (size_t)n);
+    for (int64_t i = 0; i < k; i++) rt_copy(d->data + d->len + i * n, t->data, n);
     d->len += total;
     d->data[d->len] = 0;
     d->hash = 0;
-    d->ascii = -1;
+    d->ascii = d->ascii == 1 && t->ascii == 1 ? 1 : -1;
+}
+/* The count is often 0 (roman numerals): no call then. */
+static inline void str_append_repeat(Str *s, Str t, int64_t k, int line) {
+    if (k > 0 && t) str_append_repeat_more(s, t, k, line);
 }
 
 static inline bool rt_isspace(unsigned char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }

@@ -186,6 +186,27 @@ fn ascii_masks(lit: &str) -> Option<(String, String)> {
     Some((format!("UINT64_C({lo:#x})"), format!("UINT64_C({hi:#x})")))
 }
 
+/// Loop variables that walk the characters of a string: `for c in s` or `for c in s.chars`.
+fn char_locals(f: &TFn) -> HashSet<LocalId> {
+    let mut out = HashSet::new();
+    visit_block(&f.body, &mut |n| match n {
+        Node::Stmt(TStmt::For(TFor::Str { var, .. }, _)) => {
+            out.insert(*var);
+        }
+        Node::Stmt(TStmt::For(
+            TFor::List {
+                vars: ForVars::One(var),
+                list,
+            },
+            _,
+        )) if matches!(list.kind, TExprKind::Builtin(Builtin::Chars, _)) => {
+            out.insert(*var);
+        }
+        _ => {}
+    });
+    out
+}
+
 /// Local strings that a statement appends to: `s+=t`, `s=s+t` or `s=t+s`.
 fn appended_strings(f: &TFn, t: &TypeTable) -> HashSet<LocalId> {
     let mut out = HashSet::new();
@@ -293,6 +314,8 @@ struct Fx<'f> {
     narrow: HashSet<LocalId>,
     /// Local strings that a statement appends to (see `appended_strings`).
     appended: HashSet<LocalId>,
+    /// Loop variables that walk the characters of a string (see `char_locals`).
+    char_locals: HashSet<LocalId>,
 }
 
 impl<'a> Gen<'a> {
@@ -963,7 +986,8 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             Some(v) => (self.cty(v), self.key(v)),
             None => ("uint8_t".to_string(), "u8".to_string()),
         };
-        let pairs = [
+        let text_keys = self.kind(kt) == TyKind::Str;
+        let mut pairs = vec![
             ("$M", c.as_str()),
             ("$K", k.as_str()),
             ("$KT", ktc.as_str()),
@@ -971,9 +995,24 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             ("$VT", vtc.as_str()),
             ("$VK", vk.as_str()),
         ];
+        // Text keys keep a table for one-byte keys; `$CTREB` rebuilds it when entries move.
+        for (p, code) in templates::MAP_CTAB {
+            pairs.push((p, if text_keys { code } else { "" }));
+        }
+        pairs.push((
+            "$CTREB",
+            if text_keys {
+                "\n    if (m->ctab && !ctab_$K(m)) { rt_free(m->ctab); m->ctab = NULL; }"
+            } else {
+                ""
+            },
+        ));
         self.bodies += &fill(templates::MAP_STRUCT, &pairs);
         self.protos += &fill(templates::MAP_PROTOS, &pairs);
         self.helpers += &fill(templates::MAP_BODY, &pairs);
+        if text_keys {
+            self.helpers += &fill(templates::MAP_CHAR, &pairs);
+        }
         self.helpers += &fill(
             if vt.is_some() {
                 templates::MAP_REPR
@@ -1225,6 +1264,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             moving: None,
             narrow: narrow::narrow_locals(f, &self.t),
             appended: appended_strings(f, &self.t),
+            char_locals: char_locals(f),
         };
         for (i, (_, ty)) in f.locals.iter().enumerate() {
             let i = i as LocalId;
@@ -2594,7 +2634,8 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                         i.c
                     )),
                     TyKind::Map(..) => Val::b(format!(
-                        "get_{}({}, {}, {line})",
+                        "get{}_{}({}, {}, {line})",
+                        if self.char_key(fx, idx) { "1" } else { "" },
                         self.key(base.ty),
                         b.c,
                         i.c
@@ -3117,6 +3158,18 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         Some(t)
     }
 
+    /// A text key the compiler sees is one character: a lookup by it may use the map's table of
+    /// one-byte keys. (Only a hint: the lookup checks the key itself.)
+    fn char_key(&self, fx: &Fx<'a>, e: &TExpr) -> bool {
+        self.kind(e.ty) == TyKind::Str
+            && match &e.kind {
+                TExprKind::Index(s, _) => self.kind(s.ty) == TyKind::Str,
+                TExprKind::Local(l) => fx.char_locals.contains(l),
+                TExprKind::Str(lit) => lit.len() == 1,
+                _ => false,
+            }
+    }
+
     fn is_ch(&self, e: &TExpr) -> bool {
         matches!(&e.kind, TExprKind::Index(s, _) if self.kind(s.ty) == TyKind::Str)
     }
@@ -3270,6 +3323,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                     },
                     (TyKind::Str, _) => format!("str_contains({y}, {x})"),
                     (TyKind::List(_), _) => format!("contains_{}({y}, {x})", self.key(b.ty)),
+                    _ if self.char_key(fx, a) => format!("has1_{}({y}, {x})", self.key(b.ty)),
                     _ => format!("has_{}({y}, {x})", self.key(b.ty)),
                 };
                 Val::b(if op == In { test } else { format!("(!{test})") })
@@ -4252,7 +4306,13 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             B::IsSpace => Val::b(format!("str_isspace({})", a[0])),
             B::IsUpper => Val::b(format!("str_cased({}, true)", a[0])),
             B::IsLower => Val::b(format!("str_cased({}, false)", a[0])),
-            B::MapGet => Val::b(format!("getor_{k0}({}, {}, {})", a[0], a[1], a[2])),
+            B::MapGet => Val::b(format!(
+                "getor{}_{k0}({}, {}, {})",
+                if self.char_key(fx, &args[1]) { "1" } else { "" },
+                a[0],
+                a[1],
+                a[2]
+            )),
             B::Keys | B::Values | B::Items => {
                 let res = self.new_owned(
                     fx,
