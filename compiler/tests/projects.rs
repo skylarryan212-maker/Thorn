@@ -424,3 +424,61 @@ fn formatting_checks_then_publishes_only_valid_files() {
     );
     assert_eq!(d.ok(&["run"]), before);
 }
+
+#[test]
+fn editor_uses_unsaved_imports_and_never_changes_disk() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let d = Scratch::project();
+    let mut server = Command::new(env!("CARGO_BIN_EXE_thorn"))
+        .arg("lsp")
+        .current_dir(&d.0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = server.stdin.take().unwrap();
+    let dir = d.0.to_str().unwrap().replace('\\', "/").replace(' ', "%20");
+    let base = if cfg!(windows) {
+        format!("file:///{dir}/src")
+    } else {
+        format!("file://{dir}/src")
+    };
+    for body in [
+        r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#,
+        r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#,
+        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"BASE/main.th","version":1,"text":"use greeting\nprint(greeting.hello(\"R\"))\n"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"BASE/greeting.th","version":1,"text":"hello(name:str)=\"🏁\"+absent\n"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"BASE/greeting.th","version":2},"contentChanges":[{"text":"hello(name:str) = name\n"}]}}"#,
+        r#"{"jsonrpc":"2.0","method":"textDocument/formatting","id":"a","params":{"textDocument":{"uri":"BASE/greeting.th"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"textDocument/documentSymbol","id":1,"params":{"textDocument":{"uri":"BASE/greeting.th"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":"BASE/greeting.th"}}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"shutdown"}"#,
+        r#"{"jsonrpc":"2.0","method":"exit"}"#,
+    ] {
+        let text = body.replace("BASE", &base);
+        write!(stdin, "Content-Length: {}\r\n\r\n{}", text.len(), text).unwrap();
+    }
+    drop(stdin);
+    let output = server.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let result = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        result.contains("utf-16")
+            && result.contains(r#""name":"hello""#)
+            && result.contains(r#""newText":"hello(name:str)=name\n""#),
+        "{result}"
+    );
+    let diagnostic = result
+        .split("Content-Length: ")
+        .find(|msg| msg.contains("THORN_TYPE"))
+        .unwrap();
+    assert!(
+        diagnostic.contains("greeting.th") && diagnostic.contains(r#""character":21"#),
+        "{diagnostic}"
+    );
+    assert_eq!(result.matches("THORN_TYPE").count(), 1);
+    assert!(result.ends_with(r#"{"jsonrpc":"2.0","id":2,"result":null}"#));
+    assert_eq!(d.ok(&["run"]), "Hello, world!\n");
+}

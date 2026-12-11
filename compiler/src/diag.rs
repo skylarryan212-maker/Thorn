@@ -62,7 +62,7 @@ pub enum DiagnosticCode {
 }
 
 impl DiagnosticCode {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Parse => "THORN_PARSE",
             Self::Type => "THORN_TYPE",
@@ -73,7 +73,7 @@ impl DiagnosticCode {
 
 pub const CHECK_JSON_SUCCESS: &str = r#"{"version":1,"diagnostics":[]}"#;
 
-fn json_string(out: &mut String, value: &str) {
+pub fn json_string(out: &mut String, value: &str) {
     out.push('"');
     for ch in value.chars() {
         match ch {

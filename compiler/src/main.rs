@@ -1,6 +1,7 @@
 //! `thorn` command-line interface.
 
 mod formatter;
+mod lsp;
 mod output;
 mod project;
 
@@ -16,6 +17,7 @@ thorn — compiler for the Thorn language
 
 usage:
   thorn new [--lib] NAME                   create a new v1 application or library
+  thorn lsp [--v1]                         editor server on stdin/stdout
   thorn fmt [--v1] [--check] [FILE.th ...] compact sources or report pending edits
   thorn add vendor/NAME                    add a local source dependency
   thorn deps | lock                        list pins or explicitly update them
@@ -250,6 +252,10 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         "fmt" => {
             formatter::run(&args[1..], opts.v1)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "lsp" if args.len() == 1 => {
+            lsp::run(opts.v1)?;
             Ok(ExitCode::SUCCESS)
         }
         "check" => run_check(&args[1..], opts),
