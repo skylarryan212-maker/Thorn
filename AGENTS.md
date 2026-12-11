@@ -292,6 +292,8 @@ Hold the **review checkpoint** before spec v1 is merged.
 
 **Goal.** Match the speed of C++ and Rust on the benchmark set when the algorithms are the same, with competitive memory use and no loss of safety. The proposed target is a geometric mean of at least 0.9× the faster of the two.
 
+The [guarded-loop checkpoint](docs/research/phase-4-guarded-loops.md) records the opt-in v1 experiment, its Linux results, and the code-size tradeoff. [Issue #24](https://github.com/skylarryan212-maker/Thorn/issues/24) tracks the combined benchmark and the remaining Phase 4 work.
+
 - [ ] **Architecture review first** (review checkpoint), covering:
   - an optimizing middle-level IR between the typed IR and the backends (control-flow graph, SSA)
   - which backends: C stays for portability; evaluate LLVM and Cranelift, which would add dependencies

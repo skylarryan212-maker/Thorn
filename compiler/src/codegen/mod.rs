@@ -6,6 +6,7 @@
 //! into a slot). Temporaries are declared at the top of the function, zeroed after release, and
 //! released on every exit path, so no path leaks or double-frees.
 
+mod guarded;
 mod templates;
 
 use crate::ast::{BinOp, UnOp};
@@ -20,6 +21,10 @@ use templates::fill;
 pub const RUNTIME: &str = include_str!("../../runtime/thorn_rt.h");
 
 pub fn generate(p: TProgram, src: &Source) -> String {
+    generate_experimental(p, src, false)
+}
+
+pub(crate) fn generate_experimental(p: TProgram, src: &Source, guarded_loops: bool) -> String {
     // Parameters a function changes are passed with a reference of their own (+1), which the
     // function releases; it can then change them in place when the caller held the only one.
     let consumed = p
@@ -37,6 +42,7 @@ pub fn generate(p: TProgram, src: &Source) -> String {
         })
         .collect();
     let mut g = Gen {
+        guarded_loops,
         t: p.types,
         consumed,
         fns: &p.fns,
@@ -62,6 +68,7 @@ pub fn generate(p: TProgram, src: &Source) -> String {
 }
 
 struct Gen<'a> {
+    guarded_loops: bool,
     t: TypeTable,
     /// Per function, per parameter: whether callers pass it +1 (see `generate`).
     consumed: Vec<Vec<bool>>,
@@ -141,6 +148,8 @@ impl Val {
 }
 
 struct Fx<'f> {
+    versioned: bool,
+    guarded_list: Option<LocalId>,
     f: &'f TFn,
     out: String,
     decls: Vec<String>,
@@ -1067,6 +1076,8 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         let f = &self.fns[fid];
         // the base frame holds temporaries of the function's final value expression
         let mut fx = Fx {
+            versioned: false,
+            guarded_list: None,
             f,
             out: String::new(),
             decls: vec![],
@@ -1469,6 +1480,15 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 }
                 let value = if read { value } else { None };
                 let i = self.owned_tmp(fx, idx);
+                if let TPlaceKind::Local(id) = base.kind {
+                    if fx.guarded_list == Some(id) {
+                        let list = fx.lv(id);
+                        return (
+                            format!("(&{list}->data[{i}])"),
+                            value.map(|v| format!("({v})->data[{i}]")),
+                        );
+                    }
+                }
                 let k = self.key(base.ty);
                 match self.kind(base.ty) {
                     TyKind::Map(..) => (
@@ -1568,13 +1588,38 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                     None => fx.line(&format!("{st} = 1;")),
                 }
                 let v = lname(fx, *var);
-                fx.line(&format!("for (; {st} > 0 ? {i} < {hi} : {i} > {hi}; ) {{"));
-                fx.indent += 1;
-                fx.line(&format!("{v} = {i};"));
-                fx.line(&format!(
-                    "if (__builtin_add_overflow({i}, {st}, &{i})) {i} = {hi};"
-                ));
-                self.loop_body(fx, body);
+                let emit_loop = |this: &mut Self, fx: &mut Fx<'a>| {
+                    fx.line(&format!("for (; {st} > 0 ? {i} < {hi} : {i} > {hi}; ) {{"));
+                    fx.indent += 1;
+                    fx.line(&format!("{v} = {i};"));
+                    fx.line(&format!(
+                        "if (__builtin_add_overflow({i}, {st}, &{i})) {i} = {hi};"
+                    ));
+                    this.loop_body(fx, body);
+                };
+                let proof = if self.guarded_loops && !fx.versioned {
+                    guarded::prove(fx.f, &self.t, header, body)
+                } else {
+                    None
+                };
+                if let Some(p) = proof {
+                    let list = fx.lv(p.local);
+                    fx.line(&format!("/* guarded list loop */ if ({list} && {list}->rc == 1 && {list}->len >= INT64_C({})) {{",p.length));
+                    fx.indent += 1;
+                    fx.versioned = true;
+                    fx.guarded_list = Some(p.local);
+                    emit_loop(self, fx);
+                    fx.guarded_list = None;
+                    fx.indent -= 1;
+                    fx.line("} else {");
+                    fx.indent += 1;
+                    emit_loop(self, fx);
+                    fx.versioned = false;
+                    fx.indent -= 1;
+                    fx.line("}");
+                } else {
+                    emit_loop(self, fx);
+                }
             }
             TFor::List { vars, list } => {
                 let src = self.owned_tmp(fx, list);
@@ -2201,6 +2246,9 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 let b = self.operand_before(fx, base, std::iter::once(idx.as_ref()));
                 let i = self.expr(fx, idx);
                 match self.kind(base.ty) {
+                    TyKind::List(_) if matches!(base.kind,TExprKind::Local(id) if fx.guarded_list==Some(id)) => {
+                        Val::b(format!("({})->data[{}]", b.c, i.c))
+                    }
                     TyKind::List(_) => Val::b(format!(
                         "get_{}({}, {}, {line})",
                         self.key(base.ty),

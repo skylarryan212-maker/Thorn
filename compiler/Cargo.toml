@@ -11,3 +11,6 @@ name = "thorn"
 path = "src/main.rs"
 
 [dependencies]
+
+[features]
+experimental-guarded-loops = []
