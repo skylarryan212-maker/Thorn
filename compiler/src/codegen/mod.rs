@@ -88,7 +88,9 @@ struct Gen<'a> {
     fnvals: String,
 }
 
-/// What a list-consuming builtin walks: a list value (C expression and type) or a range of ints.
+/// What a list-consuming builtin walks: a list value (C expression and type), a range of ints,
+/// or the pieces of a string (`s.lines`, `s.split`, `s.split(sep)`, `s.words`, `s.chars`) made
+/// one at a time by the runtime's `str_next_KIND`, each released at the end of its iteration.
 enum Seq {
     List(String, Ty),
     Range {
@@ -96,6 +98,27 @@ enum Seq {
         hi: String,
         step: String,
     },
+    Pieces {
+        kind: &'static str,
+        src: String,
+        sep: Option<String>,
+    },
+}
+
+/// A string builtin whose list result can be walked one piece at a time: the runtime cursor
+/// kind, the string, and the separator of `split(sep)`.
+fn string_pieces(e: &TExpr) -> Option<(&'static str, &TExpr, Option<&TExpr>)> {
+    let TExprKind::Builtin(b, a) = &e.kind else {
+        return None;
+    };
+    match b {
+        Builtin::Lines => Some(("line", &a[0], None)),
+        Builtin::Split => Some(("ws", &a[0], None)),
+        Builtin::SplitSep => Some(("sep", &a[0], Some(&a[1]))),
+        Builtin::Words => Some(("word", &a[0], None)),
+        Builtin::Chars => Some(("char", &a[0], None)),
+        _ => None,
+    }
 }
 
 /// Where each suffix property last occurs. No suffix includes the first item.
@@ -1576,6 +1599,31 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 ));
                 self.loop_body(fx, body);
             }
+            TFor::List {
+                vars: ForVars::One(var),
+                list,
+            } if string_pieces(list).is_some() => {
+                // `for l in s.lines`: walk the pieces without building the list. Each piece is a
+                // new reference that moves into the loop variable.
+                let (kind, s, sep) = string_pieces(list).unwrap();
+                let Seq::Pieces { kind, src, sep } =
+                    self.open_pieces(fx, kind, s, sep, self.line(list.span))
+                else {
+                    unreachable!()
+                };
+                let pos = fx.tmp_plain("int64_t".into());
+                let piece = fx.tmp_plain(self.cty(Ty::STR));
+                let sep = sep.map_or(String::new(), |s| format!("{s}, "));
+                fx.line(&format!("{pos} = 0;"));
+                fx.line("for (;;) {");
+                fx.indent += 1;
+                fx.line(&format!(
+                    "if (!str_next_{kind}({src}, {sep}&{pos}, &{piece})) break;"
+                ));
+                let v = lname(fx, *var);
+                fx.line(&format!("release_str({v}); {v} = {piece};"));
+                self.loop_body(fx, body);
+            }
             TFor::List { vars, list } => {
                 let src = self.owned_tmp(fx, list);
                 let k = self.key(list.ty);
@@ -2927,6 +2975,9 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         match seq {
             Seq::List(c, ty) => format!("len_{}({c})", self.key(*ty)),
             Seq::Range { lo, hi, step } => format!("rt_range_len({lo}, {hi}, {step})"),
+            Seq::Pieces { .. } => {
+                unreachable!("pieces are walked only by builtins that need no length")
+            }
         }
     }
 
@@ -2953,10 +3004,47 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 ));
                 v
             }
+            Seq::Pieces { kind, src, sep } => {
+                let pos = fx.tmp_plain("int64_t".into());
+                fx.line(&format!("{pos} = 0;"));
+                fx.line(&format!("for ({i} = 0; ; {i}++) {{"));
+                fx.indent += 1;
+                fx.frames.push(vec![]);
+                // The piece belongs to this iteration's frame, which releases it at the end of
+                // the iteration and before any `break` a builtin emits.
+                let el = fx.tmp(self.cty(Ty::STR), Ty::STR, true);
+                let sep = sep.as_ref().map_or(String::new(), |s| format!("{s}, "));
+                fx.line(&format!(
+                    "if (!str_next_{kind}({src}, {sep}&{pos}, &{el})) break;"
+                ));
+                return (i, el);
+            }
         };
         fx.indent += 1;
         fx.frames.push(vec![]);
         (i, el)
+    }
+
+    /// Hold the string (and separator) of `s.lines`-like pieces for a walk: the walk reads them
+    /// after later code may have changed the variables they came from. An empty separator stops
+    /// the program here, where building the list would have.
+    fn open_pieces(
+        &mut self,
+        fx: &mut Fx<'a>,
+        kind: &'static str,
+        s: &'a TExpr,
+        sep: Option<&'a TExpr>,
+        line: usize,
+    ) -> Seq {
+        let src = self.owned_tmp(fx, s);
+        let sep = sep.map(|x| {
+            let v = self.owned_tmp(fx, x);
+            fx.line(&format!(
+                "if (str_bytes({v}) == 0) rt_panic({line}, \"split separator is empty\");"
+            ));
+            v
+        });
+        Seq::Pieces { kind, src, sep }
     }
 
     /// The sequence a list-consuming builtin iterates. `range(...)` is not built when the builtin
@@ -2983,12 +3071,20 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 | B::Join
                 | B::SetFrom
         );
-        let TExprKind::Builtin(B::Range, rargs) = &arg.kind else {
-            return None;
-        };
         if !walks_once {
             return None;
         }
+        // Pieces of a string: for builtins that need neither the length up front nor an element
+        // after the walk (min and max by key return the best element of the list).
+        if let Some((kind, s, sep)) = string_pieces(arg) {
+            if matches!(b, B::Sum | B::MinBy(_) | B::MaxBy(_) | B::Enumerate) {
+                return None;
+            }
+            return Some(self.open_pieces(fx, kind, s, sep, line));
+        }
+        let TExprKind::Builtin(B::Range, rargs) = &arg.kind else {
+            return None;
+        };
         // The fused range must freeze its bounds just like a materialized range, before
         // evaluating any trailing builtin arguments or entering the loop.
         let vals: Vec<String> = rargs.iter().map(|r| self.owned_tmp(fx, r)).collect();
@@ -3234,6 +3330,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 match &seq {
                     Seq::Range { lo, step, .. } => Val::b(format!("({lo} + {best} * {step})")),
                     Seq::List(c, _) => Val::b(format!("{c}->data[{best}]")),
+                    Seq::Pieces { .. } => unreachable!("not walked as pieces"),
                 }
             }
             B::Sort => owned!(format!("sort_{k0}({})", a[0])),
@@ -3270,14 +3367,23 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 _ => owned!(format!("rev_{k0}({})", a[0])),
             },
             B::MapF(f) => {
-                let n = fx.tmp_plain("int64_t".into());
-                fx.line(&format!("{n} = {};", self.seq_len(&seq)));
-                let res = self.new_owned(fx, ty, &format!("{n} ? alloc_{rk}({n}) : NULL"));
+                let sized = !matches!(seq, Seq::Pieces { .. });
+                let res = if sized {
+                    let n = fx.tmp_plain("int64_t".into());
+                    fx.line(&format!("{n} = {};", self.seq_len(&seq)));
+                    self.new_owned(fx, ty, &format!("{n} ? alloc_{rk}({n}) : NULL"))
+                } else {
+                    self.new_owned(fx, ty, &format!("(({})NULL)", self.cty(ty)))
+                };
                 let clo = self.addressable(fx, vals[1].clone(), at(1));
                 let (_, el) = self.open_seq(fx, &seq);
                 let r = self.lambda_call(fx, f, &clo, &[el]);
                 let rv = self.take(fx, r, self.elem(ty));
-                fx.line(&format!("{}->data[{}->len++] = {rv};", res.c, res.c));
+                if sized {
+                    fx.line(&format!("{}->data[{}->len++] = {rv};", res.c, res.c));
+                } else {
+                    fx.line(&format!("push_{rk}(&{}, {rv});", res.c));
+                }
                 self.close_loop(fx);
                 res
             }

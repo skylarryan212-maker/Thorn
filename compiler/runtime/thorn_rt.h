@@ -763,70 +763,116 @@ static void strs_push(RtStrs *v, Str s) {
     v->p[v->n++] = s;
 }
 
+/* Pieces of a string, one at a time. Each `str_next_*` returns false when no piece is left;
+   otherwise it stores a new reference to the next piece in *out and advances *pos, which starts
+   at 0. The list builders below are made from them, so a loop that walks the pieces without
+   building the list (generated code does this for `for l in s.lines` and `s.split.map{...}`)
+   sees exactly the pieces the list would hold. */
+static inline bool str_next_ws(Str s, int64_t *pos, Str *out) {
+    int64_t n = str_bytes(s), i = *pos;
+    const char *p = str_ptr(s);
+    while (i < n && rt_isspace((unsigned char)p[i])) i++;
+    if (i >= n) {
+        *pos = n;
+        return false;
+    }
+    int64_t j = i;
+    while (j < n && !rt_isspace((unsigned char)p[j])) j++;
+    *out = j - i == 1 ? str_char((unsigned char)p[i]) : str_new(p + i, j - i);
+    *pos = j;
+    return true;
+}
+
+/* The separator is not empty (callers check). *pos is -1 once the last piece is taken. */
+static inline bool str_next_sep(Str s, Str sep, int64_t *pos, Str *out) {
+    int64_t i = *pos;
+    if (i < 0) return false;
+    int64_t j = str_find_bytes(s, sep, i);
+    if (j >= 0) {
+        *out = str_new(s->data + i, j - i);
+        *pos = j + str_bytes(sep);
+    } else {
+        *out = str_new(str_ptr(s) + i, str_bytes(s) - i);
+        *pos = -1;
+    }
+    return true;
+}
+
+static inline bool str_next_line(Str s, int64_t *pos, Str *out) {
+    int64_t n = str_bytes(s), i = *pos;
+    if (i >= n) return false;
+    const char *p = s->data;
+    const char *nl = memchr(p + i, '\n', (size_t)(n - i));
+    int64_t j = nl ? nl - p : n;
+    int64_t e = (j > i && p[j - 1] == '\r') ? j - 1 : j;
+    *out = str_new(p + i, e - i);
+    *pos = j + 1;
+    return true;
+}
+
+static inline bool str_next_word(Str s, int64_t *pos, Str *out) {
+    int64_t n = str_bytes(s), i = *pos;
+    const char *p = str_ptr(s);
+    while (i < n && !rt_is_alpha((unsigned char)p[i])) i++;
+    if (i >= n) {
+        *pos = n;
+        return false;
+    }
+    int64_t j = i;
+    while (j < n && rt_is_alpha((unsigned char)p[j])) j++;
+    *out = j - i == 1 ? str_char((unsigned char)p[i]) : str_new(p + i, j - i);
+    *pos = j;
+    return true;
+}
+
+static inline bool str_next_char(Str s, int64_t *pos, Str *out) {
+    int64_t n = str_bytes(s), i = *pos;
+    if (i >= n) return false;
+    unsigned char c = (unsigned char)s->data[i];
+    int64_t w = utf8_bounded_width(c, n - i);
+    *out = w == 1 ? str_char(c) : str_new(s->data + i, w);
+    *pos = i + w;
+    return true;
+}
+
 static RtStrs str_split_ws(Str s) {
     RtStrs v = {0};
-    int64_t n = str_bytes(s), i = 0;
-    const char *p = str_ptr(s);
-    while (i < n) {
-        while (i < n && rt_isspace((unsigned char)p[i])) i++;
-        int64_t j = i;
-        while (j < n && !rt_isspace((unsigned char)p[j])) j++;
-        if (j > i) strs_push(&v, j - i == 1 ? str_char((unsigned char)p[i]) : str_new(p + i, j - i));
-        i = j;
-    }
+    int64_t i = 0;
+    Str x;
+    while (str_next_ws(s, &i, &x)) strs_push(&v, x);
     return v;
 }
 
 static RtStrs str_split_sep(Str s, Str sep, int line) {
     RtStrs v = {0};
-    int64_t m = str_bytes(sep);
-    if (m == 0) rt_panic(line, "split separator is empty");
-    int64_t i = 0, j;
-    while ((j = str_find_bytes(s, sep, i)) >= 0) {
-        strs_push(&v, str_new(s->data + i, j - i));
-        i = j + m;
-    }
-    strs_push(&v, str_new(str_ptr(s) + i, str_bytes(s) - i));
+    if (str_bytes(sep) == 0) rt_panic(line, "split separator is empty");
+    int64_t i = 0;
+    Str x;
+    while (str_next_sep(s, sep, &i, &x)) strs_push(&v, x);
     return v;
 }
 
 static RtStrs str_lines(Str s) {
     RtStrs v = {0};
-    int64_t n = str_bytes(s), i = 0;
-    const char *p = str_ptr(s);
-    while (i < n) {
-        const char *nl = memchr(p + i, '\n', (size_t)(n - i));
-        int64_t j = nl ? nl - p : n;
-        int64_t e = (j > i && p[j - 1] == '\r') ? j - 1 : j;
-        strs_push(&v, str_new(p + i, e - i));
-        i = j + 1;
-    }
+    int64_t i = 0;
+    Str x;
+    while (str_next_line(s, &i, &x)) strs_push(&v, x);
     return v;
 }
 
 static RtStrs str_words(Str s) {
     RtStrs v = {0};
-    int64_t n = str_bytes(s), i = 0;
-    const char *p = str_ptr(s);
-    while (i < n) {
-        while (i < n && !rt_is_alpha((unsigned char)p[i])) i++;
-        int64_t j = i;
-        while (j < n && rt_is_alpha((unsigned char)p[j])) j++;
-        if (j > i) strs_push(&v, str_new(p + i, j - i));
-        i = j;
-    }
+    int64_t i = 0;
+    Str x;
+    while (str_next_word(s, &i, &x)) strs_push(&v, x);
     return v;
 }
 
 static RtStrs str_chars(Str s) {
     RtStrs v = {0};
-    int64_t n = str_bytes(s), i = 0;
-    while (i < n) {
-        unsigned char c = (unsigned char)s->data[i];
-        int64_t w = utf8_bounded_width(c, n - i);
-        strs_push(&v, w == 1 ? str_char(c) : str_new(s->data + i, w));
-        i += w;
-    }
+    int64_t i = 0;
+    Str x;
+    while (str_next_char(s, &i, &x)) strs_push(&v, x);
     return v;
 }
 
