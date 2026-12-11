@@ -316,6 +316,9 @@ struct Fx<'f> {
     appended: HashSet<LocalId>,
     /// Loop variables that walk the characters of a string (see `char_locals`).
     char_locals: HashSet<LocalId>,
+    /// `xs.sort{key}[:k]` with a literal k: the arguments of that `sort` call, and k. The sort
+    /// keeps only its first k elements, found without sorting the rest.
+    top_k: Option<(usize, i64)>,
 }
 
 impl<'a> Gen<'a> {
@@ -1031,6 +1034,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         if self.sortperm_done.insert(key) {
             let (c, k) = (self.cty(key), self.key(key));
             writeln!(self.protos, "static void sortperm_{k}(const {c} *keys, int64_t *perm, int64_t *tmp, int64_t n);").unwrap();
+            writeln!(self.protos, "static int64_t sorttop_{k}(const {c} *keys, int64_t *perm, int64_t *tmp, int64_t n, int64_t k);").unwrap();
             self.helpers += &fill(
                 templates::SORT_PERM,
                 &[("$E", c.as_str()), ("$EK", k.as_str())],
@@ -1265,6 +1269,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             narrow: narrow::narrow_locals(f, &self.t),
             appended: appended_strings(f, &self.t),
             char_locals: char_locals(f),
+            top_k: None,
         };
         for (i, (_, ty)) in f.locals.iter().enumerate() {
             let i = i as LocalId;
@@ -2644,6 +2649,25 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 }
             }
             TExprKind::Slice(base, lo, hi) => {
+                // `xs.sort{key}[:k]`: the sort yields its first k elements itself, in the stable
+                // order, without sorting the others (see `sorttop` in templates.rs).
+                if let (TExprKind::Builtin(Builtin::SortBy(_), args), Some(k)) = (
+                    &base.kind,
+                    hi.as_deref().and_then(|h| match h.kind {
+                        TExprKind::Int(k) if k >= 0 => i64::try_from(k).ok(),
+                        _ => None,
+                    }),
+                ) {
+                    if lo
+                        .as_deref()
+                        .is_none_or(|l| matches!(l.kind, TExprKind::Int(0)))
+                    {
+                        fx.top_k = Some((args.as_ptr() as usize, k));
+                        let v = self.expr(fx, base);
+                        fx.top_k = None;
+                        return v;
+                    }
+                }
                 let b =
                     self.operand_before(fx, base, lo.as_deref().into_iter().chain(hi.as_deref()));
                 let l = lo
@@ -3972,6 +3996,13 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             }
             B::Sort => owned!(format!("sort_{k0}({})", a[0])),
             B::SortBy(f) => {
+                let top = match fx.top_k {
+                    Some((p, k)) if p == args.as_ptr() as usize => {
+                        fx.top_k = None;
+                        Some(k)
+                    }
+                    _ => None,
+                };
                 let kty = self.fns[f as usize].ret;
                 self.ensure_sortperm(kty);
                 let (kc, kk) = (self.cty(kty), self.key(kty));
@@ -3986,12 +4017,22 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 let rv = self.take(fx, r, kty);
                 fx.line(&format!("{keys}[{i}] = {rv}; {perm}[{i}] = {i};"));
                 self.close_loop(fx);
+                // How many sorted elements the result keeps: all, or k for `[:k]`.
+                let lim = if let Some(k) = top {
+                    let lim = fx.tmp_plain("int64_t".into());
+                    fx.line(&format!(
+                        "{lim} = sorttop_{kk}({keys}, {perm}, {perm} + {n}, {n}, INT64_C({k}));"
+                    ));
+                    lim
+                } else {
+                    fx.line(&format!(
+                        "sortperm_{kk}({keys}, {perm}, {perm} + {n}, {n});"
+                    ));
+                    n.clone()
+                };
+                let res = self.new_owned(fx, ty, &format!("{lim} ? alloc_{rk}({lim}) : NULL"));
                 fx.line(&format!(
-                    "sortperm_{kk}({keys}, {perm}, {perm} + {n}, {n});"
-                ));
-                let res = self.new_owned(fx, ty, &format!("{n} ? alloc_{rk}({n}) : NULL"));
-                fx.line(&format!(
-                    "for (int64_t si = 0; si < {n}; si++) {{ {}->data[si] = retain_{}({}->data[{perm}[si]]); release_{kk}({keys}[si]); }} if ({n}) {}->len = {n}; rt_free({keys}); rt_free({perm});",
+                    "for (int64_t si = 0; si < {lim}; si++) {}->data[si] = retain_{}({}->data[{perm}[si]]); if ({lim}) {}->len = {lim}; for (int64_t si = 0; si < {n}; si++) release_{kk}({keys}[si]); rt_free({keys}); rt_free({perm});",
                     res.c,
                     self.key(self.elem(at(0))),
                     a[0],
@@ -4295,8 +4336,17 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             B::Words => owned!(format!("from_strs_{rk}(str_words({}))", a[0])),
             B::Chars => owned!(format!("from_strs_{rk}(str_chars({}))", a[0])),
             B::Trim => owned!(format!("str_trim({})", a[0])),
-            B::Upper => owned!(format!("str_case({}, true)", a[0])),
-            B::Lower => owned!(format!("str_case({}, false)", a[0])),
+            B::Upper | B::Lower => {
+                let up = matches!(b, B::Upper);
+                // A temporary nothing else holds, such as `stdin` in `stdin.lower`, changes in
+                // place: no second copy of a large input.
+                if vals[0].owned {
+                    let v = self.take(fx, vals[0].clone(), at(0));
+                    owned!(format!("str_case_own({v}, {up})"))
+                } else {
+                    owned!(format!("str_case({}, {up})", a[0]))
+                }
+            }
             B::Replace => owned!(format!("str_replace({}, {}, {})", a[0], a[1], a[2])),
             B::Starts => Val::b(format!("str_starts({}, {})", a[0], a[1])),
             B::Ends => Val::b(format!("str_ends({}, {})", a[0], a[1])),

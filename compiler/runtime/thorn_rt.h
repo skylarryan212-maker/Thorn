@@ -1191,6 +1191,25 @@ static Str str_case(Str s, bool upper) {
     return r;
 }
 
+/* str_case for a string the caller hands over: one that nothing else holds changes in place. */
+static Str str_case_own(Str s, bool upper) {
+    if (!s || s->rc != 1) {
+        Str r = str_case(s, upper);
+        release_str(s);
+        return r;
+    }
+    const unsigned char from = upper ? 'a' : 'A';
+    unsigned char *p = (unsigned char *)s->data;
+    bool changed = false;
+    for (int64_t i = 0, n = s->len; i < n; i++) {
+        unsigned char c = p[i], d = (unsigned char)(c - from) < 26 ? 32 : 0;
+        p[i] = (unsigned char)(c ^ d);
+        changed |= d != 0;
+    }
+    if (changed) s->hash = 0;
+    return s;
+}
+
 static bool str_starts(Str s, Str p) {
     int64_t n = str_bytes(p);
     return n <= str_bytes(s) && memcmp(str_ptr(s), str_ptr(p), (size_t)n) == 0;

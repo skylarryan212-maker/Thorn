@@ -319,6 +319,27 @@ static void sortperm_$EK(const $E *keys, int64_t *perm, int64_t *tmp, int64_t n)
     while (i < h && j < n) perm[k++] = cmp_$EK(keys[perm[j]], keys[tmp[i]]) < 0 ? perm[j++] : tmp[i++];
     while (i < h) perm[k++] = tmp[i++];
 }
+/* `sort{key}[:k]`: the first min(k, n) indices of the stable order of keys[0..n) into perm, in
+   order. A short buffer of the best so far replaces sorting everything: an index enters only if its
+   key is smaller than the worst kept one, so equal keys keep their order. A large k sorts all. */
+static int64_t sorttop_$EK(const $E *keys, int64_t *perm, int64_t *tmp, int64_t n, int64_t k) {
+    if (k >= n || k > 64 || k * 8 > n) {
+        sortperm_$EK(keys, perm, tmp, n);
+        return k < n ? k : n;
+    }
+    if (k <= 0) return 0;
+    int64_t m = 0;
+    for (int64_t i = 0; i < n; i++) {
+        if (m == k && cmp_$EK(keys[i], keys[perm[k - 1]]) >= 0) continue;
+        int64_t j = m < k ? m++ : k - 1;
+        while (j > 0 && cmp_$EK(keys[i], keys[perm[j - 1]]) < 0) {
+            perm[j] = perm[j - 1];
+            j--;
+        }
+        perm[j] = i;
+    }
+    return m;
+}
 ";
 
 pub const MAP_STRUCT: &str = "\
