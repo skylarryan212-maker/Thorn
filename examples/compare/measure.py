@@ -136,14 +136,15 @@ def measure(tmp, thorn, repeats):
             bad = tmp/"bad.csv"
             bad.write_bytes(b"car,lap,ms\nVega,1,73\nVega,1,70\n")
             for cmd in commands.values():
-                if sp.run([*cmd, bad], capture_output=True, timeout=10).returncode == 0:
+                if sp.run([*cmd, bad.as_posix()], capture_output=True, timeout=10).returncode == 0:
                     raise ValueError("accepted repeated lap")
         for trial in range(repeats+1):
             for name in rng.sample(LANGS[app], len(LANGS[app])):
                 cmd = [*meter, *commands[name]]
                 if app == "laps":
                     start = now()
-                    run = sp.run([*cmd, inp], capture_output=True, check=True, timeout=30)
+                    # std.path uses slash paths on all hosts, including Windows.
+                    run = sp.run([*cmd, inp.as_posix()], capture_output=True, check=True, timeout=30)
                     elapsed = now()-start
                     if run.stdout.replace(b"\r\n", b"\n") != expected:
                         raise ValueError(f"{name}: CLI output mismatch")

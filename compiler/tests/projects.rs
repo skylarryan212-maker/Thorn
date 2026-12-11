@@ -163,6 +163,7 @@ if c.partition([-1,2,0],positive)!=([2],[-1,0]):panic("partition")
 if m.clamp(10,1,3)!=3||m.gcd(12,-18)!=6||m.hypot(3.0,4.0)!=5.0:panic("math")
 if m.mean([2.0,3.0])? !=2.5||m.lerp(1.0,2.0,0.5)!=1.5:panic("statistics")
 if p.clean("a/b/../c")!="a/c"||p.clean("/../b")!="/b"||p.extension(".data")!="":panic("paths")
+if !p.absolute("C:/a")||!p.absolute("z:/")||p.absolute("5:/a")||p.join("base","1:/x")!="base/1:/x":panic("drive prefix")
 if s.cut("🏁-car","-")!=("🏁","car",true)||s.collapse("a  b  ")!="a b":panic("strings")
 text="aé中🏁\0"
 if u.bytes(text)!=11||u.decode(u.encode(text))? !=text||u.from_points(u.points(text))? !=text:panic("UTF-8")
@@ -174,6 +175,10 @@ for seq in bad:
 f.save("sample.txt",text)?
 if f.text("sample.txt")? !=text:panic("file roundtrip")
 if (f.text("sample.txt\0extra")??"blocked")!="blocked":panic("NUL path")
+match f.text("🏁"*1024):
+ Ok(_):panic("long path")
+ Err(e):
+  if !e.starts("file name exceeds"):panic(e)
 "#);
     d.ok(&["check", "--library"]);
     d.ok(&["run"]);
@@ -251,7 +256,10 @@ if (process.status("not a program\0",[])??-1)!=-1:panic("bad executable")
 "#,
     );
     d.ok(&["check", "--library"]);
-    d.ok(&["run", "--", env!("CARGO_BIN_EXE_thorn")]);
+    // The nested command's output must reach this pipe even on Windows,
+    // where the child does not necessarily have an attached console.
+    let child = d.ok(&["run", "--", env!("CARGO_BIN_EXE_thorn")]);
+    assert_eq!(child, format!("thorn {}\n", env!("CARGO_PKG_VERSION")));
 }
 
 #[test]
@@ -280,7 +288,7 @@ fn pitwall_real_loopback_with_both_clients() {
                 .join("target/pitwall")
                 .with_extension(std::env::consts::EXE_EXTENSION),
         )
-        .args(["0", "5"])
+        .args(["0", "6"])
         .current_dir(&app.0)
         .stdout(Stdio::piped())
         .spawn()
@@ -309,6 +317,39 @@ fn pitwall_real_loopback_with_both_clients() {
     let mut text = String::new();
     stream.read_to_string(&mut text).unwrap();
     assert_eq!(text,"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\nConnection: close\r\n\r\nready");
+    // The example responds to an unknown method with a 404 and a message.
+    // The transport must withhold that message on HEAD.
+    let mut head = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    head.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    head.write_all(b"HEAD /no HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .unwrap();
+    let mut reply = String::new();
+    head.read_to_string(&mut reply).unwrap();
+    assert!(
+        reply.starts_with("HTTP/1.0 404 ") && reply.ends_with("\r\n\r\n"),
+        "{reply:?}"
+    );
+    // A 304 may advertise the size of the selected representation, even
+    // though the peer correctly sends no bytes after its headers.
+    let service = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let metadata_port = service.local_addr().unwrap().port();
+    let metadata = std::thread::spawn(move || {
+        let (mut stream, _) = service.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        for line in BufReader::new(&stream).lines() {
+            if line.unwrap().is_empty() {
+                break;
+            }
+        }
+        stream
+            .write_all(
+                b"HTTP/1.1 304 Not Modified\r\nContent-Length: 42\r\nConnection: close\r\n\r\n",
+            )
+            .unwrap();
+    });
     let d = Scratch::project();
     d.write(
         "src/main.th",
@@ -322,10 +363,13 @@ lap="{\"car\":\"🏁Ω\",\"ms\":234}"
 c=http.post("127.0.0.1",p,"/laps","application/json",lap)?
 if c.status!=201||c.content_type!="application/json"||c.body!=lap:panic("body")
 if http.post("127.0.0.1",p,"/laps","application/json","{}")?.status!=400:panic("input")
+cached=http.get("127.0.0.1",int(args[1])?,"/data")?
+if cached.status!=304||cached.body!="":panic("304 response")
 "#,
     );
     d.ok(&["check", "--library"]);
-    d.ok(&["run", "--", &port.to_string()]);
+    d.ok(&["run", "--", &port.to_string(), &metadata_port.to_string()]);
+    metadata.join().unwrap();
     for _ in 0..200 {
         if let Some(exit) = server.0.try_wait().unwrap() {
             assert!(exit.success());
@@ -408,6 +452,40 @@ fn source_packages_lock_and_recheck_transitive_inputs() {
 }
 
 #[test]
+fn nested_projects_keep_their_pins_and_module_identity() {
+    let d = Scratch::project();
+    let lib = "twice(n:int)  = n*2\n";
+    for path in ["src/units", "tests/measure"] {
+        d.ok(&["new", "--lib", path]);
+        d.write(&format!("{path}/src/lib.th"), lib);
+        d.write(&format!("{path}/src/helper.th"), "sample()=21\n");
+        d.ok(&["add", path]);
+    }
+    let pins = d.ok(&["deps"]);
+    d.write(
+        "src/main.th",
+        "use pkg.units\nuse pkg.measure\nprint( units.twice(3),measure.twice(4) )\n",
+    );
+    d.ok(&["fmt"]);
+    d.ok(&["fmt", "--check"]);
+    for path in ["src/units", "tests/measure"] {
+        assert_eq!(
+            fs::read_to_string(d.0.join(path).join("src/lib.th")).unwrap(),
+            lib
+        );
+    }
+    assert_eq!(d.ok(&["deps"]), pins);
+    assert_eq!(d.ok(&["run"]), "6 8\n");
+    d.write(
+        "src/main.th",
+        "use units.src.helper\nprint(helper.sample())\n",
+    );
+    let bad = d.invoke(&["check"]);
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("cannot find project module"));
+}
+
+#[test]
 fn formatting_checks_then_publishes_only_valid_files() {
     let d = Scratch::project();
     let path = d.0.join("src/main.th");
@@ -455,7 +533,7 @@ fn editor_uses_unsaved_imports_and_never_changes_disk() {
         r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#,
         r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"BASE/main.th","version":1,"text":"use greeting\nprint(greeting.hello(\"R\"))\n"}}}"#,
         r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"BASE/greeting.th","version":1,"text":"hello(name:str)=\"🏁\"+absent\n"}}}"#,
-        r#"{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"BASE/greeting.th","version":2},"contentChanges":[{"text":"hello(name:str) = name\n"}]}}"#,
+        r#"{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"BASE/greeting.th","version":2},"contentChanges":[{"text":"hello(name:str) = name\r\n"}]}}"#,
         r#"{"jsonrpc":"2.0","method":"textDocument/formatting","id":"a","params":{"textDocument":{"uri":"BASE/greeting.th"}}}"#,
         r#"{"jsonrpc":"2.0","method":"textDocument/documentSymbol","id":1,"params":{"textDocument":{"uri":"BASE/greeting.th"}}}"#,
         r#"{"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":"BASE/greeting.th"}}}"#,
@@ -472,7 +550,7 @@ fn editor_uses_unsaved_imports_and_never_changes_disk() {
     assert!(
         result.contains("utf-16")
             && result.contains(r#""name":"hello""#)
-            && result.contains(r#""newText":"hello(name:str)=name\n""#),
+            && result.contains(r#""newText":"hello(name:str)=name\r\n""#),
         "{result}"
     );
     let diagnostic = result

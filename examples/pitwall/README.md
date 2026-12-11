@@ -34,6 +34,8 @@ print(r.status,r.body)
   calls as a whole have no strict wall-clock guarantee. Only run this
   example on a trusted local machine.
 - Plain UTF-8 HTTP. Sends HTTP/1.0 with Content-Length and Connection: close.
+  HEAD, 204, 205 and 304 responses omit the body; HEAD, 204 and 304
+  also omit Content-Length.
   Accepts the simple HTTP/1.0 and HTTP/1.1 subset with bounded headers
   (16 KiB), bodies (1 MiB) and fixed lengths or a response ending at EOF.
   No TLS, transfer coding, persistent connections, redirects, upgrades,

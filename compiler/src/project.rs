@@ -230,9 +230,33 @@ fn read(path: &Path) -> Result<String, String> {
 }
 
 pub fn sources(dir: &Path, recursive: bool) -> Result<Vec<PathBuf>, String> {
+    scan_sources(dir, recursive, true)
+}
+
+// A nested package owns its files even when placed in src/ or tests/. The
+// formatter and loader must agree on that boundary: otherwise formatting a
+// parent can invalidate a dependency pin or expose a second module identity.
+pub(super) fn scan_sources(
+    dir: &Path,
+    recursive: bool,
+    stop_at_projects: bool,
+) -> Result<Vec<PathBuf>, String> {
     let err = |e| format!("cannot list {}: {e}", dir.display());
     if !fs::symlink_metadata(dir).map_err(err)?.is_dir() {
         return Err(format!("{} must be a directory, not a link", dir.display()));
+    }
+    if stop_at_projects {
+        match fs::symlink_metadata(dir.join(MANIFEST)) {
+            Ok(m) if m.is_file() => return Ok(vec![]),
+            Ok(_) => {
+                return Err(format!(
+                    "{} must be a regular file",
+                    dir.join(MANIFEST).display()
+                ))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(err(e)),
+        }
     }
     let mut list = vec![];
     for file in fs::read_dir(dir).map_err(err)? {
@@ -246,7 +270,7 @@ pub fn sources(dir: &Path, recursive: bool) -> Result<Vec<PathBuf>, String> {
             ));
         }
         if ty.is_dir() && recursive {
-            list.extend(sources(&path, true)?);
+            list.extend(scan_sources(&path, true, stop_at_projects)?);
         }
         if ty.is_file() && path.extension().is_some_and(|e| e == "th") {
             list.push(path);

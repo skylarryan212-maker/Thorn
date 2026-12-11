@@ -80,7 +80,8 @@ units = "vendor/units"
   interpolation contents), and checks token and parse equivalence. It keeps
   physical statement breaks and does not rename variables or assume a tokenizer.
   A parse error prevents all writes; successful writes are atomic per file, not
-  an atomic transaction across multiple files.
+  an atomic transaction across multiple files. Formatting in the editor and
+  on the command line preserves CRLF line endings.
 
 ## Local packages
 
@@ -105,6 +106,8 @@ together. Neither builds nor checks rewrite pins. When there are dependencies, m
   numbers, dashes and underscores. They are relative to the declaring manifest.
   A nested package can refer to a sibling via `../sibling` within the top
   project's directory. No absolute paths, links, remote URLs or install hooks.
+  A nested `thorn.toml` marks a separate project even inside `src/` or `tests/`:
+  its modules and formatting are not part of the parent project.
 - Each application sees a single version/location for each package name.
   Duplicate claims, cycles, inconsistent names and missing library entries
   are errors. A direct dependency exposes its `src/lib.th`, not its internal
@@ -129,7 +132,7 @@ remain available. Errors use v1 `T!str`, `?`, `??` or `match`.
 | `std.collections` | `chunks(xs,n)`, `distinct(xs)` and `intersection(a,b)` preserve order. `indexed`, `partition`, `binary_search` (first index or -1 in sorted input). |
 | `std.strings` | `cut(text,sep)` returns `(before,after,found)`. `without_prefix`, `without_suffix`, `pad_left`, `pad_right`, `collapse`. |
 | `std.unicode` | `bytes(s)` counts encoded bytes. `encode`, `decode`, `points`, `from_points`, `scalar`, `width`. UTF-8 and scalar values, not grapheme clusters or normalization. |
-| `std.files` | `text(path)?`, `lines(path)?`, `save(path,text)?`. Whole-file text I/O, not atomic replacement or streaming. `save` overwrites the destination. |
+| `std.files` | `text(path)?`, `lines(path)?`, `save(path,text)?`. Whole-file text I/O, not atomic replacement or streaming. `save` overwrites the destination. Path limit: 4,095 UTF-8 bytes; the OS may impose a lower limit. |
 | `std.path` | `join`, `name`, `parent`, `extension`, `clean` and `absolute`. Lexical slash paths, including `C:/folder`; not UNC or symlink resolution. |
 | `std.json` | `parse(s)?` preserves number spelling. `fields(v)?`, `elements(v)?`, `text(v)?`, `quote`, `array`, `object`. `Value.kind` and `Value.raw` expose validated slices. Use the parser, not hand-created records. Rejects duplicate keys, invalid surrogate pairs and nesting deeper than 64. |
 | `std.process` | `status(program,argv)?` returns the exit code; `check(program,argv)?` also fails on nonzero status. Synchronous, no shell, inherits stdio/environment. At most 1,023 arguments, no NUL; OS size and encoding limits apply. |

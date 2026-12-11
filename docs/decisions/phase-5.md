@@ -3,8 +3,8 @@
 This is the first usable-project implementation, not a claim that Thorn
 now provides all the APIs of a mature ecosystem. [Try a project](../projects.md)
 and see [the applications](../../examples/compare/README.md). The implementation
-covers the roadmap areas; selection of release demos, independent review and
-native platform validation are separate decisions.
+covers the roadmap areas; selection of release demos and native platform
+validation are separate decisions.
 
 ## Boundaries
 
@@ -63,3 +63,29 @@ full Unicode normalization, TLS, asynchronous or public HTTP service,
 editor-specific clients, a stable binary ABI or the Phase 6 agent study.
 See [the public modules](../../compiler/std) and [the guide](../projects.md)
 for limits and further examples.
+
+## Independent review
+
+A second pass on the implementation (base `42a97a5`, first candidate
+`609664b`) found integration issues rather than a need to change the
+compiler architecture:
+
+- Stop at a nested manifest when loading or formatting a project. Previously
+  a library under `src/` could appear twice, and `thorn fmt` changed its
+  contents without updating the lock. Verify that both pins and imports
+  survive a parent format without exposing the library's internal modules.
+- Preserve editor line endings as the CLI does. Recognize only lettered
+  drive prefixes and reject names that cannot fit the file runtime's buffer.
+  Use slash paths consistently in the application comparison.
+- Forward redirected child stdio on Windows with an explicit list of the
+  three duplicated handles. Check the child's captured output, not just its
+  exit status.
+- Suppress bodies on HEAD, 204, 205 and 304 responses. A 304 can describe
+  the selected representation's length without sending the representation;
+  check that case against a separate loopback responder.
+
+The original application timings remain measurements of that earlier
+revision. A repeat of the controls on the revised implementation checks
+outputs only. Linux testing and cross-linking do not replace the required
+native Windows and macOS jobs. This review is not the separate Phase 4
+architecture or optimization review.

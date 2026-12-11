@@ -191,7 +191,8 @@ fn idempotent_corpus() {
         "../bench/tasks-phase4",
     ] {
         let path = root.join(dir);
-        for source in project::sources(&path, true).unwrap() {
+        // The corpus explicitly includes examples made of several projects.
+        for source in project::scan_sources(&path, true, false).unwrap() {
             let text = fs::read_to_string(&source).unwrap().replace("\r\n", "\n");
             let formatted =
                 compact(&text, true).unwrap_or_else(|e| panic!("{}: {e}", source.display()));

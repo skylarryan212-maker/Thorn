@@ -117,6 +117,7 @@ fn range(text: &str, lo: usize, hi: usize) -> String {
 struct Document {
     uri: String,
     text: String,
+    crlf: bool,
     version: i32,
 }
 #[derive(Default)]
@@ -274,6 +275,7 @@ impl Session {
             Document {
                 uri: uri.to_owned(),
                 text: text.replace("\r\n", "\n"),
+                crlf: text.contains("\r\n"),
                 version,
             },
         );
@@ -286,9 +288,12 @@ impl Session {
         let text = &doc.text;
         let v1 = self.v1 || project::find_root(path.parent()?).is_ok();
         if method == "textDocument/formatting" {
-            let result = formatter::compact(text, v1).ok()?;
+            let mut result = formatter::compact(text, v1).ok()?;
             if result == *text {
                 return Some("[]".into());
+            }
+            if doc.crlf {
+                result = result.replace('\n', "\r\n");
             }
             return Some(format!(
                 r#"[{{"range":{},"newText":{}}}]"#,

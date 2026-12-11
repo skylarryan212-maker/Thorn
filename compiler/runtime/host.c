@@ -38,6 +38,46 @@ int64_t th_host_pause_ms(int64_t ms) {
     return 0;
 }
 
+/* A console can mask missing stdio inheritance. Preserve pipes and files
+   too, and pass only these three handles, not unrelated inheritable ones. */
+static HANDLE copy_stdio(DWORD which) {
+    HANDLE original=GetStdHandle(which);
+    if (!original || original==INVALID_HANDLE_VALUE) {
+        SECURITY_ATTRIBUTES sa={sizeof sa,NULL,TRUE};
+        HANDLE empty=CreateFileW(L"NUL",which==STD_INPUT_HANDLE?GENERIC_READ:GENERIC_WRITE,
+                                FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,0,NULL);
+        return empty==INVALID_HANDLE_VALUE?NULL:empty;
+    }
+    HANDLE process=GetCurrentProcess(),copy=NULL;
+    return DuplicateHandle(process,original,process,&copy,0,TRUE,DUPLICATE_SAME_ACCESS)?copy:NULL;
+}
+static bool start_child(wchar_t *cmd,PROCESS_INFORMATION *proc) {
+    STARTUPINFOEXW start={0};
+    start.StartupInfo.cb=sizeof start;
+    start.StartupInfo.dwFlags=STARTF_USESTDHANDLES;
+    HANDLE streams[3]={copy_stdio(STD_INPUT_HANDLE),copy_stdio(STD_OUTPUT_HANDLE),
+                       copy_stdio(STD_ERROR_HANDLE)};
+    bool created=false;
+    SIZE_T bytes=0;
+    if (!streams[0] || !streams[1] || !streams[2]) goto done;
+    start.StartupInfo.hStdInput=streams[0];
+    start.StartupInfo.hStdOutput=streams[1];
+    start.StartupInfo.hStdError=streams[2];
+    InitializeProcThreadAttributeList(NULL,1,0,&bytes);
+    if (!bytes || !(start.lpAttributeList=malloc(bytes))) goto done;
+    if (InitializeProcThreadAttributeList(start.lpAttributeList,1,0,&bytes)) {
+        if (UpdateProcThreadAttribute(start.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                      streams,sizeof streams,NULL,NULL))
+            created=CreateProcessW(NULL,cmd,NULL,NULL,TRUE,EXTENDED_STARTUPINFO_PRESENT,
+                                   NULL,NULL,&start.StartupInfo,proc)!=0;
+        DeleteProcThreadAttributeList(start.lpAttributeList);
+    }
+    free(start.lpAttributeList);
+done:
+    for(size_t i=0;i<3;i++) if(streams[i]) CloseHandle(streams[i]);
+    return created;
+}
+
 /* Quote for the standard Windows C argv convention. Backslashes double
    before quotes and at the closing quote; spaces never join arguments. */
 int64_t th_host_execute(ThornView v) {
@@ -65,10 +105,8 @@ int64_t th_host_execute(ThornView v) {
         ++at;
     }
     if(w>=32767) goto done;
-    STARTUPINFOW start={0};
-    start.cb=sizeof start;
     PROCESS_INFORMATION proc={0};
-    if (!CreateProcessW(NULL,cmd,NULL,NULL,FALSE,0,NULL,NULL,&start,&proc)) goto done;
+    if (!start_child(cmd,&proc)) goto done;
     DWORD code;
     if (WaitForSingleObject(proc.hProcess,INFINITE)==WAIT_OBJECT_0 &&
         GetExitCodeProcess(proc.hProcess,&code)) status=(int64_t)code;
@@ -224,6 +262,12 @@ static bool content_size(const char *data,size_t head,bool request,size_t *lengt
     if(memchr(data,0,head))return false;
     const char *p=strstr(data,"\r\n");
     if(!p||p==data)return false;
+    /* A 304's Content-Length describes the selected representation, not
+       the bytes following these headers. A 204 has no body either. */
+    const char *space=memchr(data,' ',(size_t)(p-data));
+    bool no_body=!request && space && p-space>=4 &&
+        (p-space==4 || space[4]==' ') &&
+        (!memcmp(space+1,"204",3) || !memcmp(space+1,"304",3));
     p+=2;
     bool found=false;
     size_t n=0;
@@ -250,7 +294,7 @@ static bool content_size(const char *data,size_t head,bool request,size_t *lengt
         }
         p=eol+2;
     }
-    *length=(found||request)?head+n:SIZE_MAX;
+    *length=no_body?head:(found||request)?head+n:SIZE_MAX;
     return true;
 }
 static ThornResult receive_http(Socket s,bool request){
