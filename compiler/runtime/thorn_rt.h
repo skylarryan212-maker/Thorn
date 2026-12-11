@@ -718,7 +718,9 @@ static inline void str_reserve(Str *sb, int64_t extra) {
     str_reserve_more(sb, extra);
 }
 
-static void sb_add(Str *sb, const char *p, int64_t n) {
+/* Out of line: inlined, it changed register allocation in hot loops that only end with output
+   (Life 9.7 -> 11.9 ms). */
+static __attribute__((noinline)) void sb_add(Str *sb, const char *p, int64_t n) {
     if (n == 0) return;
     str_reserve(sb, n);
     Str s = *sb;
