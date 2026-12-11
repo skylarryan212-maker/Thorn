@@ -202,6 +202,8 @@ Other commits:
 - **Code-shape tests** list which loops are versioned, which tables stay narrow and which lists
   are folded: `guarded_loops.rs`, `narrow_tables.rs` and `folded_lists.rs`.
 - Every timed run's output matched `tests/3.out`.
+- **Only the author has reviewed this work.** An independent deep review of it and of #30 is
+  recommended in [#34](https://github.com/skylarryan212-maker/Thorn/issues/34).
 - **CI checks the six new tasks only on their examples and medium inputs.** Their large inputs are
   generated, not committed, and the workflow step that would generate them needs a push with
   GitHub's `workflow` permission, which this work did not have. They are checked by every
