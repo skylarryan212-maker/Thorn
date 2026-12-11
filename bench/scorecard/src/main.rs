@@ -29,7 +29,6 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -472,8 +471,15 @@ fn real_main() -> Result<(), String> {
     }
     let work = std::env::temp_dir().join(format!("thorn-scorecard-{}", std::process::id()));
     // Private whatever the umask: thorn refuses a build cache under a directory others can write.
-    fs::DirBuilder::new()
-        .mode(0o700)
+    #[cfg(unix)]
+    let builder = {
+        let mut b = fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b
+    };
+    #[cfg(not(unix))]
+    let builder = fs::DirBuilder::new();
+    builder
         .create(&work)
         .map_err(|e| format!("{}: {e}", work.display()))?;
     let result = measure(&args, &tasks, &work);
