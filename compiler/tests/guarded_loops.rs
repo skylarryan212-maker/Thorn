@@ -41,6 +41,9 @@ fn checks_runtime_bounds_at_entry() {
         "a=[1,2,3]\nfor i in range(-1,3):a[i]=a[i]+a[i]\nprint(a)\n",
         "a=[1,2,3]\nfor i in range(0,3,2):a[i]=a[i]+a[i]\nprint(a)\n",
         "n=int(stdin)\ns=[true]*(n+1)\nfor j in range(4,n+1,2):s[j]=false\nprint(s)\n",
+        // an inner loop starting at an outer variable whose bounds are known only at run time:
+        // the outer loop is not versioned, and the inner one checks its own start at entry
+        "a=[1,2,3]\nfor j in range(-5,3):\n for k in range(j,3):a[k]=a[k]+a[k]\nprint(a)\n",
     ] {
         for v1 in [false, true] {
             let mut s = Source::new("guard.th", p);

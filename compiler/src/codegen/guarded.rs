@@ -86,13 +86,16 @@ impl Scan<'_> {
     }
     // A nonnegative lower bound plus a positive unit step and a positive constant exclusive end.
     // Addition remains checked in the emitted loop header, even if it would overflow.
+    // An induction variable counts only with static bounds: the outer loop's variable with
+    // bounds known at run time is checked at entry only when it indexes the list itself.
     fn nonnegative(&self, x: &TExpr) -> bool {
+        let bounded = |id: LocalId| self.ranges.iter().any(|(v, h)| *v == id && h.is_some());
         match &x.kind {
             TExprKind::Int(k) => *k >= 0,
-            TExprKind::Local(id) => self.ranges.iter().any(|(i, _)| i == id),
+            TExprKind::Local(id) => bounded(*id),
             TExprKind::Binary(BinOp::Add, a, b) => {
-                matches!(a.kind,TExprKind::Local(i) if self.ranges.iter().any(|(v,_)|*v==i))
-                    && matches!(b.kind,TExprKind::Int(k) if k>=0)
+                matches!(a.kind, TExprKind::Local(i) if bounded(i))
+                    && matches!(b.kind, TExprKind::Int(k) if k >= 0)
             }
             _ => false,
         }
