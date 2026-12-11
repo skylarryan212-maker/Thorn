@@ -27,6 +27,7 @@
 #endif
 
 #define RT_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#define RT_LIKELY(x) __builtin_expect(!!(x), 1)
 #define RT_NORETURN __attribute__((noreturn))
 #define RT_COLD __attribute__((cold, noinline))
 
@@ -165,6 +166,15 @@ static void *rt_realloc(void *p, size_t n) {
 }
 #else
 #define RT_CHECK_LIVE(rc) ((void)0)
+/* Sanitizer builds use malloc for every block, so that their checks see each one. */
+#if defined(__SANITIZE_ADDRESS__) || defined(THORN_PLAIN_MALLOC)
+#define RT_PLAIN_MALLOC 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(memory_sanitizer)
+#define RT_PLAIN_MALLOC 1
+#endif
+#endif
+#ifdef RT_PLAIN_MALLOC
 static inline void *rt_alloc(size_t n) {
     void *p = malloc(n);
     if (RT_UNLIKELY(!p)) rt_oom();
@@ -181,6 +191,104 @@ static inline void *rt_realloc(void *p, size_t n) {
     return p;
 }
 static inline void rt_free(void *p) { free(p); }
+#else
+/* Small blocks come from size classes: a free list per 16-byte class, refilled from 64 KiB
+   chunks, so most allocations and frees take a few instructions instead of malloc's bins.
+   Programs are single-threaded; threads will need lists of their own. Every block starts with an
+   8-byte header holding its class, or 0 for a block from malloc. A class block that grows past
+   RT_GROW_MAX moves to malloc, which can extend it in place: a container that keeps growing
+   would otherwise leave a free block behind in every class it passed through. */
+#define RT_GRAIN 16
+#define RT_SMALL_MAX 512 /* the largest class block, header included */
+#define RT_GROW_MAX 128  /* the largest class block a growing block moves into */
+static void *rt_free_lists[RT_SMALL_MAX / RT_GRAIN + 1];
+static char *rt_chunk_p, *rt_chunk_e;
+
+static inline void rt_push_free(void *p, size_t c) {
+    *(void **)p = rt_free_lists[c];
+    rt_free_lists[c] = p;
+}
+
+RT_COLD static void *rt_carve(size_t c) {
+    size_t bytes = c * RT_GRAIN;
+    if ((size_t)(rt_chunk_e - rt_chunk_p) < bytes) {
+        /* What is left of the chunk becomes a free block of its own size. */
+        size_t rest = (size_t)(rt_chunk_e - rt_chunk_p);
+        if (rest >= RT_GRAIN) {
+            ((uint64_t *)rt_chunk_p)[0] = rest / RT_GRAIN;
+            rt_push_free((uint64_t *)rt_chunk_p + 1, rest / RT_GRAIN);
+        }
+        size_t size = (size_t)64 << 10;
+        rt_chunk_p = (char *)malloc(size);
+        if (RT_UNLIKELY(!rt_chunk_p)) rt_oom();
+        rt_chunk_e = rt_chunk_p + size;
+    }
+    uint64_t *b = (uint64_t *)rt_chunk_p;
+    rt_chunk_p += bytes;
+    b[0] = c;
+    return b + 1;
+}
+
+static void *rt_big_alloc(size_t n) {
+    if (RT_UNLIKELY(n > SIZE_MAX - 8)) rt_oom();
+    uint64_t *b = (uint64_t *)malloc(n + 8);
+    if (RT_UNLIKELY(!b)) rt_oom();
+    b[0] = 0;
+    return b + 1;
+}
+
+static inline void *rt_alloc(size_t n) {
+    if (RT_LIKELY(n <= RT_SMALL_MAX - 8)) {
+        size_t c = (n + 8 + RT_GRAIN - 1) / RT_GRAIN;
+        void *p = rt_free_lists[c];
+        if (RT_LIKELY(p != NULL)) {
+            rt_free_lists[c] = *(void **)p;
+            return p;
+        }
+        return rt_carve(c);
+    }
+    return rt_big_alloc(n);
+}
+
+static inline void rt_free(void *p) {
+    if (!p) return;
+    uint64_t c = ((uint64_t *)p)[-1];
+    if (RT_LIKELY(c != 0)) rt_push_free(p, c);
+    else free((uint64_t *)p - 1);
+}
+
+static inline void *rt_calloc(size_t count, size_t size) {
+    size_t n;
+    if (RT_UNLIKELY(__builtin_mul_overflow(count, size, &n))) rt_oom();
+    if (n <= RT_SMALL_MAX - 8) {
+        void *p = rt_alloc(n);
+        memset(p, 0, n);
+        return p;
+    }
+    if (RT_UNLIKELY(n > SIZE_MAX - 8)) rt_oom();
+    /* calloc can hand over pages the system already zeroed, where memset would touch them all. */
+    uint64_t *b = (uint64_t *)calloc(1, n + 8);
+    if (RT_UNLIKELY(!b)) rt_oom();
+    return b + 1;
+}
+
+static void *rt_realloc(void *p, size_t n) {
+    if (!p) return rt_alloc(n);
+    uint64_t c = ((uint64_t *)p)[-1];
+    if (c != 0) {
+        size_t have = c * RT_GRAIN - 8;
+        if (n <= have) return p;
+        void *q = n <= RT_GROW_MAX - 8 ? rt_alloc(n) : rt_big_alloc(n);
+        memcpy(q, p, have);
+        rt_free(p);
+        return q;
+    }
+    if (RT_UNLIKELY(n > SIZE_MAX - 8)) rt_oom();
+    uint64_t *b = (uint64_t *)realloc((uint64_t *)p - 1, n + 8);
+    if (RT_UNLIKELY(!b)) rt_oom();
+    return b + 1;
+}
+#endif
 #endif
 
 /* Tables: the storage of a local `[int]` list that the compiler keeps narrow (codegen/narrow.rs).
@@ -189,13 +297,16 @@ static inline void rt_free(void *p) { free(p); }
 static void *rt_table_alloc(size_t bytes) {
     if (!bytes) return NULL;
 #if defined(__linux__) && !defined(THORN_DEBUG_ALLOC)
+    void *p;
     if (bytes >= ((size_t)2 << 20)) {
-        void *p;
         if (posix_memalign(&p, (size_t)2 << 20, bytes)) rt_oom();
-        return p;
+    } else if (!(p = malloc(bytes))) {
+        rt_oom();
     }
-#endif
+    return p;
+#else
     return rt_alloc(bytes);
+#endif
 }
 static void rt_table_free(void *p) {
 #if defined(__linux__) && !defined(THORN_DEBUG_ALLOC)
