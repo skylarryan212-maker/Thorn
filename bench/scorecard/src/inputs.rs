@@ -634,8 +634,102 @@ fn matmul(size: Size) -> String {
     out
 }
 
+/// 35-kmp: a text over three letters, so that matches and fallbacks are frequent; half the
+/// patterns are cut from the text, the rest random.
+fn kmp(size: Size) -> String {
+    let (n, k) = match size {
+        Size::Medium => (3000, 12),
+        Size::Large => (1_000_000, 24),
+    };
+    let mut r = Rng::new(match size {
+        Size::Medium => "35-kmp/medium",
+        Size::Large => "35-kmp/large",
+    });
+    let t = r.word(b"abc", n, n);
+    let mut out = format!("{k}\n{t}\n");
+    for i in 0..k {
+        let p = if i % 2 == 0 {
+            let len = r.range(3, 30) as usize;
+            let at = r.below((t.len() - len) as u64) as usize;
+            t[at..at + len].to_string()
+        } else {
+            r.word(b"abc", 3, 12)
+        };
+        writeln!(out, "{p}").unwrap();
+    }
+    out
+}
+
+/// 36-knapsack: weights up to a twentieth of the capacity, so that many items fit.
+fn knapsack(size: Size) -> String {
+    let (n, cap) = match size {
+        Size::Medium => (40, 2000),
+        Size::Large => (400, 100_000),
+    };
+    let mut r = Rng::new(match size {
+        Size::Medium => "36-knapsack/medium",
+        Size::Large => "36-knapsack/large",
+    });
+    let mut out = format!("{n} {cap}\n");
+    for _ in 0..n {
+        writeln!(out, "{} {}", r.range(1, cap / 20), r.range(0, 1_000_000)).unwrap();
+    }
+    out
+}
+
+/// 37-trie: words over eight letters, so that they share prefixes; most prefixes are cut from
+/// words, the rest random over the whole alphabet, and some of those match nothing.
+fn trie(size: Size) -> String {
+    let (n, q) = match size {
+        Size::Medium => (300, 200),
+        Size::Large => (60_000, 200_000),
+    };
+    let mut r = Rng::new(match size {
+        Size::Medium => "37-trie/medium",
+        Size::Large => "37-trie/large",
+    });
+    let words: Vec<String> = (0..n).map(|_| r.word(b"abcdefgh", 2, 8)).collect();
+    let mut out = format!("{n} {q}\n");
+    for w in &words {
+        writeln!(out, "{w}").unwrap();
+    }
+    for _ in 0..q {
+        if r.chance(70) {
+            let w = r.pick(&words).clone();
+            let len = r.range(1, (w.len() as i64).min(6)) as usize;
+            writeln!(out, "{}", &w[..len]).unwrap();
+        } else {
+            let w = r.word(LOWER, 1, 5);
+            writeln!(out, "{w}").unwrap();
+        }
+    }
+    out
+}
+
+/// 38-primality: odd numbers spread below 3,000,000,000, and a tenth small ones.
+fn primality(size: Size) -> String {
+    let k = match size {
+        Size::Medium => 500,
+        Size::Large => 400_000,
+    };
+    let mut r = Rng::new(match size {
+        Size::Medium => "38-primality/medium",
+        Size::Large => "38-primality/large",
+    });
+    let mut out = format!("{k}\n");
+    for _ in 0..k {
+        let n = if r.chance(10) {
+            r.range(1, 1000)
+        } else {
+            r.range(1, 2_999_999_999) | 1
+        };
+        writeln!(out, "{n}").unwrap();
+    }
+    out
+}
+
 pub type Gen = fn(Size) -> String;
-pub const TASKS: [(&str, Gen); 12] = [
+pub const TASKS: [(&str, Gen); 16] = [
     ("23-vm", vm),
     ("24-json", json),
     ("25-edit-distance", edit_distance),
@@ -648,4 +742,8 @@ pub const TASKS: [(&str, Gen); 12] = [
     ("32-lru", lru),
     ("33-topo", topo),
     ("34-matmul", matmul),
+    ("35-kmp", kmp),
+    ("36-knapsack", knapsack),
+    ("37-trie", trie),
+    ("38-primality", primality),
 ];
