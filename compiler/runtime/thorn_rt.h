@@ -2067,17 +2067,22 @@ static bool rt_stdin_read;
 static Str rt_stdin(void) {
     if (!rt_stdin_read) {
         rt_stdin_read = true;
-        Str s = NULL;
-        char buf[1 << 16];
-        size_t n;
-        bool ascii = true;
-        while ((n = fread(buf, 1, sizeof buf, stdin)) > 0) {
-            if (ascii) ascii = rt_bytes_ascii(buf, (int64_t)n);
-            sb_add(&s, buf, (int64_t)n);
+        /* Read straight into the string, doubling its room as it fills: stdio reads requests this
+           large without its own buffer, so each byte is copied once. */
+        Str s = str_alloc(1 << 16);
+        for (;;) {
+            if (s->cap - s->len < (1 << 15)) str_reserve(&s, s->cap);
+            size_t n = fread(s->data + s->len, 1, (size_t)(s->cap - s->len), stdin);
+            if (n == 0) break;
+            s->len += (int64_t)n;
         }
-        if (s) {
+        s->data[s->len] = 0;
+        if (s->len == 0) {
+            release_str(s);
+            s = NULL;
+        } else {
             s->rc = -1;
-            s->ascii = ascii ? 1 : 0;
+            s->ascii = rt_bytes_ascii(s->data, s->len) ? 1 : 0;
         }
         rt_stdin_cache = s;
     }

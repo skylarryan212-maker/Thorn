@@ -158,6 +158,12 @@ enum Seq {
     List(String, Ty),
     /// `xs.rev`, walked from the end of `xs` instead of building the reversed copy.
     ListRev(String, Ty),
+    /// `xs[i:j]`: the held list and the bounds `slice_bounds` gave, walked in place.
+    Slice {
+        list: String,
+        lo: String,
+        hi: String,
+    },
     Range {
         lo: String,
         hi: String,
@@ -2191,6 +2197,63 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 fx.line(&format!("release_str({v}); {v} = {piece};"));
                 self.loop_body(fx, body);
             }
+            TFor::List { vars, list } if self.list_parts(list).is_some() => {
+                // `for x in xs[1:]+[y]`: one loop over the parts in place, without building the
+                // slice or the concatenation. Each part is held and its bounds fixed in source
+                // order, where building it would have read them.
+                let parts = self.list_parts(list).unwrap();
+                let TyKind::List(elem) = self.kind(list.ty) else {
+                    unreachable!()
+                };
+                let k = self.key(list.ty);
+                let mut held: Vec<(String, String, String)> = Vec::new();
+                for p in parts {
+                    if let Some(Seq::Slice { list, lo, hi }) = self.slice_in_place(fx, p) {
+                        held.push((list, lo, hi));
+                    } else {
+                        let src = self.owned_tmp(fx, p);
+                        held.push((src.clone(), "0".into(), format!("len_{k}({src})")));
+                    }
+                }
+                // ends[j]: where part j stops in the combined walk
+                let mut ends: Vec<String> = Vec::new();
+                for (j, (_, lo, hi)) in held.iter().enumerate() {
+                    let e = fx.tmp_plain("int64_t".into());
+                    match j {
+                        0 => fx.line(&format!("{e} = {hi} - {lo};")),
+                        _ => fx.line(&format!("{e} = {} + ({hi} - {lo});", ends[j - 1])),
+                    }
+                    ends.push(e);
+                }
+                let i = fx.tmp_plain("int64_t".into());
+                fx.line(&format!(
+                    "for ({i} = 0; {i} < {}; {i}++) {{",
+                    ends.last().unwrap()
+                ));
+                fx.indent += 1;
+                let el = if held.len() == 1 {
+                    let (src, lo, _) = &held[0];
+                    format!("{src}->data[{lo} + {i}]")
+                } else {
+                    let p = fx.tmp_plain(format!("{} *", self.cty(elem)));
+                    let mut code = String::new();
+                    for (j, (src, lo, _)) in held.iter().enumerate() {
+                        let at = match j {
+                            0 => format!("&{src}->data[{lo} + {i}]"),
+                            _ => format!("&{src}->data[{lo} + {i} - {}]", ends[j - 1]),
+                        };
+                        if j + 1 < held.len() {
+                            code += &format!("{i} < {} ? {at} : ", ends[j]);
+                        } else {
+                            code += &at;
+                        }
+                    }
+                    fx.line(&format!("{p} = {code};"));
+                    format!("(*{p})")
+                };
+                self.bind_vars(fx, vars, &el, elem);
+                self.loop_body(fx, body);
+            }
             TFor::List { vars, list } => {
                 let src = self.owned_tmp(fx, list);
                 let k = self.key(list.ty);
@@ -3790,6 +3853,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
     fn seq_len(&self, seq: &Seq) -> String {
         match seq {
             Seq::List(c, ty) | Seq::ListRev(c, ty) => format!("len_{}({c})", self.key(*ty)),
+            Seq::Slice { lo, hi, .. } => format!("({hi} - {lo})"),
             Seq::Range { lo, hi, step } => format!("rt_range_len({lo}, {hi}, {step})"),
             Seq::Pieces { .. } => {
                 unreachable!("pieces are walked only by builtins that need no length")
@@ -3812,6 +3876,10 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 let k = self.key(*ty);
                 fx.line(&format!("for ({i} = 0; {i} < len_{k}({c}); {i}++) {{"));
                 format!("{c}->data[len_{k}({c}) - 1 - {i}]")
+            }
+            Seq::Slice { list, lo, hi } => {
+                fx.line(&format!("for ({i} = 0; {i} < {hi} - {lo}; {i}++) {{"));
+                format!("{list}->data[{lo} + {i}]")
             }
             Seq::Range { lo, hi, step } => {
                 let v = fx.tmp_plain("int64_t".into());
@@ -3916,6 +3984,14 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             }
             return None;
         }
+        // `xs[i:j]`: walked in place. Min and max by key return an element by its position, so
+        // they keep the copy, as does the first-k sort (`sorttop`) of `xs.sort{key}[:k]`.
+        if let TExprKind::Slice(..) = &arg.kind {
+            if matches!(b, B::MinBy(_) | B::MaxBy(_)) {
+                return None;
+            }
+            return self.slice_in_place(fx, arg);
+        }
         let TExprKind::Builtin(B::Range, rargs) = &arg.kind else {
             return None;
         };
@@ -3934,6 +4010,70 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             ));
         }
         Some(Seq::Range { lo, hi, step })
+    }
+
+    /// A list slice to walk without copying it: the list is held, as the copy would have been,
+    /// so later code cannot change what the walk sees, and the bounds are computed now, where the
+    /// copy would have been made. None for strings and for the first-k sort.
+    fn slice_in_place(&mut self, fx: &mut Fx<'a>, e: &'a TExpr) -> Option<Seq> {
+        let TExprKind::Slice(base, lo, hi) = &e.kind else {
+            return None;
+        };
+        if !matches!(self.kind(base.ty), TyKind::List(_))
+            || matches!(base.kind, TExprKind::Builtin(Builtin::SortBy(_), _))
+        {
+            return None;
+        }
+        let b = self.operand_before(fx, base, lo.as_deref().into_iter().chain(hi.as_deref()));
+        let b = self.hold(fx, b, base.ty);
+        let l = lo
+            .as_deref()
+            .map(|x| self.operand_before(fx, x, hi.as_deref()).c);
+        let h = hi.as_deref().map(|x| self.expr(fx, x).c);
+        let (a, z) = (
+            fx.tmp_plain("int64_t".into()),
+            fx.tmp_plain("int64_t".into()),
+        );
+        fx.line(&format!(
+            "slice_bounds(len_{}({}), {}, {}, {}, {}, &{a}, &{z});",
+            self.key(base.ty),
+            b.c,
+            l.is_some(),
+            l.as_deref().unwrap_or("0"),
+            h.is_some(),
+            h.as_deref().unwrap_or("0")
+        ));
+        Some(Seq::Slice {
+            list: b.c,
+            lo: a,
+            hi: z,
+        })
+    }
+
+    /// The parts of a list `for` can walk in place: `a+b+...` (lists concatenated) and slices
+    /// `xs[i:j]`, left to right. None when there is nothing to save (one part that is no slice).
+    fn list_parts<'e>(&self, e: &'e TExpr) -> Option<Vec<&'e TExpr>> {
+        fn flatten<'e>(this: &Gen<'_>, e: &'e TExpr, out: &mut Vec<&'e TExpr>) {
+            match &e.kind {
+                TExprKind::Binary(BinOp::Add, a, b)
+                    if matches!(this.kind(e.ty), TyKind::List(_)) =>
+                {
+                    flatten(this, a, out);
+                    flatten(this, b, out);
+                }
+                _ => out.push(e),
+            }
+        }
+        let mut parts = Vec::new();
+        flatten(self, e, &mut parts);
+        let in_place = |p: &TExpr| match &p.kind {
+            TExprKind::Slice(base, ..) => {
+                matches!(self.kind(base.ty), TyKind::List(_))
+                    && !matches!(base.kind, TExprKind::Builtin(Builtin::SortBy(_), _))
+            }
+            _ => false,
+        };
+        (parts.len() > 1 || in_place(parts[0])).then_some(parts)
     }
 
     fn close_loop(&mut self, fx: &mut Fx<'a>) {
@@ -4182,7 +4322,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 match &seq {
                     Seq::Range { lo, step, .. } => Val::b(format!("({lo} + {best} * {step})")),
                     Seq::List(c, _) => Val::b(format!("{c}->data[{best}]")),
-                    Seq::Pieces { .. } | Seq::ListRev(..) => {
+                    Seq::Pieces { .. } | Seq::ListRev(..) | Seq::Slice { .. } => {
                         unreachable!("not walked as pieces or backwards")
                     }
                 }
