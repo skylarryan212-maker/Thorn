@@ -341,6 +341,11 @@ struct Fx<'f> {
     /// Keys of the place being walked that are plain locals may be read where they are, without
     /// a held copy: nothing evaluated before the place is used can change a variable.
     borrow_keys: bool,
+    /// Open `switch` statements of integer matches: the loop depth each was opened at, the label
+    /// a `break` of that loop jumps to (a C `break` would only leave the switch), and whether one
+    /// did.
+    switches: Vec<(usize, String, bool)>,
+    labels: usize,
 }
 
 impl<'a> Gen<'a> {
@@ -1296,6 +1301,8 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             top_k: None,
             print_join: None,
             borrow_keys: false,
+            switches: Vec::new(),
+            labels: 0,
         };
         for (i, (_, ty)) in f.locals.iter().enumerate() {
             let i = i as LocalId;
@@ -1596,11 +1603,20 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                         self.key(*t)
                     ));
                 }
-                fx.line(if matches!(s, TStmt::Break) {
-                    "break;"
-                } else {
-                    "continue;"
-                });
+                let level = fx.loops.len();
+                let switch = fx.switches.iter_mut().find(|sw| sw.0 == level);
+                match switch {
+                    Some(sw) if matches!(s, TStmt::Break) => {
+                        sw.2 = true;
+                        let jump = format!("goto {};", sw.1);
+                        fx.line(&jump);
+                    }
+                    _ => fx.line(if matches!(s, TStmt::Break) {
+                        "break;"
+                    } else {
+                        "continue;"
+                    }),
+                }
             }
             TStmt::Return(value) => {
                 let rv = match value {
@@ -3614,6 +3630,25 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 _ => format!("(cmp_{ak}({}, {}) {} 0)", x.c, y.c, op.symbol()),
             });
         }
+        // A string against a one-byte ASCII literal: one length and one byte compared.
+        if matches!(op, Eq | Ne) && self.kind(a.ty) == TyKind::Str {
+            let byte = |e: &TExpr| match &e.kind {
+                TExprKind::Str(l) if l.len() == 1 && l.as_bytes()[0] < 0x80 => {
+                    Some(l.as_bytes()[0])
+                }
+                _ => None,
+            };
+            if let Some(c) = byte(b) {
+                let x = self.expr(fx, a).c;
+                let not = if op == Ne { "!" } else { "" };
+                return Val::b(format!("{not}rt_str_is_byte({x}, {c})"));
+            }
+            if let Some(c) = byte(a) {
+                let y = self.expr(fx, b).c;
+                let not = if op == Ne { "!" } else { "" };
+                return Val::b(format!("{not}rt_str_is_byte({y}, {c})"));
+            }
+        }
         let x = self.operand_before(fx, a, std::slice::from_ref(b));
         // The generated unsigned-count check can trap: evaluate a deferred left operand first.
         let x = if unsigned_shift {
@@ -3782,6 +3817,10 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             fx.line(&format!("{t} = {};", v.c));
             t
         };
+        if let Some(cases) = self.switch_cases(scrut.ty, arms) {
+            self.match_switch(fx, &s, scrut.ty, arms, cases, result);
+            return;
+        }
         let mut closes = 0;
         for arm in arms {
             let test = self.pat_test(&arm.pat, &s, scrut.ty);
@@ -3801,11 +3840,90 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         }
     }
 
+    /// A match on an integer whose arms are literals or alternatives of literals, ending with a
+    /// catch-all (`_` or a name), and with at least three distinct values: each arm's values not
+    /// claimed by an earlier arm (an arm left without any never runs), and None for the catch-all,
+    /// after which no arm runs. None when the match is not of that form.
+    fn switch_cases(&self, ty: Ty, arms: &[TArm]) -> Option<Vec<Option<Vec<i128>>>> {
+        if !matches!(self.kind(ty), TyKind::Int)
+            && !matches!(self.kind(ty), TyKind::Num(n) if n != Num::F32)
+        {
+            return None;
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for arm in arms {
+            let values = match &arm.pat {
+                TPat::Int(n) => vec![*n],
+                TPat::Or(ps) => ps
+                    .iter()
+                    .map(|p| match p {
+                        TPat::Int(n) => Some(*n),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<i128>>>()?,
+                TPat::Wild | TPat::Bind(_) => {
+                    out.push(None);
+                    break;
+                }
+                _ => return None,
+            };
+            out.push(Some(
+                values.into_iter().filter(|v| seen.insert(*v)).collect(),
+            ));
+        }
+        (seen.len() >= 3 && matches!(out.last(), Some(None))).then_some(out)
+    }
+
+    /// An integer match as a C `switch`, which the C compiler can turn into a jump table. A
+    /// `break` of the enclosing loop from an arm jumps past the switch to a C `break`.
+    fn match_switch(
+        &mut self,
+        fx: &mut Fx<'a>,
+        s: &str,
+        ty: Ty,
+        arms: &'a [TArm],
+        cases: Vec<Option<Vec<i128>>>,
+        result: Option<(&str, Ty)>,
+    ) {
+        fx.labels += 1;
+        let label = format!("brk{}", fx.labels);
+        fx.switches.push((fx.loops.len(), label, false));
+        fx.line(&format!("switch ({s}) {{"));
+        for (arm, values) in arms.iter().zip(cases) {
+            match values {
+                Some(vs) if vs.is_empty() => continue,
+                Some(vs) => {
+                    for v in vs {
+                        let c = self.int_lit(v, ty);
+                        fx.line(&format!("case {c}:"));
+                    }
+                }
+                None => fx.line("default:"),
+            }
+            fx.line("{");
+            fx.indent += 1;
+            self.pat_bind(fx, &arm.pat, s, ty);
+            self.branch(fx, &arm.body, result);
+            fx.line("break;");
+            fx.indent -= 1;
+            fx.line("}");
+        }
+        fx.line("}");
+        let (_, label, used) = fx.switches.pop().expect("pushed above");
+        if used {
+            fx.line(&format!("if (0) {{ {label}: break; }}"));
+        }
+    }
+
     fn pat_test(&mut self, p: &TPat, path: &str, ty: Ty) -> String {
         match p {
             TPat::Wild | TPat::Bind(_) => "1".into(),
             TPat::Int(n) => format!("({path} == {})", self.int_lit(*n, ty)),
             TPat::Bool(b) => format!("({path} == {b})"),
+            TPat::Str(s) if s.len() == 1 && s.as_bytes()[0] < 0x80 => {
+                format!("rt_str_is_byte({path}, {})", s.as_bytes()[0])
+            }
             TPat::Str(s) => {
                 let l = self.lit(s);
                 format!("str_eq({path}, {l})")
@@ -4412,6 +4530,10 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                         unreachable!("not walked as pieces or backwards")
                     }
                 }
+            }
+            B::Sort if vals[0].owned => {
+                let v = self.take(fx, vals[0].clone(), at(0));
+                owned!(format!("sort_own_{k0}({v})"))
             }
             B::Sort => owned!(format!("sort_{k0}({})", a[0])),
             B::SortBy(f) => {

@@ -13,7 +13,8 @@ static inline $E get_$K($L l, int64_t i, int line);
 static $L unique_$K($L *p, int64_t need);
 static inline $E *at_$K($L *p, int64_t i, int line);
 static inline void push_$K($L *p, $E v);
-static $E pop_$K($L *p, int line);
+static inline $E pop_$K($L *p, int line);
+static $E pop_slow_$K($L *p, int line);
 static $E popat_$K($L *p, int64_t i, int line);
 static void insert_$K($L *p, int64_t i, $E v);
 static $L concat_$K($L a, $L b);
@@ -74,7 +75,14 @@ static inline void push_$K($L *p, $E v) {
     if (!(l && l->rc == 1 && l->len < l->cap)) l = unique_$K(p, rt_len_add(len_$K(l), 1));
     l->data[l->len++] = v;
 }
-static $E pop_$K($L *p, int line) {
+/* A list that nothing else holds and that is not empty pops without a call (a stack machine
+   pops on most instructions). */
+static inline $E pop_$K($L *p, int line) {
+    $L l = *p;
+    if (RT_LIKELY(l && l->rc == 1 && l->len > 0)) return l->data[--l->len];
+    return pop_slow_$K(p, line);
+}
+static $E pop_slow_$K($L *p, int line) {
     if (!len_$K(*p)) rt_panic(line, \"pop from an empty list\");
     $L l = unique_$K(p, 0);
     return l->data[--l->len];
@@ -225,6 +233,7 @@ static uint64_t hash_$K($L a) {
 pub const LIST_ORD_PROTOS: &str = "\
 static int cmp_$K($L a, $L b);
 static $L sort_$K($L a);
+static $L sort_own_$K($L a);
 static $E best_$K($L a, int want_max, int line);
 static void heappush_$K($L *p, $E v);
 static $E heappop_$K($L *p, int line);
@@ -268,6 +277,20 @@ static $L sort_$K($L a) {
     msort_$K(r->data, tmp, n);
     rt_free(tmp);
     return r;
+}
+/* `xs.sort` of a temporary: sorted in place when nothing else holds it. Takes the reference. */
+static $L sort_own_$K($L a) {
+    int64_t n = len_$K(a);
+    if (n < 2) return a;
+    if (a->rc != 1) {
+        $L r = sort_$K(a);
+        release_$K(a);
+        return r;
+    }
+    $E *tmp = ($E *)rt_alloc(sizeof($E) * (size_t)(n / 2 + 1));
+    msort_$K(a->data, tmp, n);
+    rt_free(tmp);
+    return a;
 }
 static $E best_$K($L a, int want_max, int line) {
     int64_t n = len_$K(a);

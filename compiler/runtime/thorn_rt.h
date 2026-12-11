@@ -994,6 +994,9 @@ static inline bool rt_bytes_eq(const char *p, const char *q, int64_t n) {
         if (p[i] != q[i]) return false;
     return true;
 }
+/* s == a one-byte ASCII literal, `b` */
+static inline bool rt_str_is_byte(Str s, unsigned char b) { return s && s->len == 1 && (unsigned char)s->data[0] == b; }
+
 static inline bool str_eq(Str a, Str b) {
     if (a == b) return true;
     int64_t n = str_bytes(a);
