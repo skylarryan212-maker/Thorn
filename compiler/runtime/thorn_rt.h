@@ -2399,6 +2399,7 @@ RT_GLOBAL(bool rt_stdin_read, );
 
 #ifdef THORN_RT_DECL
 RT_FN Str rt_stdin(void);
+RT_FN Str rt_stdin_take(void);
 #else
 RT_FN Str rt_stdin(void) {
     if (!rt_stdin_read) {
@@ -2423,6 +2424,18 @@ RT_FN Str rt_stdin(void) {
         rt_stdin_cache = s;
     }
     return rt_stdin_cache;
+}
+
+/* stdin for a program that reads it once, outside every loop (codegen's stdin_once): the input is
+   handed over instead of kept, so that it can change in place (`stdin.lower`) and is freed once
+   the program is done with it. */
+RT_FN Str rt_stdin_take(void) {
+    Str s = rt_stdin();
+    if (s && rt_stdin_cache == s) {
+        s->rc = 1;
+        rt_stdin_cache = NULL;
+    }
+    return s;
 }
 #endif
 

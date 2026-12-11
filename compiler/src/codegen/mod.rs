@@ -61,6 +61,7 @@ pub fn generate(p: TProgram, src: &Source) -> String {
         spec_count: 0,
         fnvals: String::new(),
         stream: streamed_stdin(&p.fns, p.main),
+        stdin_once: stdin_once(&p.fns, p.main),
     };
     g.run(p.main)
 }
@@ -100,6 +101,25 @@ fn streamed_stdin(fns: &[TFn], main: FnId) -> Option<&TExpr> {
         return None;
     }
     find(&fns[main as usize].body)
+}
+
+/// Whether the program reads `stdin` once: its one use is in the main program, outside every
+/// loop, so it runs at most once. The input is then handed over instead of kept, so that it can
+/// change in place (`stdin.lower`) and be freed when the program no longer needs it.
+fn stdin_once(fns: &[TFn], main: FnId) -> bool {
+    let count = |n: Node| usize::from(matches!(n, Node::Expr(e) if is_stdin(e)));
+    let mut uses = 0;
+    for f in fns {
+        visit_block(&f.body, &mut |n| uses += count(n));
+    }
+    let (mut in_main, mut in_loops) = (0, 0);
+    visit_block(&fns[main as usize].body, &mut |n| {
+        in_main += count(n);
+        if let Node::Stmt(s @ (TStmt::For(..) | TStmt::While(..))) = n {
+            visit_stmt(s, &mut |m| in_loops += count(m));
+        }
+    });
+    uses == 1 && in_main == 1 && in_loops == 0
 }
 
 fn is_stdin(e: &TExpr) -> bool {
@@ -198,6 +218,8 @@ struct Gen<'a> {
     fnvals: String,
     /// The `stdin.lines` or `stdin.split` loop that streams its input (see `streamed_stdin`).
     stream: Option<&'a TExpr>,
+    /// The program reads `stdin` once (see `stdin_once`).
+    stdin_once: bool,
 }
 
 /// What a list-consuming builtin walks: a list value (C expression and type), a range of ints,
@@ -4604,6 +4626,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 TyKind::Str => format!("rt_str_len({})", a[0]),
                 _ => format!("len_{k0}({})", a[0]),
             }),
+            B::Stdin if self.stdin_once => owned!("rt_stdin_take()".to_string()),
             B::Stdin => Val::b("rt_stdin()"),
             B::Args => {
                 let l = self.new_owned(fx, ty, &format!("(({})NULL)", self.cty(ty)));
