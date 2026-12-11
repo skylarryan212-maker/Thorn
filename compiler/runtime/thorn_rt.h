@@ -1936,6 +1936,56 @@ static int64_t rt_parse_int_as_e(Str s, int64_t base, const char *what, int line
 static inline int64_t rt_parse_int_base(Str s, int64_t base, int line) { return rt_parse_int_base_e(s, base, line, NULL); }
 static inline int64_t rt_parse_int(Str s, int line) { return rt_parse_int_base_e(s, 10, line, NULL); }
 
+/* Clinger's fast path: a plain decimal [+-]digits[.digits][(e|E)[+-]digits] with at most 19
+   significant digits whose value w fits in 53 bits, scaled by 10^e with |e| <= 22. w and 10^|e|
+   are exact doubles, so the one multiplication or division rounds the exact value correctly, as
+   strtod does. Anything else (more digits, larger exponents, hex, inf, nan) returns false and
+   goes to strtod. */
+static bool rt_float_fast(const char *p, int64_t n, double *out) {
+    static const double p10[23] = {1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
+                                   1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
+    int64_t i = 0;
+    bool neg = false;
+    if (i < n && (p[i] == '+' || p[i] == '-')) neg = p[i++] == '-';
+    uint64_t w = 0;
+    int digits = 0, sig = 0, scale = 0;
+    for (; i < n && p[i] >= '0' && p[i] <= '9'; i++, digits++) {
+        if (w == 0 && p[i] == '0') continue;
+        if (++sig > 19) return false;
+        w = w * 10 + (uint64_t)(p[i] - '0');
+    }
+    if (i < n && p[i] == '.') {
+        for (i++; i < n && p[i] >= '0' && p[i] <= '9'; i++, digits++) {
+            scale--;
+            if (w == 0 && p[i] == '0') continue;
+            if (++sig > 19) return false;
+            w = w * 10 + (uint64_t)(p[i] - '0');
+        }
+    }
+    if (digits == 0) return false;
+    if (i < n && (p[i] == 'e' || p[i] == 'E')) {
+        i++;
+        bool eneg = false;
+        if (i < n && (p[i] == '+' || p[i] == '-')) eneg = p[i++] == '-';
+        if (i >= n || p[i] < '0' || p[i] > '9') return false;
+        int e = 0;
+        for (; i < n && p[i] >= '0' && p[i] <= '9'; i++) {
+            if (e > 100000) return false;
+            e = e * 10 + (p[i] - '0');
+        }
+        scale += eneg ? -e : e;
+    }
+    if (i != n) return false;
+    double v;
+    if (w == 0) {
+        v = 0.0;
+    } else {
+        if (w > (UINT64_C(1) << 53) || scale < -22 || scale > 22) return false;
+        v = scale < 0 ? (double)w / p10[-scale] : (double)w * p10[scale];
+    }
+    *out = neg ? -v : v;
+    return true;
+}
 static double rt_parse_float_as_e(Str s, const char *what, int line, Str *err) {
     char buf[128];
     int64_t n = str_bytes(s);
@@ -1945,6 +1995,8 @@ static double rt_parse_float_as_e(Str s, const char *what, int line, Str *err) {
         n--;
     }
     while (n && rt_isspace((unsigned char)p[n - 1])) n--;
+    double fast;
+    if (rt_float_fast(p, n, &fast)) return fast;
     if (n == 0 || n >= (int64_t)sizeof buf) goto bad;
     memcpy(buf, p, (size_t)n);
     buf[n] = 0;
