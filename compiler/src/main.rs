@@ -14,7 +14,9 @@ const USAGE: &str = "\
 thorn — compiler for the Thorn language
 
 usage:
-  thorn new NAME                           create a new v1 project
+  thorn new [--lib] NAME                   create a new v1 application or library
+  thorn add vendor/NAME                    add a local source dependency
+  thorn deps | lock                        list pins or explicitly update them
   thorn build | run [-- ARGS...] | test   use the nearest thorn.toml
   thorn check [--diagnostic-format json]  check the project without building
   thorn run [--v1] FILE.th [ARGS...]     compile (cached) and run
@@ -120,12 +122,15 @@ fn run_check(args: &[String], mut opts: Options) -> Result<ExitCode, String> {
         print!("{USAGE}");
         return Ok(ExitCode::SUCCESS);
     }
-    let (path, format, library) = check_args(args, &mut opts)?;
+    let (path, format, mut library) = check_args(args, &mut opts)?;
     let src = match path {
         Some(path) => read_source(path).map_err(|e| format!("cannot read source: {e}")),
         None => {
             opts.v1 = true;
-            project::Project::here().map(|p| p.main())
+            project::Project::here().map(|p| {
+                library |= p.library;
+                p.main()
+            })
         }
     };
     let mut src = match src {
@@ -215,7 +220,19 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         "new" if args.len() == 2 => {
-            project::new(std::path::Path::new(&args[1]))?;
+            project::new(std::path::Path::new(&args[1]), false)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "new" if args.len() == 3 && args[1] == "--lib" => {
+            project::new(std::path::Path::new(&args[2]), true)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "add" if args.len() == 2 => {
+            project::packages::manage(Some(&args[1]), false)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "lock" | "deps" if args.len() == 1 => {
+            project::packages::manage(None, cmd == "deps")?;
             Ok(ExitCode::SUCCESS)
         }
         "build" if args.len() == 1 => {

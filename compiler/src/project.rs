@@ -9,6 +9,40 @@ use thorn::diag::{ModuleFile, ProjectSources, Source};
 use thorn::driver::{build_cached, BuildArtifact, CCompiler};
 use thorn::Options;
 
+pub mod packages;
+
+/// Publish only a complete file in its own directory. Reject links rather
+/// than accidentally replacing a linked source, manifest or lock.
+pub fn replace(path: &Path, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    let old = match fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() && !m.permissions().readonly() => Some(m.permissions()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        _ => {
+            return Err(format!(
+                "{} must be a writable regular file",
+                path.display()
+            ))
+        }
+    };
+    let tmp = path.with_file_name(format!(".thorn-tmp-{}", std::process::id()));
+    let mut writer =
+        fs::File::create_new(&tmp).map_err(|e| format!("cannot create {}: {e}", tmp.display()))?;
+    let save = || -> std::io::Result<()> {
+        writer.write_all(text.as_bytes())?;
+        if let Some(mode) = old {
+            writer.set_permissions(mode)?;
+        }
+        writer.sync_all()?;
+        drop(writer);
+        fs::rename(&tmp, path)
+    };
+    save().map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("cannot publish {}: {e}", path.display())
+    })
+}
+
 pub const MANIFEST: &str = "thorn.toml";
 
 pub fn find_root(start: &Path) -> Result<PathBuf, String> {
@@ -56,7 +90,7 @@ fn plain_name(s: &str) -> bool {
         )
 }
 
-pub fn new(path: &Path) -> Result<(), String> {
+pub fn new(path: &Path, library: bool) -> Result<(), String> {
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -75,6 +109,13 @@ pub fn new(path: &Path) -> Result<(), String> {
             format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"v1\"\n"),
         )?;
         fs::write(path.join(".gitignore"), "/target/\n")?;
+        if library {
+            fs::write(path.join("src/lib.th"), "twice(n:int)=n*2\n")?;
+            return fs::write(
+                path.join("tests/lib.th"),
+                "use lib\nif lib.twice(21)!=42:panic(\"wrong answer\")\n",
+            );
+        }
         fs::write(
             path.join("src/main.th"),
             "use greeting\nprint(greeting.hello(args[0]??\"world\"))\n",
@@ -96,11 +137,14 @@ pub fn new(path: &Path) -> Result<(), String> {
 struct Manifest {
     name: String,
     native: bool,
+    version: String,
+    deps: BTreeMap<String, String>,
 }
 
 impl Manifest {
     fn parse(s: &str) -> Result<Self, String> {
         let mut package = BTreeMap::new();
+        let mut deps = BTreeMap::new();
         let mut table = "";
         for (n, raw) in s.lines().enumerate() {
             let line = raw.split('#').next().unwrap().trim();
@@ -111,9 +155,13 @@ impl Manifest {
                 table = "package";
                 continue;
             }
+            if line == "[dependencies]" && table == "package" {
+                table = "dependencies";
+                continue;
+            }
             let bad = || {
                 format!(
-                    "line {}: expected [package] or a supported key = \"value\" entry",
+                    "line {}: expected [package], [dependencies] or a supported key = \"value\" entry",
                     n + 1
                 )
             };
@@ -124,11 +172,16 @@ impl Manifest {
                 .strip_prefix('"')
                 .and_then(|s| s.strip_suffix('"'))
                 .ok_or_else(bad)?;
-            if table != "package"
-                || !matches!(key, "name" | "version" | "edition" | "native")
-                || value.contains(['"', '\\'])
-                || value.chars().any(char::is_control)
-            {
+            if value.contains(['"', '\\']) || value.chars().any(char::is_control) {
+                return Err(bad());
+            }
+            if table == "dependencies" && plain_name(key) {
+                if deps.insert(key.to_owned(), value.to_owned()).is_some() {
+                    return Err(format!("line {}: duplicate dependency {key}", n + 1));
+                }
+                continue;
+            }
+            if table != "package" || !matches!(key, "name" | "version" | "edition" | "native") {
                 return Err(bad());
             }
             if package.insert(key, value).is_some() {
@@ -158,6 +211,8 @@ impl Manifest {
         }
         Ok(Self {
             name: name.to_owned(),
+            version: version.to_owned(),
+            deps,
             native: match package.get("native") {
                 None => false,
                 Some(&"bridge-v1") => true,
@@ -232,6 +287,7 @@ fn modules(dir: &Path) -> Result<BTreeMap<String, ModuleFile>, String> {
 pub struct Project {
     pub root: PathBuf,
     manifest: Manifest,
+    pub library: bool,
     pub files: Arc<ProjectSources>,
 }
 
@@ -241,11 +297,13 @@ impl Project {
             .map_err(|e| format!("{MANIFEST}: {e}"))?;
         let mut files = ProjectSources {
             modules: modules(&root.join("src"))?,
-            bindings: Vec::new(),
+            ..ProjectSources::default()
         };
-        if !files.modules.contains_key("main") {
-            return Err("missing src/main.th".into());
+        let library = !files.modules.contains_key("main");
+        if library && !files.modules.contains_key("lib") {
+            return Err("missing src/main.th or src/lib.th".into());
         }
+        packages::verify(&root, &manifest, &mut files)?;
         insert_std(&mut files);
         files.bind(include_str!("../std/host.abi"), true)?;
         if manifest.native {
@@ -265,6 +323,7 @@ impl Project {
         Ok(Self {
             root,
             manifest,
+            library,
             files: Arc::new(files),
         })
     }
@@ -276,6 +335,9 @@ impl Project {
     }
 
     pub fn main(&self) -> Source {
+        if self.library {
+            return self.source(&self.root.join("<library>"), "use lib\n".to_string());
+        }
         let entry = &self.files.modules["main"];
         self.source(&entry.path, entry.text.clone())
     }
@@ -302,6 +364,12 @@ impl Project {
     }
 
     pub fn build(&self) -> Result<(), String> {
+        if self.library {
+            let mut src = self.main();
+            thorn::check_library_diagnostic(&mut src).map_err(|(_, d)| src.render(&d))?;
+            println!("checked {} (source library)", self.manifest.name);
+            return Ok(());
+        }
         let binary = self.compile(self.main(), &CCompiler::find()?)?;
         let dir = self.root.join("target");
         if let Err(e) = fs::create_dir(&dir) {
@@ -332,6 +400,9 @@ impl Project {
     }
 
     pub fn run(&self, args: &[String]) -> Result<ExitCode, String> {
+        if self.library {
+            return Err("a library has no executable; run thorn test".into());
+        }
         let exe = self.compile(self.main(), &CCompiler::find()?)?;
         let status = Command::new(&exe)
             .current_dir(&self.root)
@@ -350,7 +421,11 @@ impl Project {
         }
         let cc = CCompiler::find()?;
         // An independently passing test must never hide a broken application.
-        self.compile(self.main(), &cc)?;
+        if self.library {
+            self.build()?
+        } else {
+            self.compile(self.main(), &cc)?;
+        }
         let mut failed = 0;
         for path in &tests {
             let test = self.source(path, read(path)?);

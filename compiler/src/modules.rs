@@ -167,7 +167,31 @@ impl Loader<'_> {
         at: Span,
     ) -> std::result::Result<(), (DiagnosticCode, Diag)> {
         let ty = |d: Diag| (DiagnosticCode::Type, d);
-        if self.src.project.is_some() {
+        if let Some(project) = &self.src.project {
+            let from = self.stack.last().unwrap();
+            let owner = from
+                .strip_prefix("pkg.")
+                .and_then(|p| p.split('.').next())
+                .unwrap_or("");
+            if !owner.is_empty() && path == "native" {
+                return Err(ty(Diag::new(at, "only the application can import native")));
+            }
+            if let Some(tail) = path.strip_prefix("pkg.") {
+                let name = tail.split('.').next().unwrap();
+                let own = !owner.is_empty() && name == owner;
+                if !own
+                    && (tail.contains('.')
+                        || !project
+                            .package_deps
+                            .get(owner)
+                            .is_some_and(|deps| deps.contains(name)))
+                {
+                    return Err(ty(Diag::new(
+                        at,
+                        format!("use only declared package roots; cannot import {path}"),
+                    )));
+                }
+            }
             if path == "std._host" && !self.stack.last().unwrap().starts_with("std.") {
                 return Err(ty(Diag::new(
                     at,
@@ -238,8 +262,30 @@ impl Loader<'_> {
             (shown, disk_path, text)
         };
         let base = self.src.add_at(shown, disk_path, text.clone());
-        let prog = parser::parse_file(&text, base, &mut self.next_id, self.v1)
+        let mut prog = parser::parse_file(&text, base, &mut self.next_id, self.v1)
             .map_err(|d| (DiagnosticCode::Parse, d))?;
+        // Resolve a package's ordinary imports within its own src directory.
+        // Keep the alias written in the source, and do this before recursion
+        // so that both the cycle detector and the rewriter see canonical IDs.
+        if self.src.project.is_some() {
+            if let Some(owner) = path
+                .strip_prefix("pkg.")
+                .and_then(|rest| rest.split('.').next())
+            {
+                for u in &mut prog.uses {
+                    if !u.path.starts_with("std.")
+                        && !u.path.starts_with("pkg.")
+                        && u.path != "native"
+                    {
+                        u.path = if u.path == "lib" {
+                            format!("pkg.{owner}")
+                        } else {
+                            format!("pkg.{owner}.{}", u.path)
+                        };
+                    }
+                }
+            }
+        }
         self.stack.push(path.to_string());
         for u in &prog.uses {
             self.load_module(&u.path, u.span)?;

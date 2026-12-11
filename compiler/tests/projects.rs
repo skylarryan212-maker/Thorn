@@ -335,3 +335,70 @@ if http.post("127.0.0.1",p,"/laps","application/json","{}")?.status!=400:panic("
     }
     panic!("server failed to exit");
 }
+
+#[test]
+fn source_packages_lock_and_recheck_transitive_inputs() {
+    let d = Scratch::project();
+    fs::create_dir(d.0.join("vendor")).unwrap();
+    for dir in ["vendor/telemetry", "vendor/times", "vendor/other"] {
+        d.ok(&["new", "--lib", dir]);
+        for cmd in ["check", "build", "test"] {
+            let o = Command::new(env!("CARGO_BIN_EXE_thorn"))
+                .current_dir(d.0.join(dir))
+                .arg(cmd)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{o:?}");
+        }
+    }
+    for package in ["telemetry", "other"] {
+        d.write(&format!("vendor/{package}/thorn.toml"),&format!("[package]\nname=\"{package}\"\nversion=\"1.2.3\"\nedition=\"v1\"\n[dependencies]\ntimes=\"../times\"\n"));
+        d.write(
+            &format!("vendor/{package}/src/lib.th"),
+            "use pkg.times\nuse helper\nvalue()=times.twice(helper.sample())\n",
+        );
+        d.write(&format!("vendor/{package}/src/helper.th"), "sample()=21\n");
+    }
+    d.ok(&["add", "vendor/telemetry"]);
+    d.ok(&["add", "vendor/other"]);
+    let pins = d.ok(&["deps"]);
+    assert_eq!(pins.matches("package times ").count(), 1);
+    assert_eq!(pins, d.ok(&["lock"]));
+    d.write(
+        "src/main.th",
+        "use pkg.telemetry\nuse pkg.other\nprint(telemetry.value()+other.value())\n",
+    );
+    assert_eq!(d.ok(&["run"]), "84\n");
+    d.write("vendor/times/src/lib.th", "twice(n:int)=n*2\r\n");
+    assert_eq!(d.ok(&["run"]), "84\n");
+    d.write("vendor/times/src/lib.th", "twice(n:int)=n*3\n");
+    for cmd in ["check", "build", "test", "run", "deps"] {
+        let out = d.invoke(&[cmd]);
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("stale"),
+            "{out:?}"
+        );
+    }
+    assert_ne!(pins, d.ok(&["lock"]));
+    assert_eq!(d.ok(&["run"]), "126\n");
+    for path in ["pkg.times", "pkg.telemetry.helper", "std._host"] {
+        d.write("src/main.th", &format!("use {path}\n"));
+        assert!(!d.invoke(&["check"]).status.success());
+    }
+    d.write("src/main.th", "use pkg.telemetry\n");
+    d.write("vendor/times/src/lib.th", "use native\n");
+    d.ok(&["lock"]);
+    let o = d.invoke(&["check"]);
+    assert!(
+        !o.status.success() && String::from_utf8_lossy(&o.stderr).contains("only the application")
+    );
+    d.write(
+        "vendor/times/thorn.toml",
+        "[package]\nname=\"times\"\nversion=\"1.2.3\"\nedition=\"v1\"\nnative=\"bridge-v1\"\n",
+    );
+    let o = d.invoke(&["lock"]);
+    assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("native bridge"));
+    d.write("vendor/times/thorn.toml","[package]\nname=\"times\"\nversion=\"1.2.3\"\nedition=\"v1\"\n[dependencies]\ntelemetry=\"../telemetry\"\n");
+    let o = d.invoke(&["lock"]);
+    assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("cycle"));
+}
