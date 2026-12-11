@@ -753,6 +753,27 @@ static inline Str str_concat(Str a, Str b) {
     return r;
 }
 
+/* s = t + s, in place when s is unique. The caller ensures t is not s. */
+static void str_prepend(Str *s, Str t) {
+    int64_t m = str_bytes(t);
+    if (!m) return;
+    Str d = *s;
+    if (!d || d->rc != 1) {
+        *s = str_concat(t, d);
+        release_str(d);
+        return;
+    }
+    int64_t n = d->len;
+    int32_t ascii = d->ascii == 1 && t->ascii == 1 ? 1 : -1;
+    str_reserve(s, m);
+    d = *s;
+    memmove(d->data + m, d->data, (size_t)n + 1);
+    memcpy(d->data, t->data, (size_t)m);
+    d->len = n + m;
+    d->hash = 0;
+    d->ascii = ascii;
+}
+
 /* s += t, in place when s is unique. In `s+=s` the bytes to add belong to the string that grows,
    and growing may move or free them: a second reference keeps them until they are copied. */
 static inline void str_append(Str *s, Str t) {
@@ -1433,9 +1454,11 @@ static uint64_t rt_parse_bits(Str s, int64_t base, bool u64, const char *what, i
         if (c == '_' && any && i + 1 < n && p[i + 1] != '_') continue;
         int d = (c >= '0' && c <= '9') ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'z' ? (c | 32) - 'a' + 10 : 99;
         if (d >= base) goto bad;
-        if (v > (limit - (uint64_t)d) / (uint64_t)base)
+        /* v*base+d > limit, tested without a division per digit */
+        uint64_t t;
+        if (__builtin_mul_overflow(v, (uint64_t)base, &t) || __builtin_add_overflow(t, (uint64_t)d, &t) || t > limit)
             RT_FAIL(err, line, 0, "%s() value is too large: '%.*s'", what, (int)(str_bytes(s) > 60 ? 60 : str_bytes(s)), str_ptr(s));
-        v = v * (uint64_t)base + (uint64_t)d;
+        v = t;
         any = true;
     }
     return neg ? 0 - v : v;

@@ -1409,7 +1409,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
     }
 
     fn assign(&mut self, fx: &mut Fx<'a>, place: &'a TPlace, value: &'a TExpr) {
-        if self.narrow_assign(fx, place, value) {
+        if self.narrow_assign(fx, place, value) || self.concat_in_place(fx, place, value) {
             return;
         }
         if let TPlaceKind::Local(x) = place.kind {
@@ -1480,6 +1480,35 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             Node::Stmt(_) => {}
         });
         uses == 1
+    }
+
+    /// `s=s+t` and `s=t+s` on a local string: append or prepend to `s` in place (when nothing
+    /// else holds it) instead of building a new string. Only when `t` does not read `s` and can
+    /// leave the statement only by stopping the program.
+    fn concat_in_place(&mut self, fx: &mut Fx<'a>, place: &'a TPlace, value: &'a TExpr) -> bool {
+        let TPlaceKind::Local(l) = place.kind else {
+            return false;
+        };
+        let TExprKind::Binary(BinOp::Add, a, b) = &value.kind else {
+            return false;
+        };
+        if self.kind(place.ty) != TyKind::Str || fx.inout.contains(&l) {
+            return false;
+        }
+        let is_s = |e: &TExpr| matches!(e.kind, TExprKind::Local(x) if x == l);
+        let (f, t) = match (is_s(a), is_s(b)) {
+            (true, false) => ("str_append", b),
+            (false, true) => ("str_prepend", a),
+            _ => return false,
+        };
+        if reads_roots(t, &[Root::Local(l)]) || !plain_operand(t) {
+            return false;
+        }
+        let v = self.expr(fx, t);
+        let v = self.stable(fx, v, t.ty);
+        let s = fx.lv(l);
+        fx.line(&format!("{f}(&{s}, {});", v.c));
+        true
     }
 
     /// `s += t*k` and `s += "...{x}..."` on a local string: append to `s` directly instead of
@@ -2237,7 +2266,9 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             TExprKind::Interp(parts) => {
                 let sb = fx.tmp(self.cty(Ty::STR), Ty::STR, true);
                 fx.line(&format!("{sb} = NULL;"));
-                self.interp_into(fx, &format!("&{sb}"), parts);
+                if !self.interp_presized(fx, &format!("&{sb}"), parts) {
+                    self.interp_into(fx, &format!("&{sb}"), parts);
+                }
                 Val { c: sb, owned: true }
             }
             TExprKind::List(items) => {
@@ -2596,40 +2627,96 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 }
                 TInterp::Val(v, spec) => {
                     let x = self.expr(fx, v);
-                    match spec {
-                        None => fx.line(&format!("str_{}({sb}, {});", self.key(v.ty), x.c)),
-                        Some(spec) => {
-                            let sp = self.spec(spec);
-                            match self.kind(v.ty) {
-                                TyKind::Int => {
-                                    fx.line(&format!("fmt_int_spec({sb}, {}, &{sp});", x.c))
-                                }
-                                TyKind::Num(Num::U64) => {
-                                    fx.line(&format!("fmt_u64_spec({sb}, {}, &{sp});", x.c))
-                                }
-                                TyKind::Num(Num::F32) => fx.line(&format!(
-                                    "fmt_float_spec({sb}, (double){}, &{sp});",
-                                    x.c
-                                )),
-                                TyKind::Num(_) => fx
-                                    .line(&format!("fmt_int_spec({sb}, (int64_t){}, &{sp});", x.c)),
-                                TyKind::Float => {
-                                    fx.line(&format!("fmt_float_spec({sb}, {}, &{sp});", x.c))
-                                }
-                                TyKind::Str => {
-                                    fx.line(&format!("fmt_text_spec({sb}, {}, &{sp});", x.c))
-                                }
-                                _ => {
-                                    let t = fx.tmp(self.cty(Ty::STR), Ty::STR, true);
-                                    fx.line(&format!(
-                                        "{t} = NULL; str_{}(&{t}, {});",
-                                        self.key(v.ty),
-                                        x.c
-                                    ));
-                                    fx.line(&format!("fmt_text_spec({sb}, {t}, &{sp});"));
-                                }
-                            }
-                        }
+                    self.interp_val(fx, sb, v, spec, x);
+                }
+            }
+        }
+    }
+
+    /// A new interpolated string whose pieces cannot change anything: evaluate them in order,
+    /// reserve the exact length of its literal and string pieces once, then append. Without this
+    /// the string grows by half again each time it fills.
+    fn interp_presized(&mut self, fx: &mut Fx<'a>, sb: &str, parts: &'a [TInterp]) -> bool {
+        let is_text = |g: &Self, v: &TExpr, spec: &Option<String>| {
+            spec.is_none() && g.kind(v.ty) == TyKind::Str
+        };
+        let plain = parts.iter().all(|p| match p {
+            TInterp::Lit(_) => true,
+            TInterp::Val(v, _) => plain_operand(v),
+        });
+        let any_text = parts
+            .iter()
+            .any(|p| matches!(p, TInterp::Val(v, spec) if is_text(self, v, spec)));
+        if !plain || !any_text {
+            return false;
+        }
+        let mut held = Vec::new();
+        for p in parts {
+            if let TInterp::Val(v, _) = p {
+                let x = self.expr(fx, v);
+                held.push(self.stable(fx, x, v.ty));
+            }
+        }
+        let lits: usize = parts
+            .iter()
+            .map(|p| match p {
+                TInterp::Lit(s) => s.len(),
+                TInterp::Val(..) => 0,
+            })
+            .sum();
+        let mut total = format!("INT64_C({lits})");
+        let mut it = held.iter();
+        for p in parts {
+            if let TInterp::Val(v, spec) = p {
+                let x = it.next().unwrap();
+                if is_text(self, v, spec) {
+                    total = format!("rt_len_add({total}, str_bytes({}))", x.c);
+                }
+            }
+        }
+        fx.line(&format!("str_reserve({sb}, {total});"));
+        let mut it = held.into_iter();
+        for p in parts {
+            match p {
+                TInterp::Lit(s) => {
+                    fx.line(&format!("sb_add({sb}, \"{}\", {});", c_escape(s), s.len()))
+                }
+                TInterp::Val(v, spec) => {
+                    let x = it.next().unwrap();
+                    self.interp_val(fx, sb, v, spec, x);
+                }
+            }
+        }
+        true
+    }
+
+    /// Append one interpolated value, `x`, formatted by its spec.
+    fn interp_val(&mut self, fx: &mut Fx<'a>, sb: &str, v: &TExpr, spec: &Option<String>, x: Val) {
+        match spec {
+            None => fx.line(&format!("str_{}({sb}, {});", self.key(v.ty), x.c)),
+            Some(spec) => {
+                let sp = self.spec(spec);
+                match self.kind(v.ty) {
+                    TyKind::Int => fx.line(&format!("fmt_int_spec({sb}, {}, &{sp});", x.c)),
+                    TyKind::Num(Num::U64) => {
+                        fx.line(&format!("fmt_u64_spec({sb}, {}, &{sp});", x.c))
+                    }
+                    TyKind::Num(Num::F32) => {
+                        fx.line(&format!("fmt_float_spec({sb}, (double){}, &{sp});", x.c))
+                    }
+                    TyKind::Num(_) => {
+                        fx.line(&format!("fmt_int_spec({sb}, (int64_t){}, &{sp});", x.c))
+                    }
+                    TyKind::Float => fx.line(&format!("fmt_float_spec({sb}, {}, &{sp});", x.c)),
+                    TyKind::Str => fx.line(&format!("fmt_text_spec({sb}, {}, &{sp});", x.c)),
+                    _ => {
+                        let t = fx.tmp(self.cty(Ty::STR), Ty::STR, true);
+                        fx.line(&format!(
+                            "{t} = NULL; str_{}(&{t}, {});",
+                            self.key(v.ty),
+                            x.c
+                        ));
+                        fx.line(&format!("fmt_text_spec({sb}, {t}, &{sp});"));
                     }
                 }
             }
