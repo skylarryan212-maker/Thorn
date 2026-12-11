@@ -164,6 +164,11 @@ impl Loader<'_> {
         at: Span,
     ) -> std::result::Result<(), (DiagnosticCode, Diag)> {
         let ty = |d: Diag| (DiagnosticCode::Type, d);
+        if self.src.project.is_some() {
+            self.src
+                .imports
+                .push((self.stack.last().unwrap().clone(), path.to_owned()));
+        }
         if self.loaded.contains(path) {
             return Ok(());
         }
@@ -179,31 +184,50 @@ impl Loader<'_> {
             )
             .help("move what they share into a module that both use")));
         }
-        let rel = format!("{}.th", path.replace('.', "/"));
-        let shown = {
-            let main = std::path::Path::new(&self.src.main().path);
-            let p = main
-                .parent()
-                .map(|d| d.join(&rel))
-                .unwrap_or(rel.clone().into());
-            p.display().to_string().replace('\\', "/")
-        };
-        let disk_path = self.src.dir.join(&rel);
-        let text = std::fs::read_to_string(&disk_path).map_err(|error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                ty(Diag::new(
+        let (shown, disk_path, text) = if let Some(project) = &self.src.project {
+            let input = project.modules.get(path).ok_or_else(|| {
+                ty(Diag::new(at, format!("cannot find project module {path}"))
+                    .help("project imports start in src/; check the module name and dependencies"))
+            })?;
+            if input.path == self.src.main().disk_path {
+                return Err(ty(Diag::new(
                     at,
-                    format!("cannot find module `{path}`: there is no file {shown}"),
-                )
-                .help("`use a.b` loads the file a/b.th in the main file's folder"))
-            } else {
-                ty(Diag::new(
-                    at,
-                    format!("cannot read module `{path}` from {shown}: {error}"),
-                ))
+                    "a project cannot import its own entry file",
+                )));
             }
-        })?;
-        let text = text.replace("\r\n", "\n");
+            (
+                input.path.display().to_string().replace('\\', "/"),
+                input.path.clone(),
+                input.text.clone(),
+            )
+        } else {
+            let rel = format!("{}.th", path.replace('.', "/"));
+            let shown = {
+                let main = std::path::Path::new(&self.src.main().path);
+                let p = main
+                    .parent()
+                    .map(|d| d.join(&rel))
+                    .unwrap_or(rel.clone().into());
+                p.display().to_string().replace('\\', "/")
+            };
+            let disk_path = self.src.dir.join(&rel);
+            let text = std::fs::read_to_string(&disk_path).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    ty(Diag::new(
+                        at,
+                        format!("cannot find module `{path}`: there is no file {shown}"),
+                    )
+                    .help("`use a.b` loads the file a/b.th in the main file's folder"))
+                } else {
+                    ty(Diag::new(
+                        at,
+                        format!("cannot read module `{path}` from {shown}: {error}"),
+                    ))
+                }
+            })?;
+            let text = text.replace("\r\n", "\n");
+            (shown, disk_path, text)
+        };
         let base = self.src.add_at(shown, disk_path, text.clone());
         let prog = parser::parse_file(&text, base, &mut self.next_id, self.v1)
             .map_err(|d| (DiagnosticCode::Parse, d))?;

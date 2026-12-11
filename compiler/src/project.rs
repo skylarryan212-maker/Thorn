@@ -1,0 +1,350 @@
+//! An explicitly v1 project is a collection of source files, not a new ABI.
+//! Every executable goes through the ordinary whole-program checker and C backend.
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+use std::sync::Arc;
+use thorn::diag::{ModuleFile, ProjectSources, Source};
+use thorn::driver::{build_cached, BuildArtifact, CCompiler};
+use thorn::Options;
+
+pub const MANIFEST: &str = "thorn.toml";
+
+pub fn find_root(start: &Path) -> Result<PathBuf, String> {
+    for dir in start.ancestors() {
+        let path = dir.join(MANIFEST);
+        match fs::symlink_metadata(&path) {
+            Ok(m) if m.is_file() => return Ok(dir.to_owned()),
+            Ok(_) => return Err(format!("{} must be a regular file", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(format!("cannot access {}: {e}", path.display())),
+        }
+    }
+    Err(format!(
+        "no {MANIFEST} here or above; use thorn new NAME or pass a .th file"
+    ))
+}
+
+fn ident(s: &str) -> bool {
+    s.starts_with(|ch: char| ch.is_ascii_lowercase())
+        && s.bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+}
+
+fn plain_name(s: &str) -> bool {
+    ident(s)
+        && !matches!(
+            s,
+            "std"
+                | "pkg"
+                | "if"
+                | "elif"
+                | "else"
+                | "while"
+                | "for"
+                | "in"
+                | "break"
+                | "continue"
+                | "return"
+                | "match"
+                | "type"
+                | "true"
+                | "false"
+                | "use"
+                | "as"
+        )
+}
+
+pub fn new(path: &Path) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .replace('-', "_");
+    if !plain_name(&name) {
+        return Err("choose a lowercase project name starting with a letter; digits, '-' and '_' are allowed".into());
+    }
+    fs::create_dir(path)
+        .map_err(|e| format!("cannot create new directory {}: {e}", path.display()))?;
+    let create = || -> std::io::Result<()> {
+        fs::create_dir(path.join("src"))?;
+        fs::create_dir(path.join("tests"))?;
+        fs::write(
+            path.join(MANIFEST),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"v1\"\n"),
+        )?;
+        fs::write(path.join(".gitignore"), "/target/\n")?;
+        fs::write(
+            path.join("src/main.th"),
+            "use greeting\nprint(greeting.hello(args[0]??\"world\"))\n",
+        )?;
+        fs::write(
+            path.join("src/greeting.th"),
+            "hello(name:str)=\"Hello, {name}!\"\n",
+        )?;
+        fs::write(path.join("tests/greeting.th"), "use greeting\nif greeting.hello(\"Thorn\")!=\"Hello, Thorn!\":panic(\"unexpected greeting\")\n")
+    };
+    create().map_err(|e| format!("could not finish creating {}: {e}", path.display()))?;
+    println!("created {name}; cd {} and run thorn test", path.display());
+    Ok(())
+}
+
+// This is deliberately a small, strict TOML subset: no inline tables, multiline
+// values or escapes. Never silently interpret misspellings as default settings.
+#[derive(Debug)]
+struct Manifest {
+    name: String,
+}
+
+impl Manifest {
+    fn parse(s: &str) -> Result<Self, String> {
+        let mut package = BTreeMap::new();
+        let mut table = "";
+        for (n, raw) in s.lines().enumerate() {
+            let line = raw.split('#').next().unwrap().trim();
+            if line.is_empty() {
+                continue;
+            }
+            if line == "[package]" && table.is_empty() {
+                table = "package";
+                continue;
+            }
+            let bad = || {
+                format!(
+                    "line {}: expected [package] or a supported key = \"value\" entry",
+                    n + 1
+                )
+            };
+            let (key, value) = line.split_once('=').ok_or_else(bad)?;
+            let key = key.trim();
+            let value = value
+                .trim()
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .ok_or_else(bad)?;
+            if table != "package"
+                || !matches!(key, "name" | "version" | "edition")
+                || value.contains(['"', '\\'])
+                || value.chars().any(char::is_control)
+            {
+                return Err(bad());
+            }
+            if package.insert(key, value).is_some() {
+                return Err(format!("line {}: duplicate key {key}", n + 1));
+            }
+        }
+        let field = |k| {
+            package
+                .get(k)
+                .copied()
+                .ok_or_else(|| format!("missing package.{k}"))
+        };
+        let name = field("name")?;
+        if !plain_name(name) {
+            return Err("package.name must be a lowercase Thorn identifier".into());
+        }
+        if field("edition")? != "v1" {
+            return Err("set package.edition = \"v1\"".into());
+        }
+        let version = field("version")?;
+        if version.split('.').count() != 3
+            || !version
+                .split('.')
+                .all(|x| x.parse::<u32>().is_ok_and(|n| n.to_string() == x))
+        {
+            return Err("package.version must be MAJOR.MINOR.PATCH".into());
+        }
+        Ok(Self {
+            name: name.to_owned(),
+        })
+    }
+}
+
+fn read(path: &Path) -> Result<String, String> {
+    fs::read_to_string(path)
+        .map(|s| s.replace("\r\n", "\n"))
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))
+}
+
+pub fn sources(dir: &Path, recursive: bool) -> Result<Vec<PathBuf>, String> {
+    let err = |e| format!("cannot list {}: {e}", dir.display());
+    if !fs::symlink_metadata(dir).map_err(err)?.is_dir() {
+        return Err(format!("{} must be a directory, not a link", dir.display()));
+    }
+    let mut list = vec![];
+    for file in fs::read_dir(dir).map_err(err)? {
+        let f = file.map_err(err)?;
+        let path = f.path();
+        let ty = f.file_type().map_err(err)?;
+        if ty.is_symlink() {
+            return Err(format!(
+                "{}: source links are not supported",
+                path.display()
+            ));
+        }
+        if ty.is_dir() && recursive {
+            list.extend(sources(&path, true)?);
+        }
+        if ty.is_file() && path.extension().is_some_and(|e| e == "th") {
+            list.push(path);
+        }
+    }
+    list.sort();
+    Ok(list)
+}
+
+fn modules(dir: &Path) -> Result<BTreeMap<String, ModuleFile>, String> {
+    let mut result = BTreeMap::new();
+    for path in sources(dir, true)? {
+        let rel = path.strip_prefix(dir).unwrap().with_extension("");
+        let mut names = vec![];
+        for part in &rel {
+            let name = part.to_str().unwrap_or("");
+            if name.is_empty()
+                || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                || name.as_bytes()[0].is_ascii_digit()
+            {
+                return Err(format!("invalid module path {}", path.display()));
+            }
+            names.push(name);
+        }
+        if matches!(names[0], "pkg" | "std") {
+            return Err(format!("reserved project namespace in {}", path.display()));
+        }
+        result.insert(
+            names.join("."),
+            ModuleFile {
+                text: read(&path)?,
+                path,
+            },
+        );
+    }
+    Ok(result)
+}
+
+pub struct Project {
+    pub root: PathBuf,
+    manifest: Manifest,
+    pub files: Arc<ProjectSources>,
+}
+
+impl Project {
+    pub fn load(root: PathBuf) -> Result<Self, String> {
+        let manifest = Manifest::parse(&read(&root.join(MANIFEST))?)
+            .map_err(|e| format!("{MANIFEST}: {e}"))?;
+        let mut files = ProjectSources {
+            modules: modules(&root.join("src"))?,
+        };
+        if !files.modules.contains_key("main") {
+            return Err("missing src/main.th".into());
+        }
+        insert_std(&mut files);
+        Ok(Self {
+            root,
+            manifest,
+            files: Arc::new(files),
+        })
+    }
+
+    pub fn here() -> Result<Self, String> {
+        Self::load(find_root(
+            &std::env::current_dir().map_err(|e| e.to_string())?,
+        )?)
+    }
+
+    pub fn main(&self) -> Source {
+        let entry = &self.files.modules["main"];
+        self.source(&entry.path, entry.text.clone())
+    }
+    pub fn source(&self, path: &Path, text: String) -> Source {
+        let mut src = Source::new(path.display().to_string(), text);
+        src.project = Some(self.files.clone());
+        src
+    }
+    fn compile(&self, mut src: Source, cc: &CCompiler) -> Result<BuildArtifact, String> {
+        let code = thorn::compile_to_c(&mut src, Options { v1: true })?;
+        build_cached(&code, cc, "-O2")
+    }
+
+    pub fn build(&self) -> Result<(), String> {
+        let binary = self.compile(self.main(), &CCompiler::find()?)?;
+        let dir = self.root.join("target");
+        if let Err(e) = fs::create_dir(&dir) {
+            if e.kind() != std::io::ErrorKind::AlreadyExists
+                || !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir())
+            {
+                return Err(format!("cannot create {}: {e}", dir.display()));
+            }
+        }
+        let dest = dir
+            .join(&self.manifest.name)
+            .with_extension(std::env::consts::EXE_EXTENSION);
+        let tmp = dir.join(format!(".thorn-build-{}", std::process::id()));
+        let mut f = fs::File::create_new(&tmp)
+            .map_err(|e| format!("cannot create {}: {e}", tmp.display()))?;
+        let publish = || -> std::io::Result<()> {
+            let mut r = fs::File::open(&*binary)?;
+            std::io::copy(&mut r, &mut f)?;
+            f.set_permissions(r.metadata()?.permissions())?;
+            drop(f);
+            fs::rename(&tmp, &dest)
+        };
+        if let Err(e) = publish() {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("cannot publish build: {e}"));
+        }
+        Ok(())
+    }
+
+    pub fn run(&self, args: &[String]) -> Result<ExitCode, String> {
+        let exe = self.compile(self.main(), &CCompiler::find()?)?;
+        let status = Command::new(&exe)
+            .current_dir(&self.root)
+            .args(args)
+            .status()
+            .map_err(|e| format!("cannot run {}: {e}", self.manifest.name))?;
+        Ok(ExitCode::from(
+            status.code().unwrap_or(1).clamp(0, 255) as u8
+        ))
+    }
+
+    pub fn test(&self) -> Result<(), String> {
+        let tests = sources(&self.root.join("tests"), false)?;
+        if tests.is_empty() {
+            return Err("no tests in tests/*.th".into());
+        }
+        let cc = CCompiler::find()?;
+        // An independently passing test must never hide a broken application.
+        self.compile(self.main(), &cc)?;
+        let mut failed = 0;
+        for path in &tests {
+            let test = self.source(path, read(path)?);
+            let result = self.compile(test, &cc).and_then(|exe| {
+                Command::new(&exe)
+                    .current_dir(&self.root)
+                    .status()
+                    .map_err(|e| e.to_string())
+            });
+            let name = path.file_name().unwrap().to_string_lossy();
+            match result {
+                Ok(s) if s.success() => println!("ok {name}"),
+                other => {
+                    failed += 1;
+                    match other {
+                        Err(e) => eprintln!("FAILED {name}: {e}"),
+                        Ok(s) => eprintln!("FAILED {name}: {s}"),
+                    }
+                }
+            }
+        }
+        if failed == 0 {
+            println!("{} passed", tests.len());
+            Ok(())
+        } else {
+            Err(format!("{failed} of {} tests failed", tests.len()))
+        }
+    }
+}
+
+fn insert_std(_files: &mut ProjectSources) {}
