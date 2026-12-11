@@ -59,5 +59,9 @@ pub fn check_source(src: &mut Source, opts: Options) -> Result<tir::TProgram, St
 /// Compile a program to a self-contained C translation unit.
 pub fn compile_to_c(src: &mut Source, opts: Options) -> Result<String, String> {
     let program = check_source(src, opts)?;
-    Ok(codegen::generate(program, src))
+    Ok(if opts.v1 && cfg!(feature = "experimental-guarded-loops") {
+        codegen::generate_experimental(program, src, true)
+    } else {
+        codegen::generate(program, src)
+    })
 }
