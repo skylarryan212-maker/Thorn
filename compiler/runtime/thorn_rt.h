@@ -1351,6 +1351,23 @@ static inline bool rt_ch_in_lit(RtCh a, Str hay, const char *lit, int64_t n) {
     release_str(a.s);
     return r;
 }
+/* *sb += a character. An ASCII byte leaves the string's ASCII flag as it was. */
+static inline void rt_ch_add(Str *sb, RtCh c) {
+    if (RT_LIKELY(c.b >= 0)) {
+        Str s = *sb;
+        if (RT_LIKELY(s && s->rc == 1 && s->cap > s->len)) {
+            s->data[s->len] = (char)c.b;
+            s->data[++s->len] = 0;
+            s->hash = 0;
+            return;
+        }
+        sb_addstr(sb, str_char((unsigned char)c.b));
+        return;
+    }
+    sb_addstr(sb, c.s);
+    release_str(c.s);
+}
+
 /* Character tests and ord() on a character: the byte's own test when it is ASCII. */
 #define RT_CH_TEST(name, test, slow)                       \
     static inline bool name(RtCh a) {                      \
@@ -1834,6 +1851,7 @@ static struct {
     char *buf;
     int64_t lo, hi, cap; /* unconsumed input is buf[lo..hi) */
     bool eof;
+    bool ascii; /* buf[lo..hi) is all ASCII, so every piece from it is */
 } rt_in;
 
 /* Read more input after the unconsumed bytes, which move to the front first; the buffer grows
@@ -1860,7 +1878,25 @@ static bool rt_in_fill(void) {
         return false;
     }
     rt_in.hi += (int64_t)n;
+    rt_in.ascii = rt_bytes_ascii(rt_in.buf + rt_in.lo, rt_in.hi - rt_in.lo);
     return true;
+}
+
+/* The next piece of input, p[0..n), into *out in place of its old value: the old buffer is
+   reused when nothing else holds it and it is large enough. */
+static void rt_in_piece(Str *out, const char *p, int64_t n) {
+    Str d = *out;
+    if (d && d->rc == 1 && d->cap >= n) {
+        rt_copy(d->data, p, n);
+        d->data[n] = 0;
+        d->len = n;
+        d->hash = 0;
+    } else {
+        release_str(d);
+        d = str_new(p, n);
+        *out = d;
+    }
+    if (d) d->ascii = rt_in.ascii ? 1 : -1;
 }
 
 static bool rt_stdin_next_line(Str *out) {
@@ -1872,7 +1908,7 @@ static bool rt_stdin_next_line(Str *out) {
             if (nl) {
                 int64_t i = rt_in.lo, j = nl - rt_in.buf;
                 int64_t e = (j > i && rt_in.buf[j - 1] == '\r') ? j - 1 : j;
-                *out = str_new(rt_in.buf + i, e - i);
+                rt_in_piece(out, rt_in.buf + i, e - i);
                 rt_in.lo = j + 1;
                 return true;
             }
@@ -1884,7 +1920,7 @@ static bool rt_stdin_next_line(Str *out) {
     int64_t i = rt_in.lo, j = rt_in.hi;
     if (i >= j) return false;
     int64_t e = rt_in.buf[j - 1] == '\r' ? j - 1 : j;
-    *out = str_new(rt_in.buf + i, e - i);
+    rt_in_piece(out, rt_in.buf + i, e - i);
     rt_in.lo = j;
     return true;
 }
@@ -1903,7 +1939,12 @@ static bool rt_stdin_next_ws(Str *out) {
         if (j < rt_in.hi || !rt_in_fill()) break;
     }
     const char *p = rt_in.buf + rt_in.lo;
-    *out = len == 1 ? str_char((unsigned char)p[0]) : str_new(p, len);
+    if (len == 1) {
+        release_str(*out);
+        *out = str_char((unsigned char)p[0]);
+    } else {
+        rt_in_piece(out, p, len);
+    }
     rt_in.lo += len;
     return true;
 }

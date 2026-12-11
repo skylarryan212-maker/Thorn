@@ -1543,6 +1543,12 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         if reads_roots(t, &[Root::Local(l)]) || !plain_operand(t) {
             return false;
         }
+        if f == "str_append" && self.is_ch(t) {
+            let c = self.ch_at(fx, t).expect("a character index");
+            let s = fx.lv(l);
+            fx.line(&format!("rt_ch_add(&{s}, {c});"));
+            return true;
+        }
         let v = self.expr(fx, t);
         let v = self.stable(fx, v, t.ty);
         let s = fx.lv(l);
@@ -1590,6 +1596,12 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             {
                 let s = fx.lv(l);
                 self.interp_into(fx, &format!("&{s}"), parts);
+                true
+            }
+            TExprKind::Index(..) if self.is_ch(value) && plain_operand(value) => {
+                let c = self.ch_at(fx, value).expect("a character index");
+                let s = fx.lv(l);
+                fx.line(&format!("rt_ch_add(&{s}, {c});"));
                 true
             }
             _ => false,
@@ -1899,14 +1911,13 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 vars: ForVars::One(var),
                 list,
             } if self.stream.is_some_and(|e| std::ptr::eq(e, list)) => {
-                // The input is read in blocks as the loop goes (see `streamed_stdin`).
+                // The input is read in blocks as the loop goes (see `streamed_stdin`). Each piece
+                // replaces the loop variable's value, reusing its buffer when nothing else holds it.
                 let kind = string_pieces(list).unwrap().0;
-                let piece = fx.tmp_plain(self.cty(Ty::STR));
                 fx.line("for (;;) {");
                 fx.indent += 1;
-                fx.line(&format!("if (!rt_stdin_next_{kind}(&{piece})) break;"));
                 let v = lname(fx, *var);
-                fx.line(&format!("release_str({v}); {v} = {piece};"));
+                fx.line(&format!("if (!rt_stdin_next_{kind}(&{v})) break;"));
                 self.loop_body(fx, body);
             }
             TFor::List {
@@ -2663,6 +2674,10 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             match p {
                 TInterp::Lit(s) => {
                     fx.line(&format!("sb_add({sb}, \"{}\", {});", c_escape(s), s.len()))
+                }
+                TInterp::Val(v, None) if self.is_ch(v) => {
+                    let c = self.ch_at(fx, v).expect("a character index");
+                    fx.line(&format!("rt_ch_add({sb}, {c});"));
                 }
                 TInterp::Val(v, spec) => {
                     let x = self.expr(fx, v);

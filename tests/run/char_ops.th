@@ -17,3 +17,14 @@ for w in ["x",""]:
  o="";o+=w;m[o]=1
 print(m)
 e="";print(e=="",e.len)
+# appending indexed characters in place
+s="ab é😀c"
+o=""
+for i in range(s.len):
+ o+=s[i]
+ o="{o}{s[i]}|"
+ o=o+s[-1-i]
+print(o,o.len)
+k=o;o+=s[0];print(k==o,k.len,o.len)
+q="x";r=q;q+=s[2];print(q,r)
+e="";e+=s[3];e=e+s[4];print(e,e.len,e[0],e[1])

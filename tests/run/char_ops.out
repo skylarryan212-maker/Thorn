@@ -16,3 +16,7 @@ true false false 97
 cd  2 0
 {'x': 1, '': 1}
 true 0
+aa|cbb|😀  |ééé| 😀😀|bcc|a 24
+false 24 25
+x  x
+é😀 2 é 😀
