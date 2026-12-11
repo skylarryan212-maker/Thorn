@@ -115,3 +115,236 @@ int64_t th_host_execute(ThornView v) {
     return -1;
 }
 #endif
+
+/* One in-flight request, one loopback listener. No descriptors are exchanged
+   with Thorn programs. Bodies are UTF-8; Content-Length is always in bytes. */
+#ifdef _WIN32
+typedef SOCKET Socket;
+#define BAD INVALID_SOCKET
+#define th_close closesocket
+#define TH_MSG 0
+typedef int ThSize;
+static bool sockets_ready(void) {
+    static bool ready;
+    WSADATA w;
+    return ready || (ready=WSAStartup(MAKEWORD(2,2),&w)==0);
+}
+#else
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <poll.h>
+typedef int Socket;
+typedef socklen_t ThSize;
+#define BAD (-1)
+#define th_close close
+#ifdef MSG_NOSIGNAL
+#define TH_MSG MSG_NOSIGNAL
+#else
+#define TH_MSG 0
+#endif
+static bool sockets_ready(void){ return true; }
+#endif
+
+static Socket listener=BAD, peer=BAD;
+enum { HEADER_LIMIT=16384, BODY_LIMIT=1048576 };
+static bool set_options(Socket s) {
+#ifdef _WIN32
+    DWORD t=4000;
+#else
+    if (fcntl(s,F_SETFD,FD_CLOEXEC)<0) return false;
+    struct timeval t={4,0};
+#ifdef SO_NOSIGPIPE
+    int yes=1;
+    if(setsockopt(s,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof yes)) return false;
+#endif
+#endif
+    return !setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,(const char*)&t,sizeof t) &&
+           !setsockopt(s,SOL_SOCKET,SO_SNDTIMEO,(const char*)&t,sizeof t);
+}
+static bool connect_one(Socket s,const struct sockaddr *dest,ThSize n) {
+#ifdef _WIN32
+    u_long nonblocking=1;
+    if(ioctlsocket(s,FIONBIO,&nonblocking)) return false;
+    if(connect(s,dest,n)) {
+        if(WSAGetLastError()!=WSAEWOULDBLOCK) return false;
+        fd_set wr,ex;
+        FD_ZERO(&wr); FD_ZERO(&ex);
+        FD_SET(s,&wr); FD_SET(s,&ex);
+        struct timeval timeout={4,0};
+        if(select(0,NULL,&wr,&ex,&timeout)<=0 || FD_ISSET(s,&ex)) return false;
+    }
+    nonblocking=0;
+    if(ioctlsocket(s,FIONBIO,&nonblocking)) return false;
+#else
+    int flags=fcntl(s,F_GETFL,0);
+    if(flags<0 || fcntl(s,F_SETFL,flags|O_NONBLOCK)<0) return false;
+    if(connect(s,dest,n)) {
+        struct pollfd p={s,POLLOUT,0};
+        if(errno!=EINPROGRESS || poll(&p,1,4000)<=0) return false;
+    }
+    if(fcntl(s,F_SETFL,flags)<0) return false;
+#endif
+    int err=0;
+    ThSize len=sizeof err;
+    return !getsockopt(s,SOL_SOCKET,SO_ERROR,(char*)&err,&len) && !err;
+}
+static ThornResult problem(const char *msg) {
+    return (ThornResult){false,msg,strlen(msg),NULL};
+}
+static void dispose_text(const char *data){free((void*)data);}
+static bool send_all(Socket s, ThornView data) {
+    if (data.len > HEADER_LIMIT+BODY_LIMIT) return false;
+    int64_t t=th_host_steady_ms();
+    while(data.len){
+        if(th_host_steady_ms()-t>10000) return false;
+        int n=(int)send(s,data.data,(int)data.len,TH_MSG);
+        if(n<=0)return false;
+        data.data+=n; data.len-=(size_t)n;
+    }
+    return true;
+}
+static bool key_match(const char *p,size_t n,const char *lower) {
+    if(strlen(lower)!=n)return false;
+    for(size_t i=0;i<n;i++){
+        char c=p[i];
+        if(c>='A'&&c<='Z')c+='a'-'A';
+        if(c!=lower[i])return false;
+    }
+    return true;
+}
+/* Reject conflicting framing. An absent length on a response means read until
+   the connection closes; on a request it means no body. */
+static bool content_size(const char *data,size_t head,bool request,size_t *length){
+    const char *end=data+head;
+    if(memchr(data,0,head))return false;
+    const char *p=strstr(data,"\r\n");
+    if(!p||p==data)return false;
+    p+=2;
+    bool found=false;
+    size_t n=0;
+    while(p<end-2){
+        const char *eol=strstr(p,"\r\n");
+        if(!eol||eol>end-2)return false;
+        const char *colon=memchr(p,':',(size_t)(eol-p));
+        if(!colon||colon==p)return false;
+        for(const char *c=p;c<colon;c++)if(*c<33||*c>126)return false;
+        size_t k=(size_t)(colon-p);
+        if(key_match(p,k,"transfer-encoding")) return false;
+        if(key_match(p,k,"content-length")) {
+            if(found)return false;
+            found=true;
+            const char *q=colon+1;
+            while(q<eol&&(*q==' '||*q=='\t'))q++;
+            if(q==eol||*q<'0'||*q>'9')return false;
+            while(q<eol&&*q>='0'&&*q<='9'){
+                n=n*10+(size_t)(*q++-'0');
+                if(n>BODY_LIMIT)return false;
+            }
+            while(q<eol&&(*q==' '||*q=='\t'))q++;
+            if(q!=eol)return false;
+        }
+        p=eol+2;
+    }
+    *length=(found||request)?head+n:SIZE_MAX;
+    return true;
+}
+static ThornResult receive_http(Socket s,bool request){
+    size_t cap=4096,len=0,head=0,needed=SIZE_MAX;
+    char *data=malloc(cap+1);
+    if(!data)return problem("HTTP allocation failed");
+    int64_t start=th_host_steady_ms();
+    for(;;){
+        if(th_host_steady_ms()-start>10000)break;
+        if(len==cap){
+            size_t max=HEADER_LIMIT+BODY_LIMIT+1;
+            if(cap==max)break;
+            cap=cap*2>max?max:cap*2;
+            char *more=realloc(data,cap+1);
+            if(!more)break;
+            data=more;
+        }
+        int n=(int)recv(s,data+len,(int)(cap-len),0);
+        if(n<=0){
+            if(!n&&head&&!request&&needed==SIZE_MAX)
+                return (ThornResult){true,data,len,dispose_text};
+            break;
+        }
+        size_t prev=len;
+        len+=(size_t)n;
+        data[len]=0;
+        if(!head){
+            size_t i=prev>3?prev-3:0;
+            for(;i+4<=len;i++)if(!memcmp(data+i,"\r\n\r\n",4)){head=i+4;break;}
+            if(!head){if(len>=HEADER_LIMIT)break;continue;}
+            if(head>HEADER_LIMIT||!content_size(data,head,request,&needed))break;
+        }
+        if(len>needed||len-head>BODY_LIMIT)break;
+        if(len==needed)return (ThornResult){true,data,len,dispose_text};
+    }
+    free(data);
+    return problem("incomplete, oversized or unsupported HTTP message");
+}
+int64_t th_host_listen(int64_t port){
+    if(port<0||port>65535||listener!=BAD||!sockets_ready())return -1;
+    Socket s=socket(AF_INET,SOCK_STREAM,0);
+    if(s==BAD)return -1;
+#ifndef _WIN32
+    if(fcntl(s,F_SETFD,FD_CLOEXEC)<0){ th_close(s); return -1; }
+#endif
+    struct sockaddr_in address={0};
+    address.sin_family=AF_INET;
+    address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+    address.sin_port=htons((uint16_t)port);
+    ThSize n=sizeof address;
+    if(bind(s,(struct sockaddr*)&address,n)||listen(s,16)||getsockname(s,(struct sockaddr*)&address,&n)){
+        th_close(s);
+        return -1;
+    }
+    listener=s;
+    return ntohs(address.sin_port);
+}
+ThornResult th_host_accept(void){
+    if(listener==BAD||peer!=BAD)return problem("no idle HTTP listener");
+    peer=accept(listener,NULL,NULL);
+    if(peer==BAD)return problem("HTTP accept failed");
+    if(!set_options(peer)){th_close(peer);peer=BAD;return problem("socket setup failed");}
+    return receive_http(peer,true);
+}
+int64_t th_host_respond(ThornView data){
+    if(peer==BAD)return -1;
+    bool ok=send_all(peer,data);
+    th_close(peer);peer=BAD;
+    return ok?0:-1;
+}
+int64_t th_host_stop(void){
+    if(peer!=BAD){th_close(peer);peer=BAD;}
+    if(listener!=BAD){th_close(listener);listener=BAD;}
+    return 0;
+}
+ThornResult th_host_exchange(ThornView host,int64_t port,ThornView wire){
+    if(!host.len||host.len>253||memchr(host.data,0,host.len)||port<1||port>65535||!sockets_ready())
+        return problem("invalid HTTP endpoint");
+    char name[254],service[8];
+    memcpy(name,host.data,host.len); name[host.len]=0;
+    snprintf(service,sizeof service,"%d",(int)port);
+    struct addrinfo hints={0},*addresses=NULL;
+    hints.ai_socktype=SOCK_STREAM;
+    if(getaddrinfo(name,service,&hints,&addresses))return problem("HTTP host not found");
+    Socket s=BAD;
+    for(struct addrinfo *a=addresses;a;a=a->ai_next){
+        s=socket(a->ai_family,a->ai_socktype,a->ai_protocol);
+        if(s==BAD)continue;
+        if (set_options(s)&&connect_one(s,a->ai_addr,(ThSize)a->ai_addrlen))break;
+        th_close(s);s=BAD;
+    }
+    freeaddrinfo(addresses);
+    if(s==BAD)return problem("HTTP connection failed");
+    ThornResult result=send_all(s,wire)?receive_http(s,false):problem("HTTP send failed");
+    th_close(s);
+    return result;
+}

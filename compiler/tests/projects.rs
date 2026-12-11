@@ -253,3 +253,85 @@ if (process.status("not a program\0",[])??-1)!=-1:panic("bad executable")
     d.ok(&["check", "--library"]);
     d.ok(&["run", "--", env!("CARGO_BIN_EXE_thorn")]);
 }
+
+#[test]
+fn pitwall_real_loopback_with_both_clients() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::process::{Child, Stdio};
+    use std::time::Duration;
+    struct Stop(Child);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let app = Scratch::project();
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/pitwall");
+    for file in ["src/app.th", "src/main.th", "tests/routes.th", "thorn.toml"] {
+        fs::copy(source.join(file), app.0.join(file)).unwrap();
+    }
+    fs::remove_file(app.0.join("tests/greeting.th")).unwrap();
+    app.ok(&["test"]);
+    app.ok(&["build"]);
+    let mut server = Stop(
+        Command::new(
+            app.0
+                .join("target/pitwall")
+                .with_extension(std::env::consts::EXE_EXTENSION),
+        )
+        .args(["0", "5"])
+        .current_dir(&app.0)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap(),
+    );
+    let mut out = BufReader::new(server.0.stdout.take().unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        out.read_line(&mut line).unwrap();
+        let _ = tx.send(line);
+    });
+    let port = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("no port")
+        .trim()
+        .parse::<u16>()
+        .unwrap();
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    stream
+        .write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .unwrap();
+    let mut text = String::new();
+    stream.read_to_string(&mut text).unwrap();
+    assert_eq!(text,"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\nConnection: close\r\n\r\nready");
+    let d = Scratch::project();
+    d.write(
+        "src/main.th",
+        r#"use std.http
+p=int(args[0])?
+a=http.get("127.0.0.1",p,"/health")?
+if a.status!=200||a.body!="ready":panic("bad GET")
+b=http.get("localhost",p,"/no")?
+if b.status!=404:panic("status")
+lap="{\"car\":\"🏁Ω\",\"ms\":234}"
+c=http.post("127.0.0.1",p,"/laps","application/json",lap)?
+if c.status!=201||c.content_type!="application/json"||c.body!=lap:panic("body")
+if http.post("127.0.0.1",p,"/laps","application/json","{}")?.status!=400:panic("input")
+"#,
+    );
+    d.ok(&["check", "--library"]);
+    d.ok(&["run", "--", &port.to_string()]);
+    for _ in 0..200 {
+        if let Some(exit) = server.0.try_wait().unwrap() {
+            assert!(exit.success());
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("server failed to exit");
+}

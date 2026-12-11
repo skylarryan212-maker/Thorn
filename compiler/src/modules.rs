@@ -168,6 +168,12 @@ impl Loader<'_> {
     ) -> std::result::Result<(), (DiagnosticCode, Diag)> {
         let ty = |d: Diag| (DiagnosticCode::Type, d);
         if self.src.project.is_some() {
+            if path == "std._host" && !self.stack.last().unwrap().starts_with("std.") {
+                return Err(ty(Diag::new(
+                    at,
+                    "std._host is private; import a standard library module",
+                )));
+            }
             self.src
                 .imports
                 .push((self.stack.last().unwrap().clone(), path.to_owned()));
