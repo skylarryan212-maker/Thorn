@@ -10,6 +10,7 @@ pub mod format;
 pub mod lexer;
 pub mod modules;
 pub mod parser;
+mod parts;
 pub mod tir;
 pub mod types;
 

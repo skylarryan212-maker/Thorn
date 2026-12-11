@@ -287,37 +287,92 @@ pub fn build_cached(c_source: &str, cc: &CCompiler, opt: &str) -> Result<BuildAr
         .open(&c_file)
         .map_err(|e| format!("cannot create {}: {e}", c_file.display()))?;
     use std::io::Write;
-    let text = match program {
-        Some(body) => format!("{GENERATED}#include \"thorn_rt.h\"\n{body}"),
-        None => c_source.to_string(),
+    // A program with routines worth compiling apart is written as two files (parts.rs).
+    let parts = program.and_then(crate::parts::split);
+    let include = format!("{GENERATED}#include \"thorn_rt.h\"\n");
+    let text = match (program, &parts) {
+        (_, Some(p)) => format!("{include}{}", p.main),
+        (Some(body), None) => format!("{include}{body}"),
+        (None, _) => c_source.to_string(),
     };
     file.write_all(text.as_bytes())
         .map_err(|e| format!("cannot write {}: {e}", c_file.display()))?;
     drop(file);
-    let partial = dir.join(format!("{tag}.exe"));
-    // Preserve generated C on an unsuccessful Unix build, for diagnosis.
-    match program {
-        Some(_) => {
-            let rt = runtime_dir(cc, opt)?;
-            let mut cmd = cc.command(opt);
-            cmd.arg("-DTHORN_RT_DECL=1")
-                .arg("-I")
-                .arg(&rt)
-                .arg("-o")
-                .arg(&partial)
-                .arg(&c_file)
-                .arg(rt.join("thorn_rt.o"))
-                .arg(if cfg!(target_os = "macos") {
-                    "-Wl,-dead_strip"
-                } else {
-                    "-Wl,--gc-sections"
-                })
-                .arg("-lm");
-            run_cc(&mut cmd, cc)?;
-        }
-        None => cc.compile(&c_file, &partial, opt)?,
+    let helpers_file = dir.join(format!("{tag}.b.c"));
+    if let Some(p) = &parts {
+        let mut file = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&helpers_file)
+            .map_err(|e| format!("cannot create {}: {e}", helpers_file.display()))?;
+        file.write_all(format!("{include}{}", p.helpers).as_bytes())
+            .map_err(|e| format!("cannot write {}: {e}", helpers_file.display()))?;
     }
+    let partial = dir.join(format!("{tag}.exe"));
+    let objects = [dir.join(format!("{tag}.o")), dir.join(format!("{tag}.b.o"))];
+    // Preserve generated C on an unsuccessful Unix build, for diagnosis.
+    let built = match program {
+        Some(_) => (|| {
+            let rt = runtime_dir(cc, opt)?;
+            let gc = if cfg!(target_os = "macos") {
+                "-Wl,-dead_strip"
+            } else {
+                "-Wl,--gc-sections"
+            };
+            let compile = |src: &Path, obj: &Path| {
+                let mut cmd = cc.command(opt);
+                cmd.arg("-DTHORN_RT_DECL=1")
+                    .arg("-I")
+                    .arg(&rt)
+                    .arg("-c")
+                    .arg("-o")
+                    .arg(obj)
+                    .arg(src);
+                cmd
+            };
+            let mut link = cc.command(opt);
+            link.arg("-o").arg(&partial);
+            if parts.is_some() {
+                // The helpers compile in a second process while this one compiles the rest.
+                let helpers = compile(&helpers_file, &objects[1])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .map_err(|e| {
+                        format!("failed to run the C compiler `{}`: {e}", cc.argv.join(" "))
+                    })?;
+                let main = run_cc(&mut compile(&c_file, &objects[0]), cc);
+                let helpers = helpers.wait_with_output().map_err(|e| {
+                    format!("failed to run the C compiler `{}`: {e}", cc.argv.join(" "))
+                })?;
+                main?;
+                if !helpers.status.success() {
+                    return Err(format!(
+                        "internal error: the generated C did not compile (please report this)\n{}",
+                        String::from_utf8_lossy(&helpers.stderr)
+                            .chars()
+                            .take(4000)
+                            .collect::<String>()
+                    ));
+                }
+                link.args(&objects);
+            } else {
+                link.arg("-DTHORN_RT_DECL=1")
+                    .arg("-I")
+                    .arg(&rt)
+                    .arg(&c_file);
+            }
+            link.arg(rt.join("thorn_rt.o")).arg(gc).arg("-lm");
+            run_cc(&mut link, cc)
+        })(),
+        None => cc.compile(&c_file, &partial, opt),
+    };
+    for obj in &objects {
+        let _ = std::fs::remove_file(obj);
+    }
+    built?;
     let _ = std::fs::remove_file(&c_file);
+    let _ = std::fs::remove_file(&helpers_file);
     // The C compiler creates the executable with the caller's umask, which may allow group
     // writes (umask 002). Only this user can reach the private directory, so tighten the mode
     // before the ownership and permission check instead of rejecting every new build.
