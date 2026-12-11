@@ -17,6 +17,9 @@ fn streams_the_only_use_of_stdin() {
         "for w in stdin.split:print(w)\n",
         "n=0\nif n==0:\n for l in stdin.lines:n+=1\nprint(n)\n",
         "for i in range(3):print(i)\nfor l in stdin.lines:print(l)\nprint(1)\n",
+        // A constant slice skips pieces first.
+        "for l in stdin.lines[1:]:print(l)\n",
+        "for w in stdin.split[0:]:print(w)\n",
     ] {
         assert!(streams(p), "expected a streamed loop: {p}");
     }
@@ -39,6 +42,10 @@ fn keeps_the_input_when_it_can_be_seen_again() {
         // Not a plain loop over the pieces.
         "for i,l in stdin.lines.enumerate:print(i,l)\n",
         "print(stdin.lines.len)\n",
+        // A slice that needs the end of the input, or a start not known yet.
+        "for l in stdin.lines[-2:]:print(l)\n",
+        "for l in stdin.lines[1:3]:print(l)\n",
+        "k=1\nfor l in stdin.lines[k:]:print(l)\n",
     ] {
         assert!(!streams(p), "unexpected streamed loop: {p}");
     }

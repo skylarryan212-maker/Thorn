@@ -65,13 +65,11 @@ pub fn generate(p: TProgram, src: &Source) -> String {
 }
 
 /// The loop that may read standard input in blocks instead of whole: the program's only use of
-/// `stdin`, as `for x in stdin.lines` or `for x in stdin.split`, at the top level of the main
+/// `stdin`, as `for x in stdin.lines` or `for x in stdin.split` (or either from a constant
+/// slice such as `stdin.lines[1:]`), at the top level of the main
 /// program and outside every loop. It runs at most once and nothing else sees the input, so the
 /// pieces it walks are the same either way.
 fn streamed_stdin(fns: &[TFn], main: FnId) -> Option<&TExpr> {
-    fn is_stdin(e: &TExpr) -> bool {
-        matches!(e.kind, TExprKind::Builtin(Builtin::Stdin, _))
-    }
     fn find(b: &TBlock) -> Option<&TExpr> {
         b.stmts.iter().find_map(|s| match s {
             TStmt::For(
@@ -80,12 +78,7 @@ fn streamed_stdin(fns: &[TFn], main: FnId) -> Option<&TExpr> {
                     list,
                 },
                 _,
-            ) => match &list.kind {
-                TExprKind::Builtin(Builtin::Lines | Builtin::Split, a) if is_stdin(&a[0]) => {
-                    Some(list)
-                }
-                _ => None,
-            },
+            ) => stream_source(list).map(|_| list),
             TStmt::If(arms, els) => arms
                 .iter()
                 .find_map(|(_, b)| find(b))
@@ -106,6 +99,27 @@ fn streamed_stdin(fns: &[TFn], main: FnId) -> Option<&TExpr> {
         return None;
     }
     find(&fns[main as usize].body)
+}
+
+fn is_stdin(e: &TExpr) -> bool {
+    matches!(e.kind, TExprKind::Builtin(Builtin::Stdin, _))
+}
+
+/// What a streamed loop reads: `stdin.lines` or `stdin.split`, as the kind of piece, and how many
+/// pieces to skip first when it is sliced from a constant (`stdin.lines[1:]`).
+fn stream_source(list: &TExpr) -> Option<(&'static str, i64)> {
+    let (base, skip) = match &list.kind {
+        TExprKind::Slice(b, Some(lo), None) => match lo.kind {
+            TExprKind::Int(k) if k >= 0 => (b.as_ref(), i64::try_from(k).ok()?),
+            _ => return None,
+        },
+        _ => (list, 0),
+    };
+    match &base.kind {
+        TExprKind::Builtin(Builtin::Lines, a) if is_stdin(&a[0]) => Some(("line", skip)),
+        TExprKind::Builtin(Builtin::Split, a) if is_stdin(&a[0]) => Some(("ws", skip)),
+        _ => None,
+    }
 }
 
 struct Gen<'a> {
@@ -1929,7 +1943,18 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             } if self.stream.is_some_and(|e| std::ptr::eq(e, list)) => {
                 // The input is read in blocks as the loop goes (see `streamed_stdin`). Each piece
                 // replaces the loop variable's value, reusing its buffer when nothing else holds it.
-                let kind = string_pieces(list).unwrap().0;
+                // Pieces a constant slice drops are read into a temporary, so that the variable
+                // keeps its value if the loop never runs.
+                let (kind, skip) = stream_source(list).expect("a streamed loop");
+                if skip > 0 {
+                    let s = fx.tmp_plain(self.cty(Ty::STR));
+                    let k = fx.tmp_plain("int64_t".into());
+                    fx.line(&format!("{s} = NULL;"));
+                    fx.line(&format!(
+                        "for ({k} = 0; {k} < {skip} && rt_stdin_next_{kind}(&{s}); {k}++) {{}}"
+                    ));
+                    fx.line(&format!("release_str({s});"));
+                }
                 fx.line("for (;;) {");
                 fx.indent += 1;
                 let v = lname(fx, *var);
