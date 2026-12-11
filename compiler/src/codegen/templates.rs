@@ -303,6 +303,70 @@ static $E heappop_$K($L *p, int line) {
 }
 ";
 
+/// `s.split`, `s.split(sep)`, `s.lines`, `s.words` and `s.chars` as a list, built from the same
+/// `str_next_*` walks as the runtime's builders, pushing into the list itself.
+pub const LIST_PIECES_PROTOS: &str = "\
+static $L pieces_fit_$K($L r);
+static $L pieces_ws_$K(Str s);
+static $L pieces_sep_$K(Str s, Str sep, int line);
+static $L pieces_line_$K(Str s);
+static $L pieces_word_$K(Str s);
+static $L pieces_char_$K(Str s);
+";
+
+pub const LIST_PIECES: &str = "\
+/* A list of 128 KiB or more moves to an exact-size block, as malloc would place it apart: its
+   growth block would otherwise stay at the top of the heap, which then shrinks and grows again
+   under every allocation after it. */
+static $L pieces_fit_$K($L r) {
+    if (r && r->cap > r->len && r->cap >= 16384) {
+        $L t = alloc_$K(r->len);
+        memcpy(t->data, r->data, sizeof(Str) * (size_t)r->len);
+        t->len = r->len;
+        rt_free(r);
+        return t;
+    }
+    return r;
+}
+static $L pieces_ws_$K(Str s) {
+    $L r = NULL;
+    int64_t i = 0;
+    Str x;
+    while (str_next_ws(s, &i, &x)) push_$K(&r, x);
+    return pieces_fit_$K(r);
+}
+static $L pieces_sep_$K(Str s, Str sep, int line) {
+    if (str_bytes(sep) == 0) rt_panic(line, \"split separator is empty\");
+    $L r = NULL;
+    int64_t i = 0;
+    Str x;
+    while (str_next_sep(s, sep, &i, &x)) push_$K(&r, x);
+    return pieces_fit_$K(r);
+}
+static $L pieces_line_$K(Str s) {
+    $L r = NULL;
+    int64_t i = 0;
+    Str x;
+    while (str_next_line(s, &i, &x)) push_$K(&r, x);
+    return pieces_fit_$K(r);
+}
+static $L pieces_word_$K(Str s) {
+    $L r = NULL;
+    int64_t i = 0;
+    Str x;
+    while (str_next_word(s, &i, &x)) push_$K(&r, x);
+    return pieces_fit_$K(r);
+}
+static $L pieces_char_$K(Str s) {
+    /* An ASCII string has exactly one character per byte. */
+    $L r = s && s->len && s->ascii == 1 ? alloc_$K(s->len) : NULL;
+    int64_t i = 0;
+    Str x;
+    while (str_next_char(s, &i, &x)) push_$K(&r, x);
+    return pieces_fit_$K(r);
+}
+";
+
 pub const LIST_FROM_STRS: &str = "\
 static $L from_strs_$K(RtStrs v) {
     if (!v.n) { rt_free(v.p); return NULL; }

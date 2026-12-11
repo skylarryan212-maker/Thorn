@@ -868,14 +868,20 @@ static inline void str_clear(Str *s) {
 
 /* s += t, in place when s is unique. In `s+=s` the bytes to add belong to the string that grows,
    and growing may move or free them: a second reference keeps them until they are copied. */
+/* s += t keeps a known ASCII flag: the result is ASCII when both parts are. */
 static inline void str_append(Str *s, Str t) {
-    if (RT_UNLIKELY(t == *s)) {
+    int64_t n = str_bytes(t);
+    if (!n) return;
+    Str d = *s;
+    int32_t ascii = (!d || !d->len || d->ascii == 1) && t->ascii == 1 ? 1 : -1;
+    if (RT_UNLIKELY(t == d)) {
         retain_str(t);
-        sb_addstr(s, t);
+        sb_add(s, t->data, n);
         release_str(t);
-        return;
+    } else {
+        sb_add(s, t->data, n);
     }
-    sb_addstr(s, t);
+    (*s)->ascii = ascii;
 }
 
 /* Whether the bytes are all ASCII: eight at a time, 64 between exits. */

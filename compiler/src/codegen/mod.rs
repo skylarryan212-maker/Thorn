@@ -451,6 +451,8 @@ impl<'a> Gen<'a> {
                 if e == Ty::STR {
                     writeln!(self.protos, "static {c} from_strs_{k}(RtStrs v);").unwrap();
                     self.helpers += &fill(templates::LIST_FROM_STRS, &pairs);
+                    self.protos += &fill(templates::LIST_PIECES_PROTOS, &pairs);
+                    self.helpers += &fill(templates::LIST_PIECES, &pairs);
                 }
             }
             TyKind::Map(kt, vt) => self.emit_map(t, kt, Some(vt)),
@@ -4533,14 +4535,11 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 fx.line(&format!("rt_user_panic({}, {line});", a[0]));
                 Val::b("")
             }
-            B::Split => owned!(format!("from_strs_{rk}(str_split_ws({}))", a[0])),
-            B::SplitSep => owned!(format!(
-                "from_strs_{rk}(str_split_sep({}, {}, {line}))",
-                a[0], a[1]
-            )),
-            B::Lines => owned!(format!("from_strs_{rk}(str_lines({}))", a[0])),
-            B::Words => owned!(format!("from_strs_{rk}(str_words({}))", a[0])),
-            B::Chars => owned!(format!("from_strs_{rk}(str_chars({}))", a[0])),
+            B::Split => owned!(format!("pieces_ws_{rk}({})", a[0])),
+            B::SplitSep => owned!(format!("pieces_sep_{rk}({}, {}, {line})", a[0], a[1])),
+            B::Lines => owned!(format!("pieces_line_{rk}({})", a[0])),
+            B::Words => owned!(format!("pieces_word_{rk}({})", a[0])),
+            B::Chars => owned!(format!("pieces_char_{rk}({})", a[0])),
             B::Trim => owned!(format!("str_trim({})", a[0])),
             B::Upper | B::Lower => {
                 let up = matches!(b, B::Upper);
