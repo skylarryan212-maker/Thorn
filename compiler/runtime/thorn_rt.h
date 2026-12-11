@@ -852,8 +852,6 @@ static inline void str_reserve(Str *sb, int64_t extra) {
 
 /* Out of line: inlined, it changed register allocation in hot loops that only end with output
    (Life 9.7 -> 11.9 ms). */
-#ifdef THORN_RT_DECL
-#endif
 /* static in every mode: small, and called per character or piece, so worth inlining */
 static __attribute__((noinline)) void sb_add(Str *sb, const char *p, int64_t n) {
     if (n == 0) return;
@@ -1826,8 +1824,6 @@ static inline int64_t rt_ch_ord(RtCh a, int line) {
     return r;
 }
 
-#ifdef THORN_RT_DECL
-#endif
 /* static in every mode: small, and called per character or piece, so worth inlining */
 static Str rt_chr(int64_t cp, int line) {
     if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) rt_panic(line, "chr(%lld) is not a valid code point", (long long)cp);
