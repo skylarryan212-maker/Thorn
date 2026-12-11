@@ -875,7 +875,9 @@ static inline int cmp_str(Str a, Str b) {
 static inline bool eq_str(Str a, Str b) { return str_eq(a, b); }
 
 static inline uint64_t hash_str(Str s) {
-    if (!s) return 0x51ed270b27a5d0c7ULL;
+    /* Every empty string hashes alike: most are NULL, but some operations (`a+a` on empty
+       strings, an interpolation of empty pieces) leave an allocated string of no bytes. */
+    if (!s || !s->len) return 0x51ed270b27a5d0c7ULL;
     if (!s->hash) s->hash = rt_hash_bytes(s->data, s->len) | 1;
     return s->hash;
 }
