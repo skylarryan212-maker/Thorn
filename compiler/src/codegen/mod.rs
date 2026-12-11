@@ -156,6 +156,8 @@ struct Gen<'a> {
 /// one at a time by the runtime's `str_next_KIND`, each released at the end of its iteration.
 enum Seq {
     List(String, Ty),
+    /// `xs.rev`, walked from the end of `xs` instead of building the reversed copy.
+    ListRev(String, Ty),
     Range {
         lo: String,
         hi: String,
@@ -319,6 +321,9 @@ struct Fx<'f> {
     /// `xs.sort{key}[:k]` with a literal k: the arguments of that `sort` call, and k. The sort
     /// keeps only its first k elements, found without sorting the rest.
     top_k: Option<(usize, i64)>,
+    /// `print(xs.join(sep))`: the arguments of that `join` call, which prints its pieces instead
+    /// of building the string.
+    print_join: Option<usize>,
 }
 
 impl<'a> Gen<'a> {
@@ -1270,6 +1275,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             appended: appended_strings(f, &self.t),
             char_locals: char_locals(f),
             top_k: None,
+            print_join: None,
         };
         for (i, (_, ty)) in f.locals.iter().enumerate() {
             let i = i as LocalId;
@@ -3631,7 +3637,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
     /// The number of items in a sequence, as a C expression.
     fn seq_len(&self, seq: &Seq) -> String {
         match seq {
-            Seq::List(c, ty) => format!("len_{}({c})", self.key(*ty)),
+            Seq::List(c, ty) | Seq::ListRev(c, ty) => format!("len_{}({c})", self.key(*ty)),
             Seq::Range { lo, hi, step } => format!("rt_range_len({lo}, {hi}, {step})"),
             Seq::Pieces { .. } => {
                 unreachable!("pieces are walked only by builtins that need no length")
@@ -3649,6 +3655,11 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                     self.key(*ty)
                 ));
                 format!("{c}->data[{i}]")
+            }
+            Seq::ListRev(c, ty) => {
+                let k = self.key(*ty);
+                fx.line(&format!("for ({i} = 0; {i} < len_{k}({c}); {i}++) {{"));
+                format!("{c}->data[len_{k}({c}) - 1 - {i}]")
             }
             Seq::Range { lo, hi, step } => {
                 let v = fx.tmp_plain("int64_t".into());
@@ -3739,6 +3750,19 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 return None;
             }
             return Some(self.open_pieces(fx, kind, s, sep, line));
+        }
+        // `xs.rev`: walked from the end. Min and max by key return an element by its position in
+        // the list they walk, so they keep the copy.
+        if let TExprKind::Builtin(B::Rev, rargs) = &arg.kind {
+            if matches!(self.kind(rargs[0].ty), TyKind::List(_))
+                && !matches!(b, B::MinBy(_) | B::MaxBy(_))
+            {
+                // Held like a materialized `rev` would be: later operands cannot change it.
+                let v = self.expr(fx, &rargs[0]);
+                let v = self.hold(fx, v, rargs[0].ty);
+                return Some(Seq::ListRev(v.c, rargs[0].ty));
+            }
+            return None;
         }
         let TExprKind::Builtin(B::Range, rargs) = &arg.kind else {
             return None;
@@ -3838,6 +3862,21 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         use Builtin as B;
         if let Some(v) = self.char_builtin(fx, b, args, line) {
             return v;
+        }
+        // `print(xs.join(sep))` of strings or ints: the pieces go straight to the output. Only
+        // as the sole argument: with others, nothing may be printed before all are evaluated.
+        if let (B::Print, [arg]) = (b, args) {
+            if let TExprKind::Builtin(B::Join, jargs) = &arg.kind {
+                if let TyKind::List(e) = self.kind(jargs[0].ty) {
+                    if matches!(self.kind(e), TyKind::Str | TyKind::Int) {
+                        fx.print_join = Some(jargs.as_ptr() as usize);
+                        let v = self.expr(fx, arg);
+                        debug_assert!(v.c.is_empty() && fx.print_join.is_none());
+                        fx.line("rt_putc('\\n');");
+                        return Val::b("");
+                    }
+                }
+            }
         }
         let fused = match args.first() {
             Some(first) => self.seq_arg(fx, b, first, line),
@@ -3991,7 +4030,9 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 match &seq {
                     Seq::Range { lo, step, .. } => Val::b(format!("({lo} + {best} * {step})")),
                     Seq::List(c, _) => Val::b(format!("{c}->data[{best}]")),
-                    Seq::Pieces { .. } => unreachable!("not walked as pieces"),
+                    Seq::Pieces { .. } | Seq::ListRev(..) => {
+                        unreachable!("not walked as pieces or backwards")
+                    }
                 }
             }
             B::Sort => owned!(format!("sort_{k0}({})", a[0])),
@@ -4042,6 +4083,10 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             }
             B::Rev => match self.kind(at(0)) {
                 TyKind::Str => owned!(format!("str_rev({})", a[0])),
+                _ if vals[0].owned => {
+                    let v = self.take(fx, vals[0].clone(), at(0));
+                    owned!(format!("rev_own_{k0}({v})"))
+                }
                 _ => owned!(format!("rev_{k0}({})", a[0])),
             },
             B::MapF(f) => {
@@ -4240,6 +4285,17 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                     a[1]
                 ));
                 res
+            }
+            B::Join if fx.print_join == Some(args.as_ptr() as usize) => {
+                fx.print_join = None;
+                let ek = self.key(self.elem(at(0)));
+                let (i, el) = self.open_seq(fx, &seq);
+                if args.len() == 2 {
+                    fx.line(&format!("if ({i}) print_str({});", a[1]));
+                }
+                fx.line(&format!("print_{ek}({el});"));
+                self.close_loop(fx);
+                Val::b("")
             }
             B::Join => {
                 let sb = self.new_owned(fx, Ty::STR, "NULL");

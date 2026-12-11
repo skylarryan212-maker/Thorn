@@ -21,6 +21,7 @@ static void extend_$K($L *p, $L b);
 static $L repeat_$K($L a, int64_t k, int line);
 static $L slice_$K($L a, bool hl, int64_t lo, bool hh, int64_t hi);
 static $L rev_$K($L a);
+static $L rev_own_$K($L a);
 static void repr_$K(Str *sb, $L a);
 static inline void str_$K(Str *sb, $L a);
 ";
@@ -141,6 +142,20 @@ static $L rev_$K($L a) {
     for (int64_t i = 0; i < n; i++) r->data[i] = retain_$EK(a->data[n - 1 - i]);
     r->len = n;
     return r;
+}
+/* rev of a list the caller hands over: one that nothing else holds is reversed in place. */
+static $L rev_own_$K($L a) {
+    if (!a || a->rc != 1) {
+        $L r = rev_$K(a);
+        release_$K(a);
+        return r;
+    }
+    for (int64_t i = 0, j = a->len - 1; i < j; i++, j--) {
+        $E t = a->data[i];
+        a->data[i] = a->data[j];
+        a->data[j] = t;
+    }
+    return a;
 }
 static void repr_$K(Str *sb, $L a) {
     sb_addc(sb, '[');
