@@ -402,3 +402,25 @@ fn source_packages_lock_and_recheck_transitive_inputs() {
     let o = d.invoke(&["lock"]);
     assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("cycle"));
 }
+
+#[test]
+fn formatting_checks_then_publishes_only_valid_files() {
+    let d = Scratch::project();
+    let path = d.0.join("src/main.th");
+    let text="# note\r\nif    true:\r\n    a  = [1,  2]\r\n    print( a , \"# {a} 🏁\" )   # trailing\r\n";
+    d.write("src/main.th", text);
+    let before = d.ok(&["run"]);
+    assert!(!d.invoke(&["fmt", "--check"]).status.success());
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    d.write("tests/bad.th", "(\n");
+    assert!(!d.invoke(&["fmt"]).status.success());
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    fs::remove_file(d.0.join("tests/bad.th")).unwrap();
+    d.ok(&["fmt"]);
+    d.ok(&["fmt", "--check"]);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "# note\r\nif true:\r\n a=[1,2]\r\n print(a,\"# {a} 🏁\") # trailing\r\n"
+    );
+    assert_eq!(d.ok(&["run"]), before);
+}

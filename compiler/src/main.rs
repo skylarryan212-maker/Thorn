@@ -1,5 +1,6 @@
 //! `thorn` command-line interface.
 
+mod formatter;
 mod output;
 mod project;
 
@@ -15,6 +16,7 @@ thorn — compiler for the Thorn language
 
 usage:
   thorn new [--lib] NAME                   create a new v1 application or library
+  thorn fmt [--v1] [--check] [FILE.th ...] compact sources or report pending edits
   thorn add vendor/NAME                    add a local source dependency
   thorn deps | lock                        list pins or explicitly update them
   thorn build | run [-- ARGS...] | test   use the nearest thorn.toml
@@ -244,6 +246,10 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         "test" if args.len() == 1 => {
             project::Project::here()?.test()?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "fmt" => {
+            formatter::run(&args[1..], opts.v1)?;
             Ok(ExitCode::SUCCESS)
         }
         "check" => run_check(&args[1..], opts),
