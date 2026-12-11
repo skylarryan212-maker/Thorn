@@ -1386,6 +1386,88 @@ static Str rt_stdin(void) {
     return rt_stdin_cache;
 }
 
+/* Streamed stdin. When the program's only use of `stdin` is one `for x in stdin.lines` (or
+   `stdin.split`) that runs at most once, the loop reads the input in blocks instead of keeping all
+   of it: nothing else can see the difference. The pieces are exactly those str_next_line and
+   str_next_ws give on the whole input. The block buffer is the runtime's own, like stdio's. */
+static struct {
+    char *buf;
+    int64_t lo, hi, cap; /* unconsumed input is buf[lo..hi) */
+    bool eof;
+} rt_in;
+
+/* Read more input after the unconsumed bytes, which move to the front first; the buffer grows
+   only when they fill it. False at the end of the input. */
+static bool rt_in_fill(void) {
+    if (rt_in.eof) return false;
+    if (rt_in.lo > 0) {
+        memmove(rt_in.buf, rt_in.buf + rt_in.lo, (size_t)(rt_in.hi - rt_in.lo));
+        rt_in.hi -= rt_in.lo;
+        rt_in.lo = 0;
+    }
+    if (rt_in.hi == rt_in.cap) {
+        int64_t cap;
+        if (!rt_in.cap) cap = (int64_t)1 << 16;
+        else if (__builtin_mul_overflow(rt_in.cap, 2, &cap)) rt_oom();
+        char *b = (char *)realloc(rt_in.buf, (size_t)cap);
+        if (!b) rt_oom();
+        rt_in.buf = b;
+        rt_in.cap = cap;
+    }
+    size_t n = fread(rt_in.buf + rt_in.hi, 1, (size_t)(rt_in.cap - rt_in.hi), stdin);
+    if (n == 0) {
+        rt_in.eof = true;
+        return false;
+    }
+    rt_in.hi += (int64_t)n;
+    return true;
+}
+
+static bool rt_stdin_next_line(Str *out) {
+    int64_t scanned = 0; /* bytes after lo known to hold no newline */
+    for (;;) {
+        int64_t from = rt_in.lo + scanned;
+        if (from < rt_in.hi) {
+            const char *nl = (const char *)memchr(rt_in.buf + from, '\n', (size_t)(rt_in.hi - from));
+            if (nl) {
+                int64_t i = rt_in.lo, j = nl - rt_in.buf;
+                int64_t e = (j > i && rt_in.buf[j - 1] == '\r') ? j - 1 : j;
+                *out = str_new(rt_in.buf + i, e - i);
+                rt_in.lo = j + 1;
+                return true;
+            }
+        }
+        scanned = rt_in.hi - rt_in.lo;
+        if (!rt_in_fill()) break;
+    }
+    /* The last line has no newline after it. */
+    int64_t i = rt_in.lo, j = rt_in.hi;
+    if (i >= j) return false;
+    int64_t e = rt_in.buf[j - 1] == '\r' ? j - 1 : j;
+    *out = str_new(rt_in.buf + i, e - i);
+    rt_in.lo = j;
+    return true;
+}
+
+static bool rt_stdin_next_ws(Str *out) {
+    for (;;) {
+        while (rt_in.lo < rt_in.hi && rt_isspace((unsigned char)rt_in.buf[rt_in.lo])) rt_in.lo++;
+        if (rt_in.lo < rt_in.hi) break;
+        if (!rt_in_fill()) return false;
+    }
+    int64_t len = 0; /* bytes of the piece found so far, from lo */
+    for (;;) {
+        int64_t j = rt_in.lo + len;
+        while (j < rt_in.hi && !rt_isspace((unsigned char)rt_in.buf[j])) j++;
+        len = j - rt_in.lo;
+        if (j < rt_in.hi || !rt_in_fill()) break;
+    }
+    const char *p = rt_in.buf + rt_in.lo;
+    *out = len == 1 ? str_char((unsigned char)p[0]) : str_new(p, len);
+    rt_in.lo += len;
+    return true;
+}
+
 static Str rt_read_file_e(Str path, int line, Str *err) {
     char p[4096];
     snprintf(p, sizeof p, "%.*s", (int)str_bytes(path), str_ptr(path));

@@ -58,8 +58,53 @@ pub fn generate(p: TProgram, src: &Source) -> String {
         specs: String::new(),
         spec_count: 0,
         fnvals: String::new(),
+        stream: streamed_stdin(&p.fns, p.main),
     };
     g.run(p.main)
+}
+
+/// The loop that may read standard input in blocks instead of whole: the program's only use of
+/// `stdin`, as `for x in stdin.lines` or `for x in stdin.split`, at the top level of the main
+/// program and outside every loop. It runs at most once and nothing else sees the input, so the
+/// pieces it walks are the same either way.
+fn streamed_stdin(fns: &[TFn], main: FnId) -> Option<&TExpr> {
+    fn is_stdin(e: &TExpr) -> bool {
+        matches!(e.kind, TExprKind::Builtin(Builtin::Stdin, _))
+    }
+    fn find(b: &TBlock) -> Option<&TExpr> {
+        b.stmts.iter().find_map(|s| match s {
+            TStmt::For(
+                TFor::List {
+                    vars: ForVars::One(_),
+                    list,
+                },
+                _,
+            ) => match &list.kind {
+                TExprKind::Builtin(Builtin::Lines | Builtin::Split, a) if is_stdin(&a[0]) => {
+                    Some(list)
+                }
+                _ => None,
+            },
+            TStmt::If(arms, els) => arms
+                .iter()
+                .find_map(|(_, b)| find(b))
+                .or_else(|| els.as_ref().and_then(find)),
+            TStmt::Match(_, arms) => arms.iter().find_map(|a| find(&a.body)),
+            _ => None,
+        })
+    }
+    let mut uses = 0;
+    for f in fns {
+        visit_block(&f.body, &mut |n| {
+            if let Node::Expr(e) = n {
+                uses += usize::from(is_stdin(e));
+            }
+        });
+    }
+    if uses != 1 {
+        return None;
+    }
+    find(&fns[main as usize].body)
 }
 
 struct Gen<'a> {
@@ -87,6 +132,8 @@ struct Gen<'a> {
     /// Function values' wrappers and makers (v1): they call instances, so they follow the
     /// instances' prototypes.
     fnvals: String,
+    /// The `stdin.lines` or `stdin.split` loop that streams its input (see `streamed_stdin`).
+    stream: Option<&'a TExpr>,
 }
 
 /// What a list-consuming builtin walks: a list value (C expression and type), a range of ints,
@@ -1686,6 +1733,20 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 } else {
                     emit_loop(self, fx);
                 }
+            }
+            TFor::List {
+                vars: ForVars::One(var),
+                list,
+            } if self.stream.is_some_and(|e| std::ptr::eq(e, list)) => {
+                // The input is read in blocks as the loop goes (see `streamed_stdin`).
+                let kind = string_pieces(list).unwrap().0;
+                let piece = fx.tmp_plain(self.cty(Ty::STR));
+                fx.line("for (;;) {");
+                fx.indent += 1;
+                fx.line(&format!("if (!rt_stdin_next_{kind}(&{piece})) break;"));
+                let v = lname(fx, *var);
+                fx.line(&format!("release_str({v}); {v} = {piece};"));
+                self.loop_body(fx, body);
             }
             TFor::List {
                 vars: ForVars::One(var),
