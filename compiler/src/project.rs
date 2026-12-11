@@ -71,6 +71,7 @@ fn plain_name(s: &str) -> bool {
         && !matches!(
             s,
             "std"
+                | "native"
                 | "pkg"
                 | "if"
                 | "elif"
@@ -302,6 +303,9 @@ impl Project {
         let library = !files.modules.contains_key("main");
         if library && !files.modules.contains_key("lib") {
             return Err("missing src/main.th or src/lib.th".into());
+        }
+        if library && manifest.native {
+            return Err("a source library cannot provide a native bridge".into());
         }
         packages::verify(&root, &manifest, &mut files)?;
         insert_std(&mut files);

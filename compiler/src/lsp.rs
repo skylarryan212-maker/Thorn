@@ -53,10 +53,7 @@ fn error(id: &str, code: i32, message: &str) -> String {
 
 fn local_path(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
-    let mut chars = rest
-        .strip_prefix("localhost/")
-        .map_or(rest, |s| &rest[rest.len() - s.len() - 1..])
-        .bytes();
+    let mut chars = rest.strip_prefix("localhost").unwrap_or(rest).bytes();
     let mut bytes = Vec::new();
     while let Some(b) = chars.next() {
         match b {

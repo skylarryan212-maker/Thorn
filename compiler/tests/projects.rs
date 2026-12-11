@@ -379,6 +379,10 @@ fn source_packages_lock_and_recheck_transitive_inputs() {
             "{out:?}"
         );
     }
+    d.ok(&["new", "--lib", "vendor/unrelated"]);
+    let m = fs::read(d.0.join("thorn.toml")).unwrap();
+    assert!(!d.invoke(&["add", "vendor/unrelated"]).status.success());
+    assert_eq!(m, fs::read(d.0.join("thorn.toml")).unwrap());
     assert_ne!(pins, d.ok(&["lock"]));
     assert_eq!(d.ok(&["run"]), "126\n");
     for path in ["pkg.times", "pkg.telemetry.helper", "std._host"] {
@@ -481,4 +485,68 @@ fn editor_uses_unsaved_imports_and_never_changes_disk() {
     assert_eq!(result.matches("THORN_TYPE").count(), 1);
     assert!(result.ends_with(r#"{"jsonrpc":"2.0","id":2,"result":null}"#));
     assert_eq!(d.ok(&["run"]), "Hello, world!\n");
+}
+
+#[test]
+fn warm_graph_matches_clean_after_signature_callback_and_panic_edits() {
+    let d = Scratch::project();
+    let compare = |args: &[&str]| {
+        let warm = d.invoke(args);
+        let cold_dir = Scratch::new();
+        let cold = Command::new(env!("CARGO_BIN_EXE_thorn"))
+            .current_dir(&d.0)
+            .env("THORN_CACHE", &cold_dir.0)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(warm.status.code(), cold.status.code());
+        assert_eq!(warm.stdout, cold.stdout);
+        assert_eq!(warm.stderr, cold.stderr);
+        warm
+    };
+    d.write("src/main.th", "use data\nprint(data.Lap(7).ms)\n");
+    d.write("src/data.th", "type Lap(ms:int)\n");
+    assert_eq!(d.ok(&["run"]), "7\n");
+    d.write("src/data.th", "type Lap(time:int)\n");
+    assert!(!compare(&["check", "--diagnostic-format=json"])
+        .status
+        .success());
+    d.write(
+        "src/main.th",
+        "use data\nlog=[1]\nshow()=len(log)\ndata.run(&log,show)\n",
+    );
+    d.write("src/data.th", "run(&xs,f:()->int)=xs.push(f())\n");
+    let blocked = compare(&["check", "--diagnostic-format=json"]);
+    assert!(
+        !blocked.status.success()
+            && String::from_utf8_lossy(&blocked.stdout).contains("half-changed"),
+        "{blocked:?}"
+    );
+    d.write("src/main.th", "use data\nprint(data.sample(4))\n");
+    d.write("src/data.th", "sample(i:int)=\n xs=[0,1]\n xs[i]\n");
+    let panic = compare(&["run"]);
+    assert_eq!(panic.status.code(), Some(101));
+    assert!(
+        String::from_utf8_lossy(&panic.stderr).contains("data.th:3"),
+        "{panic:?}"
+    );
+}
+
+#[test]
+fn bridge_example_builds_with_its_vendored_source_pin() {
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/bridge");
+    for args in [&["deps"][..], &["test"], &["run", "--", "Vega"]] {
+        let result = Command::new(env!("CARGO_BIN_EXE_thorn"))
+            .current_dir(&example)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        if args[0] == "run" {
+            assert_eq!(
+                String::from_utf8(result.stdout).unwrap().trim(),
+                "car: Vega 71.425"
+            );
+        }
+    }
 }

@@ -166,6 +166,8 @@ pub fn manage(add: Option<&str>, list: bool) -> Result<(), String> {
     let root = find_root(&std::env::current_dir().map_err(|e| e.to_string())?)?;
     let (mut text, mut m) = spec(&root)?;
     if let Some(path) = add {
+        // Adding a different package is not consent to refresh existing pins.
+        verify(&root, &m, &mut ProjectSources::default())?;
         let (_, package) = spec(&resolve(&root, &root, path)?)?;
         if m.deps.contains_key(&package.name) {
             return Err(format!("already depends on {}", package.name));
