@@ -1161,6 +1161,25 @@ static inline void str_append_repeat(Str *s, Str t, int64_t k, int line) {
 
 static inline bool rt_isspace(unsigned char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
 
+/* The first whitespace byte in p[j..n), or n. Eight bytes at a time: every whitespace byte is
+   below 0x21, and the lowest byte the test flags really is (a borrow only reaches the bytes above a
+   flagged one), so only that byte needs the exact test. No load reads past p[n-1]. */
+static inline int64_t rt_ws_end(const char *p, int64_t j, int64_t n) {
+    while (j + 8 <= n) {
+        uint64_t w = rt_r8(p + j);
+        uint64_t m = (w - 0x2121212121212121ULL) & ~w & 0x8080808080808080ULL;
+        if (!m) {
+            j += 8;
+            continue;
+        }
+        j += __builtin_ctzll(m) >> 3;
+        if (rt_isspace((unsigned char)p[j])) return j;
+        j++; /* a control character inside a piece */
+    }
+    while (j < n && !rt_isspace((unsigned char)p[j])) j++;
+    return j;
+}
+
 static Str str_trim(Str s) {
     int64_t a = 0, b = str_bytes(s);
     const char *p = str_ptr(s);
@@ -1304,8 +1323,7 @@ static inline bool str_next_ws(Str s, int64_t *pos, Str *out) {
         *pos = n;
         return false;
     }
-    int64_t j = i;
-    while (j < n && !rt_isspace((unsigned char)p[j])) j++;
+    int64_t j = rt_ws_end(p, i + 1, n);
     *out = j - i == 1 ? str_char((unsigned char)p[i]) : str_new(p + i, j - i);
     *pos = j;
     return true;
@@ -2060,8 +2078,7 @@ static bool rt_stdin_next_ws(Str *out) {
     }
     int64_t len = 0; /* bytes of the piece found so far, from lo */
     for (;;) {
-        int64_t j = rt_in.lo + len;
-        while (j < rt_in.hi && !rt_isspace((unsigned char)rt_in.buf[j])) j++;
+        int64_t j = rt_ws_end(rt_in.buf, rt_in.lo + len, rt_in.hi);
         len = j - rt_in.lo;
         if (j < rt_in.hi || !rt_in_fill()) break;
     }
