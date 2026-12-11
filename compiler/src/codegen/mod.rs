@@ -5546,6 +5546,8 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
+                // Make output before a blocking native call visible to a caller.
+                fx.line("rt_flush();");
                 let call = format!("{}({params})", binding.symbol);
                 if binding.output == Abi::TextResult {
                     let r = fx.tmp_plain("ThornResult".to_string());

@@ -234,3 +234,22 @@ print(native.count())
     d.write("native/bridge.abi", "reply(pointer):str\n");
     assert!(!d.invoke(&["check"]).status.success());
 }
+
+#[test]
+fn time_and_process_use_the_shipped_executable() {
+    let d = Scratch::project();
+    d.write(
+        "src/main.th",
+        r#"use std.process
+use std.time
+t=time.monotonic_ms()?
+time.sleep_ms(3)?
+if time.monotonic_ms()? <t||time.unix_ms()? <=0:panic("clock")
+process.check(args[0],["version"])?
+if process.status(args[0],["not a command"])? ==0:panic("missing failure")
+if (process.status("not a program\0",[])??-1)!=-1:panic("bad executable")
+"#,
+    );
+    d.ok(&["check", "--library"]);
+    d.ok(&["run", "--", env!("CARGO_BIN_EXE_thorn")]);
+}

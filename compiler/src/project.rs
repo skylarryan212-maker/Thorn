@@ -247,6 +247,7 @@ impl Project {
             return Err("missing src/main.th".into());
         }
         insert_std(&mut files);
+        files.bind(include_str!("../std/host.abi"), true)?;
         if manifest.native {
             for (name, dir) in [
                 ("native", true),
@@ -286,9 +287,15 @@ impl Project {
     fn compile(&self, mut src: Source, cc: &CCompiler) -> Result<BuildArtifact, String> {
         let code = thorn::compile_to_c(&mut src, Options { v1: true })?;
         let uses = |name: &str| src.imports.iter().any(|(_, m)| m == name);
-        if uses("native") {
+        if uses("native") || uses("std._host") {
             let bridge = self.root.join("native/bridge.c");
-            thorn::driver::build_native(&code, cc, &self.files.header(), Some(&bridge), None)
+            thorn::driver::build_native(
+                &code,
+                cc,
+                &self.files.header(),
+                uses("native").then_some(bridge.as_path()),
+                uses("std._host").then_some(include_str!("../runtime/host.c")),
+            )
         } else {
             build_cached(&code, cc, "-O2")
         }
@@ -380,6 +387,8 @@ fn insert_std(files: &mut ProjectSources) {
         ("strings", include_str!("../std/strings.th")),
         ("unicode", include_str!("../std/unicode.th")),
         ("math", include_str!("../std/math.th")),
+        ("time", include_str!("../std/time.th")),
+        ("process", include_str!("../std/process.th")),
         ("files", include_str!("../std/files.th")),
         ("path", include_str!("../std/path.th")),
         ("json", include_str!("../std/json.th")),

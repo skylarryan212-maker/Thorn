@@ -1,0 +1,4 @@
+unix_ms():int
+steady_ms():int
+pause_ms(int):int
+execute(str):int
