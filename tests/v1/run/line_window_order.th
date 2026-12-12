@@ -1,0 +1,19 @@
+lo(&x)=
+ x+="1"
+ 1
+hi(&x)=
+ x+="2"
+ 4
+src="header\nfirst\nsecond\nthird\nlast\n"
+rows=src.lines
+out:[str]=[]
+for row in rows[lo(&src):hi(&src)]:
+ out.push(row)
+ src="changed"
+if out!=["first","second","third"]||src!="changed":panic("snapshot")
+calls=""
+xs="a\nb\nc\nd\n".lines
+for q in xs[lo(&calls):hi(&calls)]:
+ if q=="c":break
+if calls!="12":panic("bound order")
+print("ok")

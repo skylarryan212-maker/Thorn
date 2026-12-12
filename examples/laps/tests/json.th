@@ -10,3 +10,18 @@ for bad in ["","0x1","1.","1e","--1","[1,]","[","null true","\"\\ud800\"","\"\\u
  match json.parse(bad):
   Ok(_):panic("accepted {bad}")
   Err(_):print("rejected")
+
+# Publicly constructed values still take the validating path.
+mixed=json.elements(json.Value("array"," \t[12,-3,0,1.20E-2, true, \"é\", [7], {\"a\":0}] \n"))?
+if mixed.map{_.raw}!=["12","-3","0","1.20E-2","true","\"é\"","[7]","{\"a\":0}"]:panic("mixed array")
+if mixed.map{_.kind}!=["number","number","number","number","bool","string","array","object"]:panic("mixed kinds")
+obj=json.fields(json.Value("object"," {\"b\":[5,6],\"\\u0061\":1} "))?
+if obj.keys!=["b","a"]||obj["b"].raw!="[5,6]":panic("member order")
+for bad in ["[1,2,-]","[1,2,]","[1,2, ]","[1,2,3.]","[1,02]","[1,2]x","[1,[true,]]","{}"]:
+ match json.elements(json.Value("array",bad)):
+  Ok(_):panic("accepted forged array")
+  Err(_):continue
+for bad in ["{\"x\":1,\"\\u0078\":2}","{\"x\":[1,2,]}","{\"x\":1}x","[]"]:
+ match json.fields(json.Value("object",bad)):
+  Ok(_):panic("accepted forged object")
+  Err(_):continue

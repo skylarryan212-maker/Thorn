@@ -1,0 +1,13 @@
+bump(&p)=
+ p="z"
+ 1
+p="a"
+n=0
+for ch in "aa":
+ n+=bump(&p)
+ if ch==p[0]:n+=10
+print(n)
+r=0
+for ch in "ab":
+ if ch==(p[4]??"a"):r+=1
+print(r)

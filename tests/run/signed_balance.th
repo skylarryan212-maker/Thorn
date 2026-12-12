@@ -1,0 +1,10 @@
+# Keys and amounts can appear in either order, with trailing fields.
+m={}
+for r in ["β|+19","β|-7|memo","|23","b|5"]:
+ p=r.split("|")
+ m[p[0]]+=int(p[1])
+old=m
+for t in ["-18|β","2||memo","7|b"]:
+ q=t.split("|")
+ m[q[1]]-=int(q[0])
+print(m["β"],m[""],m["b"],old["β"],old[""],old["b"])

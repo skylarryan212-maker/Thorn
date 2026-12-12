@@ -1,0 +1,19 @@
+source="header\r\nA\nß\r\n\r\nend\nbody\n🏁\r\n"
+lines=source.lines
+source="changed"
+i=1
+saved=""
+while lines[i]!="end":
+ if i==1:saved=lines[i]
+ print(i,lines[i].len)
+ i+=1
+print(lines[0],saved,source)
+for x in lines[i+1:]:print(x)
+p="a\nb\nc\nd\ne".lines
+i=0
+slots=[2,1,-1,-4,0,3]
+while i<slots.len:
+ k=slots[i]
+ print(p[k],p[k])
+ i+=1
+for x in p[-2:]:print(x)

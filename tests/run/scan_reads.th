@@ -1,0 +1,12 @@
+# An ordinary string read in a guarded loop must retain the right character.
+check(s,p,j,other)=
+ n=0
+ for ch in s:
+  if ch==p[j]:
+   if ch.len==1:n+=1
+  else:
+   if ch==other&&ch!=p[j]:n+=5
+ n
+print(check("baaabbb","za",1,"b"))
+print(check("🚗zaéé","zz",0,"é"))
+print(check("","",0,""))

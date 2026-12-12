@@ -1,0 +1,15 @@
+compare(s,p,j)=
+ n=0
+ for ch in s:
+  if p[j]!=ch:continue
+  n+=1
+ n
+print(compare("abaa","za",-1),compare("é雪🚗雪","雪",0),compare("","",-1))
+s="aa"
+p="a"
+x=0
+j=0
+for ch in s:
+ if x==1||ch==p[j]:x+=1
+ j+=1
+print(x)

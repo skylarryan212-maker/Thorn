@@ -1,0 +1,20 @@
+# Widening must discard any stale spare-capacity claim before the next append.
+a=[0]*3
+a[0]=-7
+for i in range(90):
+ a+=[0]*26
+ a[-1]=i
+ if i==30:a[1]=2147483648
+ if i==31:a[2]=-2147483649
+print(a.len,a[0],a[1],a[2],a[28],a[-2],a[-1])
+a=[-2]*1
+a+=4*[0]
+a[3]=9223372036854775807
+a+=[0]*3
+print(a.len,a[0],a[3],a[-1])
+a=[0]*0
+a+=[0]*9
+print(a.len,a[-9],a[-1])
+b=[-2147483649]*2
+b+=[0]*11
+print(b[1],b[2],b.len)

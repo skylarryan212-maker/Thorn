@@ -1,0 +1,23 @@
+n=9223372036854775807
+hits=0
+s="P👋D👋Q"
+for i in range(s.len):
+ if s[i]=="👋":hits+=1
+ if s[i]=="?":n+=1
+print(n,hits)
+x=0
+for i in range(10):
+ if x<=i:x+=1
+print(x)
+a=[1,2,3]
+z=0
+for i in range(3):
+ if a[-1-i]>1:z+=1
+print(z)
+pattern="ab"
+left=9223372036854775807
+right=0
+for ch in "bcdbb":
+ if ch==pattern[0]:left+=1
+ if pattern[1]==ch:right+=1
+print(left,right)

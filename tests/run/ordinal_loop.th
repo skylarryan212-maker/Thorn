@@ -1,0 +1,18 @@
+run(s)=
+ n=0
+ total=0
+ for c in s:
+  s="rebound"
+  x=ord(c)
+  if x==46:continue
+  if x==35:break
+  n+=1
+  total+=x
+ print(n,total)
+for row in ["","a","A.z#Q","Aé雪🚗","𐐀ΐß𐀀","é"]:
+ run(row)
+for s in ["","X","abc","é","🚗"]:
+ r=0
+ for ch in s:r+=ord(ch)
+ for ch in s:r+=ord(ch)
+ print(r)

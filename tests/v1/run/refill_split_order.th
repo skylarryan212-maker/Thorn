@@ -1,0 +1,17 @@
+source(&xs)=
+ text=xs[0]
+ xs=["replaced","!"]
+ text
+xs=["a|b|c"]
+saved=xs
+for i in range(3):
+ xs=source(&xs).split("|")
+ if i==0&&xs!=["a","b","c"]:panic("callback")
+ if i>0&&xs!=["a"]:panic("later")
+if saved!=["a|b|c"]:panic("saved")
+values=["a b c"]
+for i in range(3):
+ values=source(&values).split
+ if i==0&&values!=["a","b","c"]:panic("word callback")
+ if i>0&&values!=["a"]:panic("word later")
+print("ok")

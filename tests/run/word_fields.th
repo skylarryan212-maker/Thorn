@@ -1,0 +1,14 @@
+row=" \talpha   +104  -45  9223372036854775807 extra"
+f=row.split
+row="rebound"
+if f[0]=="alpha":print(int(f[1]),int(f[2]),int(f[3]))
+row="skip"
+q=row.split
+if "skip"!=q[0]:print(int(q[1]))
+print(row)
+for s in ["get 3","put\t5 18","skip","put -2 -20"]:
+ w=s.split
+ if w[0]=="skip":continue
+ n=int(w[1])
+ if w[0]=="get":print(n)
+ else:print(n,int(w[2]))

@@ -73,7 +73,9 @@ _number(s,i):int!str=
   if i<s.len&&s[i] in "+-":i+=1
   i=_digits(s,i)?
  i
-_end(s:[str],i:int,d:int):int!str=
+# Validate and collect immediate children in the same pass. Even a caller-made
+# Value must be checked: its public kind and raw text can disagree.
+_end(s:[str],i:int,d:int,collect:bool,&members:{str:Value},&items:[Value]):int!str=
  if i>=s.len:return Err("expected JSON value")
  c=s[i]
  if c=="\"":return _string(s,i)?.next
@@ -82,6 +84,21 @@ _end(s:[str],i:int,d:int):int!str=
   close=c=="["?"]":"}"
   i=_skip(s,i+1)
   if i<s.len&&s[i]==close:return i+1
+  # Compact integer array runs can validate and consume their separator
+  # together. On whitespace, decimals, exponents or mixed data the normal
+  # parser resumes at the first unconsumed value.
+  if c=="[":
+   while i<s.len:
+    j=i
+    if s[j]=="-":j+=1
+    if j>=s.len||s[j] !in "123456789":break
+    j+=1
+    while j<s.len&&s[j] in "0123456789":j+=1
+    if j>=s.len||s[j] !in ",]":break
+    if d==0&&collect:items.push(Value("number",s[i:j].join("")))
+    if s[j]=="]":return j+1
+    i=j+1
+   i=_skip(s,i)
   keys:{str}=set()
   while i<s.len:
    if c=="{":
@@ -91,7 +108,13 @@ _end(s:[str],i:int,d:int):int!str=
     i=_skip(s,key.next)
     if i>=s.len||s[i]!=":":return Err("expected colon")
     i=_skip(s,i+1)
-   i=_skip(s,_end(s,i,d+1)?)
+   # Numeric leaves need no recursion or composite state.
+   j=i<s.len&&s[i] in "-0123456789"?_number(s,i)?:_end(s,i,d+1,collect,&members,&items)?
+   if d==0&&collect:
+    value=_value(s,i,j)
+    if c=="{":members[key.text]=value
+    else:items.push(value)
+   i=_skip(s,j)
    if i<s.len&&s[i]==close:return i+1
    if i>=s.len||s[i]!=",":return Err("expected comma or {close}")
    i=_skip(s,i+1)
@@ -101,45 +124,31 @@ _end(s:[str],i:int,d:int):int!str=
   if i+word.len<=s.len&&s[i:i+word.len].join("")==word:return i+word.len
  Err("expected JSON value at {i}")
 
-_value(s,i,j)=
- t=s[i]
- k=t=="{"?"object":t=="["?"array":t=="\""?"string":t=="n"?"null":t in "tf"?"bool":"number"
- Value(k,s[i:j].join(""))
-parse(input:str):Value!str=
+_kind(t)=t=="{"?"object":t=="["?"array":t=="\""?"string":t=="n"?"null":t in "tf"?"bool":"number"
+_value(s,i,j)=Value(_kind(s[i]),s[i:j].join(""))
+_scan(input:str,collect:bool):(Value,{str:Value},[Value])!str=
  s=input.chars
  i=_skip(s,0)
- j=_end(s,i,0)?
+ members:{str:Value}={}
+ items:[Value]=[]
+ j=_end(s,i,0,collect,&members,&items)?
  if _skip(s,j)!=s.len:return Err("trailing data after JSON value")
- _value(s,i,j)
+ raw=i==0&&j==s.len?input:input[i:j]
+ (Value(_kind(s[i]),raw),members,items)
+parse(input:str):Value!str=(_scan(input,false)?)[0]
 text(v:Value):str!str=
  if v.kind!="string":return Err("expected JSON string")
  _string(v.raw.chars,0)?.text
 fields(v:Value):{str:Value}!str=
  if v.kind!="object":return Err("expected JSON object")
- v=parse(v.raw)?
- if v.kind!="object":return Err("expected JSON object")
- s=v.raw.chars
- out:{str:Value}={}
- i=_skip(s,1)
- while i<s.len-1:
-  key=_string(s,i)?
-  i=_skip(s,_skip(s,key.next)+1)
-  j=_end(s,i,1)?
-  out[key.text]=_value(s,i,j)
-  i=_skip(s,_skip(s,j)+1)
- out
+ root,props,items=_scan(v.raw,true)?
+ if root.kind!="object":return Err("expected JSON object")
+ props
 elements(v:Value):[Value]!str=
  if v.kind!="array":return Err("expected JSON array")
- v=parse(v.raw)?
- if v.kind!="array":return Err("expected JSON array")
- s=v.raw.chars
- out:[Value]=[]
- i=_skip(s,1)
- while i<s.len-1:
-  j=_end(s,i,1)?
-  out.push(_value(s,i,j))
-  i=_skip(s,_skip(s,j)+1)
- out
+ root,props,items=_scan(v.raw,true)?
+ if root.kind!="array":return Err("expected JSON array")
+ items
 array(vs:[Value]):Value!str=
  parts:[str]=[]
  for v in vs:parts.push(parse(v.raw)?.raw)

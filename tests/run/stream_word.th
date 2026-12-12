@@ -1,0 +1,8 @@
+count=0;term=0;total=0
+for token in stdin.split[1:]:
+ if token=="end":break
+ if "🔆"==token:continue
+ if token==";":
+  total+=term;term=0;count+=1
+ else:term+=int(token)
+print(count,total,term)

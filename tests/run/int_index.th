@@ -1,0 +1,29 @@
+m={}
+for i in range(-2200,2201):m[i]+=i*3
+t=0
+for i in range(-2200,2201,2):t+=m.pop(i)
+print(m.len,t,0 in m,7 in m,-7 !in m)
+for i in range(-2200,2201,2):m[i]-=i*4
+print(m.len,m[-2000],m[2000],m[7],m[-7])
+m[0]=91
+print(m.pop(0),m.len)
+m[0]+=3
+m[-9223372036854775808]+=9
+m[9223372036854775807]+=11
+print(m[0],m[-9223372036854775808],m[9223372036854775807])
+m={}
+m[0]-=5
+print(m.len,m[0])
+# No removals: retain the point-only representation through large growth.
+scores={}
+for i in range(-24000,24001):scores[i]+=i*13
+for i in range(-24000,24001):scores[i]-=i
+scores[-9223372036854775808]+=9
+scores[9223372036854775807]+=11
+check=0
+for i in range(-24000,24001):check+=scores[i]*i
+print(scores.len,scores[0],scores[-24000],scores[24000],check)
+print(scores[-9223372036854775808],scores[9223372036854775807],24001 in scores)
+scores={}
+scores[0]-=7
+print(scores.len,scores[0])

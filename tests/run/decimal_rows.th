@@ -1,0 +1,5 @@
+# Exercise sign placement, wider-than-field numbers and the scratch limit.
+for x in [-9223372036854775808,-90,-1,0,17,9223372036854775807]:
+ print("π{x:04d}|{x:4d}|{x}|{x:021}")
+n=-1
+print("{n:0128}{n:0128}{n:0128}{n:0128}")
