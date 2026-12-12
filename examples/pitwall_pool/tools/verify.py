@@ -96,6 +96,19 @@ def controls(binary):
         result("handler cancellation", child, accepted=2, cancelled=2)
         assert time.monotonic() - start < 4, "cancel didn't wake task"
 
+    # A full queue and a partial control request establish the order
+    # without timing sleeps: first observe shedding, then release cancel.
+    with server(binary, 4, 1, 2, 6000) as (child, port):
+        with send(port, b"GET /cancel HTTP/1.0\r\n") as control:
+            pending = [send(port, HEALTH) for _ in range(3)]
+            ready, _, _ = select.select(pending, [], [], 3)
+            assert ready, "no overload before cancellation"
+            control.sendall(b"\r\n")
+            assert receive(control)[0] == 503
+            assert all(receive(sock)[0] == 503 for sock in pending)
+        stats = result("cancel queued work", child, accepted=4, peak_queue=2, completed=0)
+        assert stats["cancelled"] >= 2 and stats["rejected"] >= 1
+
     with server(binary, 4, 1, 2, 300) as (child, port):
         assert receive(send(port, PARTIAL))[0] == 504
         assert call(port, "/wait")[0] == 504

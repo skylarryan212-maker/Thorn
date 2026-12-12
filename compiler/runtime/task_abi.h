@@ -5,6 +5,7 @@
 #define THORN_TASKS 1
 typedef ThornResult (*ThornJob)(const void *, ThornView);
 ThornResult th_task_copy(bool, ThornView);
+ThornResult th_task_invalid_text(void);
 ThornResult th_task_map(const ThornView *, int64_t, int64_t, int64_t, int64_t,
                         ThornJob, const void *, ThornResult *);
 ThornResult th_task_serve(int64_t, int64_t, int64_t, int64_t, ThornJob, const void *);

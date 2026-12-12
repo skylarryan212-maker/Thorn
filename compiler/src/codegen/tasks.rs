@@ -99,7 +99,7 @@ impl<'a> Gen<'a> {
         writeln!(self.fnvals, "static ThornResult {tag}(const void *context, ThornView input) {{
             {ctx}
             if (!th_valid_utf8((const unsigned char *)input.data, input.len))
-                return (ThornResult){{false, \"invalid UTF-8\", 13, NULL}};
+                return th_task_invalid_text();
             Str message = str_new(input.data, (int64_t)input.len);
             {ret} result = {call};
             {release}

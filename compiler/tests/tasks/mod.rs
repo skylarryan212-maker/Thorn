@@ -109,3 +109,47 @@ fn task_effects_are_checked_transitively() {
         "{bad:?}"
     );
 }
+
+#[test]
+fn task_traps_keep_checked_semantics() {
+    let d = Scratch::project();
+    d.write(
+        "src/main.th",
+        r#"use std.tasks
+job(x:str)=str(100//int(x))
+print(tasks.map(["0"],1,1,0,job)?)
+"#,
+    );
+    let o = d.invoke(&["run"]);
+    assert_eq!(o.status.code(), Some(101), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("division by zero"),
+        "{o:?}"
+    );
+}
+
+#[test]
+fn invalid_serve_closes_the_owned_listener() {
+    let d = Scratch::project();
+    d.write(
+        "src/main.th",
+        r#"use std.http
+respond(r:http.Request)=http.Response(200,"text/plain","ok")
+match http.serve(1,1,1,1000,respond):
+ Err(e):print(e)
+ Ok(_):panic("missing listener accepted")
+for i in range(3):
+ http.listen(0)?
+ match http.serve(1,0,1,1000,respond):
+  Err(e):print(e)
+  Ok(_):panic("bad worker count accepted")
+"#,
+    );
+    assert_eq!(
+        d.ok(&["run"]),
+        format!(
+            "serve requires an idle HTTP listener\n{}",
+            "workers must be between 1 and 64\n".repeat(3)
+        )
+    );
+}

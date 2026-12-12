@@ -122,6 +122,17 @@ static inline void rt_putc(char c) {
     rt_out[rt_out_len++] = c;
 }
 
+/* A worker trap remains process-fatal. Concurrent exit() calls and
+   process cleanup handlers are not a safe worker unwind mechanism. */
+static inline RT_NORETURN void rt_fatal(int code) {
+#ifdef THORN_TASKS
+    if (th_task_worker()) {
+        fflush(stderr);
+        _Exit(code);
+    }
+#endif
+    exit(code);
+}
 #ifdef THORN_RT_DECL
 RT_NORETURN RT_COLD RT_FN void rt_panic(int line, const char *fmt, ...);
 RT_NORETURN RT_COLD RT_FN void rt_oom(void);
@@ -136,13 +147,13 @@ RT_NORETURN RT_COLD RT_FN void rt_panic(int line, const char *fmt, ...) {
     vfprintf(stderr, fmt, ap);
     va_end(ap);
     fputc('\n', stderr);
-    exit(101);
+    rt_fatal(101);
 }
 
 RT_NORETURN RT_COLD RT_FN void rt_oom(void) {
     rt_flush();
     fputs("runtime error: out of memory\n", stderr);
-    exit(101);
+    rt_fatal(101);
 }
 
 RT_NORETURN RT_FN void rt_exit(int64_t code) {
@@ -180,7 +191,7 @@ RT_NORETURN RT_COLD RT_FN void rt_debug_fail(const char *what);
 RT_NORETURN RT_COLD RT_FN void rt_debug_fail(const char *what) {
     rt_flush();
     fprintf(stderr, "thorn debug: %s\n", what);
-    exit(102);
+    rt_fatal(102);
 }
 #endif
 #define RT_CHECK_LIVE(rc) do { if (RT_UNLIKELY((rc) == RT_DEAD)) rt_debug_fail("use of a freed object"); } while (0)

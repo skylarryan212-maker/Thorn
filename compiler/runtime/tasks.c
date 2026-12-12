@@ -63,6 +63,8 @@ struct Group {
 };
 static _Thread_local Worker *current;
 
+static const char invalid_text[] = "invalid UTF-8";
+ThornResult th_task_invalid_text(void) { return problem(invalid_text); }
 ThornResult th_task_copy(bool ok, ThornView view) {
     char *copy = malloc(view.len ? view.len : 1);
     if (!copy) return problem("task could not allocate result");
@@ -384,8 +386,7 @@ static Outcome process_http(Group *g, Item item) {
     } else if (expired(item.deadline)) {
         reject(s, 504);
         outcome = EXPIRED;
-    } else if (!request.ok || (!reply.ok && !reply.release && reply.data &&
-                               !strcmp(reply.data, "invalid UTF-8"))) {
+    } else if (!request.ok || (!reply.ok && reply.data == invalid_text)) {
         reject(s, 400);
         outcome = INVALID;
     } else if (!reply.ok) {

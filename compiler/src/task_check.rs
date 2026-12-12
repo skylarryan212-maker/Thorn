@@ -25,7 +25,7 @@ pub fn check(types: &TypeTable, fns: &[TFn]) -> Result<()> {
             }
             if !matches!(
                 types.kind(fns[*id as usize].ret),
-                TyKind::Str | TyKind::Result(..)
+                TyKind::Str | TyKind::Result(crate::types::Ty::STR, crate::types::Ty::STR)
             ) {
                 error.get_or_insert_with(|| {
                     Diag::new(job.span, "a worker must return str or str!str")
@@ -66,7 +66,9 @@ pub fn check(types: &TypeTable, fns: &[TFn]) -> Result<()> {
                                 B::Print | B::ReadFile | B::WriteFile | B::Stdin | B::Args => {
                                     "use process I/O or arguments"
                                 }
-                                B::Exit | B::Panic => "exit or panic explicitly",
+                                B::Exit | B::Panic => {
+                                    "exit or panic (including implicit list unpacking checks)"
+                                }
                                 _ => {
                                     work.extend(b.lambda());
                                     return;
