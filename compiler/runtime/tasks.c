@@ -45,8 +45,24 @@ typedef struct {
 } Worker;
 typedef enum { FINISHED, EXPIRED, CANCELLED, INVALID, FAILED, OUTCOMES } Outcome;
 
+#ifdef _WIN32
+enum { REJECTED_SOCKETS = 32, REJECT_GRACE_MS = 100 };
+typedef struct {
+    Socket socket;
+    int64_t until;
+} Rejected;
+typedef struct {
+    Rejected entries[REJECTED_SOCKETS];
+    unsigned count;
+} Rejections;
+
+#endif
+
 struct Group {
     Lock mutex;
+#ifdef _WIN32
+    Rejections replies;
+#endif
     Cond ready, space;
     Worker workers[MAX_WORKERS];
     int started;
@@ -373,6 +389,41 @@ static void reject(Socket s, int status) {
         (void)send(s, reply, n, TH_MSG);
 }
 
+#ifdef _WIN32
+/* Winsock can reset a freshly rejected connection if the client is still
+   writing. Keep a small, bounded set of write-half-closed connections alive
+   briefly so the status can arrive. The accept loop never waits for a
+   rejected client and doesn't retain its request. */
+static void reap_rejected(Rejections *r) {
+    int64_t now = th_host_steady_ms();
+    for (unsigned i = 0; i < r->count;) {
+        Rejected item = r->entries[i];
+        char discard[4096];
+        int got = recv(item.socket, discard, sizeof discard, 0);
+        if (!got || (got < 0 && !transient()) || now >= item.until) {
+            th_close(item.socket);
+            r->entries[i] = r->entries[--r->count];
+        } else {
+            i++;
+        }
+    }
+}
+
+static void defer_rejected_close(Group *g, Socket s) {
+    if (shutdown(s, SD_SEND) == 0) {
+        lock(&g->mutex);
+        Rejections *r = &g->replies;
+        if (r->count < REJECTED_SOCKETS) {
+            r->entries[r->count++] = (Rejected){s, after_ms(REJECT_GRACE_MS)};
+            unlock(&g->mutex);
+            return;
+        }
+        unlock(&g->mutex);
+    }
+    th_close(s);
+}
+#endif
+
 static Outcome process_http(Group *g, Item item) {
     Socket s = item.socket;
     ThornResult request = {0}, reply = {0};
@@ -380,17 +431,18 @@ static Outcome process_http(Group *g, Item item) {
     if (request.ok && !th_task_cancelled())
         reply = g->run(g->context, (ThornView){request.data, request.len});
     Outcome outcome;
+    int rejection = 0;
     if (stopping(g)) {
-        reject(s, 503);
+        rejection = 503;
         outcome = CANCELLED;
     } else if (expired(item.deadline)) {
-        reject(s, 504);
+        rejection = 504;
         outcome = EXPIRED;
     } else if (!request.ok || (!reply.ok && reply.data == invalid_text)) {
-        reject(s, 400);
+        rejection = 400;
         outcome = INVALID;
     } else if (!reply.ok) {
-        reject(s, 500);
+        rejection = 500;
         outcome = FAILED;
     } else if (send_all(s, (ThornView){reply.data, reply.len})) {
         outcome = FINISHED;
@@ -399,6 +451,11 @@ static Outcome process_http(Group *g, Item item) {
     }
     drop_text(reply);
     drop_text(request);
+    if (rejection) reject(s, rejection);
+#ifdef _WIN32
+    if (rejection) defer_rejected_close(g, s);
+    else
+#endif
     th_close(s);
     return outcome;
 }
@@ -424,6 +481,11 @@ ThornResult th_task_serve(int64_t limit, int64_t workers, int64_t queue,
     }
     int64_t accepted = 0, rejected = 0;
     while (accepted < (limit ? limit : INT64_MAX) && !stopping(&g) && !draining(&g)) {
+#ifdef _WIN32
+        lock(&g.mutex);
+        if (g.replies.count) reap_rejected(&g.replies);
+        unlock(&g.mutex);
+#endif
         int r = ready(listener, false);
         if (r < 0) { err = "cannot wait for HTTP connections"; break; }
         if (!r || stopping(&g) || draining(&g)) continue;
@@ -442,12 +504,22 @@ ThornResult th_task_serve(int64_t limit, int64_t workers, int64_t queue,
         accepted++;
         if (!submit(&g, (Item){accepted, end, s})) {
             reject(s, 503);
+#ifdef _WIN32
+            defer_rejected_close(&g, s);
+#else
             th_close(s);
+#endif
             rejected++;
         }
     }
     th_host_stop();
     finish_group(&g);
+#ifdef _WIN32
+    while (g.replies.count) {
+        reap_rejected(&g.replies);
+        if (g.replies.count) Sleep(1);
+    }
+#endif
     restore_signals(&old);
     if (err) return problem(err);
     char summary[512];
