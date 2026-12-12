@@ -1706,7 +1706,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
     /// Emit a block's statements; returns its trailing value expression (not yet taken).
     fn block_stmts(&mut self, fx: &mut Fx<'a>, b: &'a TBlock) -> Option<Val> {
         self.stmts(fx, &b.stmts);
-        b.value.as_ref().map(|v| {
+        b.value.as_ref().and_then(|v| {
             if self.is_void(v.ty) {
                 fx.frames.push(vec![]);
                 let val = self.expr(fx, v);
@@ -1714,10 +1714,12 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                     fx.line(&format!("{};", val.c));
                 }
                 self.pop_frame(fx);
-                Val::b("")
+                // A final match can return explicitly in every arm. Its
+                // Never value emitted the exits, not an empty C operand.
+                None
             } else {
                 // only a function body uses this: its value is what the function returns
-                self.returned_value(fx, v)
+                Some(self.returned_value(fx, v))
             }
         })
     }
