@@ -1,0 +1,12 @@
+runs(s)=
+ i=0;o=""
+ while i<s.len:
+  j=i
+  while j<s.len&&s[j]==s[i]:j+=1
+  o+="{s[i]}{j-i}"
+  i=j
+ o
+print(runs("a"*16+"b"*17+"a"))
+print(runs("é"*128+"b"*16+"🙂"*64))
+print(runs("aabb"))
+print("empty",runs("").len)
