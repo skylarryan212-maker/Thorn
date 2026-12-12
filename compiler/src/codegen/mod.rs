@@ -8,14 +8,17 @@
 
 mod contraction;
 mod filtered_mirror;
+mod finite_map;
 mod folds;
 mod guarded;
 mod narrow;
 mod packed_heap;
+mod score_fold;
 mod split_prefix;
 mod stencil;
 mod tasks;
 mod templates;
+mod unicode_view;
 
 use crate::ast::{BinOp, UnOp};
 use crate::check::block_diverges;
@@ -67,9 +70,12 @@ pub fn generate(p: TProgram, src: &Source) -> String {
         lit_ids: HashMap::new(),
         specs: String::new(),
         spec_count: 0,
+        finite_map_count: 0,
         stencil_done: HashSet::new(),
+        byte_stencils: Vec::new(),
         fnvals: String::new(),
         tasks: false,
+        score_types: None,
         stream: streamed_stdin(&p.fns, p.main),
         stdin_once: stdin_once(&p.fns, p.main),
         consts,
@@ -297,11 +303,14 @@ struct Gen<'a> {
     lit_ids: HashMap<String, usize>,
     specs: String,
     spec_count: usize,
+    finite_map_count: usize,
     stencil_done: HashSet<FnId>,
+    byte_stencils: Vec<(String, bool, String)>,
     /// Function values' wrappers and makers (v1): they call instances, so they follow the
     /// instances' prototypes.
     fnvals: String,
     tasks: bool,
+    score_types: Option<ScoreTypes>,
     /// The `stdin.lines` or `stdin.split` loop that streams its input (see `streamed_stdin`).
     stream: Option<&'a TExpr>,
     /// The program reads `stdin` once (see `stdin_once`).
@@ -525,7 +534,45 @@ struct Contraction<'f> {
     source: LocalId,
 }
 
+struct FiniteMapSite {
+    args: usize,
+    row: LocalId,
+    cache: String,
+    build_call: String,
+}
+
+struct UnicodeWalk<'f> {
+    view: String,
+    plan: unicode_view::Plan<'f>,
+}
+
+#[derive(Clone, Copy)]
+struct ScoreTypes {
+    map: Ty,
+    items: Ty,
+}
+
+struct RepeatedStencil<'f> {
+    grid: LocalId,
+    function: FnId,
+    args: &'f [TExpr],
+    ty: Ty,
+    rule: stencil::Plan,
+}
+
+struct StencilVerdict<'f> {
+    repeat: RepeatedStencil<'f>,
+    verdict: String,
+    h: String,
+    w: String,
+}
+
 struct Fx<'f> {
+    unicode_walk: Option<UnicodeWalk<'f>>,
+    /// Suppress nested versions in both arms; the fallback is the original loop.
+    unicode_version: bool,
+    score_map: Option<score_fold::Plan<'f>>,
+    score_param: Option<LocalId>,
     contraction: Option<Contraction<'f>>,
     versioned: bool,
     /// Lists that the guarded version of a loop indexes without checks (see `guarded.rs`).
@@ -567,11 +614,15 @@ struct Fx<'f> {
     /// `print(xs.join(sep))`: the arguments of that `join` call, which prints its pieces instead
     /// of building the string.
     print_join: Option<usize>,
+    finite_map: Option<FiniteMapSite>,
     split_vars: HashMap<LocalId, SplitVars>,
     /// Keys of the place being walked that are plain locals may be read where they are, without
     /// a held copy: nothing evaluated before the place is used can change a variable.
     borrow_keys: bool,
     stencil_fallback: bool,
+    direct_range: Option<&'f TFor>,
+    stencil_attempts: u8,
+    first_stencil: Option<StencilVerdict<'f>>,
     /// Precomputed filtered equality results remain visible across nested statement emission.
     filtered_equality: Vec<(&'f TExpr, String)>,
     /// Open `switch` statements of integer matches: the loop depth each was opened at, the label
@@ -1287,6 +1338,12 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 ""
             },
         ));
+        let entry_bytes = if self.score_types.is_some_and(|p| p.map == t) {
+            format!("rt_array_bytes(0, (uint64_t)cap, sizeof({c}_e))")
+        } else {
+            format!("sizeof({c}_e) * (size_t)cap")
+        };
+        pairs.push(("$ENTRY_BYTES", &entry_bytes));
         self.bodies += &fill(templates::MAP_STRUCT, &pairs);
         self.protos += &fill(templates::MAP_PROTOS, &pairs);
         self.helpers += &fill(templates::MAP_BODY, &pairs);
@@ -1401,8 +1458,24 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         for (i, (name, t)) in self.globals.iter().enumerate() {
             writeln!(globals, "static {} g{i}; /* {name} */", self.cty(*t)).unwrap();
         }
+        // Standalone module loads add files but don't populate project import
+        // metadata. Both provenance checks must exclude module-based sources.
+        let score = if self.src.project.is_none()
+            && self.src.files().len() == 1
+            && self.src.imports.is_empty()
+        {
+            score_fold::prove(&self.t, &self.fns[main as usize], self.fns)
+        } else {
+            None
+        };
+        if let Some(p) = score {
+            self.prepare_score_types(self.fns[main as usize].span);
+            let code = self.function(p.callback as usize, false, None, Some(p.param));
+            self.code += &code;
+        }
         for i in 0..self.fns.len() {
-            let code = self.function(i, i as FnId == main);
+            let is_main = i as FnId == main;
+            let code = self.function(i, is_main, score.filter(|_| is_main), None);
             self.code += &code;
         }
         let mut lits = format!(
@@ -1545,10 +1618,96 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
 
     // ============================================================ functions
 
-    fn function(&mut self, fid: usize, is_main: bool) -> String {
+    fn prepare_score_types(&mut self, span: crate::diag::Span) {
+        let id = self.t.records.len() as u32;
+        self.t.records.push(crate::types::RecordDef {
+            name: "__deferred_int_score".into(),
+            fields: vec![
+                ("len".into(), Ty::INT),
+                ("partial".into(), Ty::INT),
+                ("first_bad".into(), Ty::INT),
+                ("overflow".into(), Ty::BOOL),
+            ],
+            span,
+        });
+        let row = self.t.mk(TyKind::Record(id));
+        let map = self.t.map(Ty::STR, row);
+        // The internal list type supplies a distinct key to the ordinary cleanup
+        // stack, not a source-level list representation or a type exposed to TIR.
+        let item = self.t.tuple(vec![Ty::STR, row]);
+        let items = self.t.list(item);
+        self.score_types = Some(ScoreTypes { map, items });
+        self.ensure(map);
+        let record = self.cty(row);
+        self.bodies += &score_fold::ITEMS.replace("$ROW", &record);
+        self.helpers += &score_fold::HELPERS
+            .replace("$ROW", &record)
+            .replace("$IK", &self.key(items));
+    }
+
+    fn emit_score_projection(
+        &mut self,
+        fx: &mut Fx<'a>,
+        p: score_fold::Plan<'a>,
+        callback: &'a TExpr,
+        ty: Ty,
+    ) -> Val {
+        let types = self.score_types.expect("private score map");
+        let map = fx.lv(p.local);
+        let k = self.key(types.map);
+        let map_c = self.cty(types.map);
+        let items = fx.tmp_plain("ScoreItems *".into());
+        // Keep exactly the ordinary items list's frame lifetime, including sorting
+        // and later uses of the mapped list in this statement.
+        fx.frames
+            .last_mut()
+            .unwrap()
+            .push((items.clone(), types.items));
+        fx.line(&format!(
+            "{items} = len_{k}({map}) ? score_items_alloc(len_{k}({map})) : NULL;"
+        ));
+        fx.line(&format!(
+            "for (int64_t mi = 0; {map} && mi < {map}->n; mi++) {{ {map_c}_e *e = &{map}->e[mi]; if (e->live) {items}->data[{items}->len++] = ((ScoreItem){{retain_str(e->k), &e->v}}); }}"
+        ));
+        let v = self.expr(fx, callback);
+        let clo = self.addressable(fx, v, callback.ty);
+        let n = fx.tmp_plain("int64_t".into());
+        fx.line(&format!("{n} = score_items_len({items});"));
+        let rk = self.key(ty);
+        let out = self.new_owned(fx, ty, &format!("{n} ? alloc_{rk}({n}) : NULL"));
+        let j = fx.tmp_plain("int64_t".into());
+        fx.line(&format!(
+            "for ({j} = 0; {j} < score_items_len({items}); {j}++) {{"
+        ));
+        fx.indent += 1;
+        let name = &self.fns[p.callback as usize].name;
+        let el = self.elem(ty);
+        let v = self.call_result(
+            fx,
+            el,
+            format!("score_project_{name}(&{}, {items}->data[{j}])", clo.c),
+        );
+        let v = self.take(fx, v, el);
+        fx.line(&format!("{}->data[{}->len++] = {v};", out.c, out.c));
+        fx.indent -= 1;
+        fx.line("}");
+        out
+    }
+
+    fn function(
+        &mut self,
+        fid: usize,
+        is_main: bool,
+        score_map: Option<score_fold::Plan<'a>>,
+        score_param: Option<LocalId>,
+    ) -> String {
         let f = &self.fns[fid];
         // the base frame holds temporaries of the function's final value expression
         let mut fx = Fx {
+            unicode_walk: None,
+            unicode_version: false,
+            score_map,
+            score_param,
             contraction: None,
             versioned: false,
             guarded: vec![],
@@ -1579,9 +1738,13 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             char_locals: char_locals(f),
             top_k: None,
             print_join: None,
+            finite_map: None,
             split_vars: HashMap::new(),
             borrow_keys: false,
             stencil_fallback: false,
+            direct_range: None,
+            stencil_attempts: 8,
+            first_stencil: None,
             filtered_equality: vec![],
             switches: Vec::new(),
             labels: 0,
@@ -1590,7 +1753,9 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             let i = i as LocalId;
             let param = f.params.iter().position(|&p| p == i);
             if param.is_none() {
-                let cty = if fx.packed_heaps.contains(&i) {
+                let cty = if fx.score_map.is_some_and(|p| p.local == i) {
+                    self.cty(self.score_types.expect("private score map").map)
+                } else if fx.packed_heaps.contains(&i) {
                     self.emit_packed_heap(*ty);
                     format!("Hp_{}", self.key(*ty))
                 } else if fx.narrow.contains(&i) {
@@ -1644,6 +1809,14 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         }
         let sig = if is_main {
             "static void thorn_main(void)".to_string()
+        } else if let Some(param) = score_param {
+            let env = self.cty(f.env.expect("proved projection lambda"));
+            let ret = self.cty(f.ret);
+            let n = local_name(f, param);
+            format!(
+                "static {ret} score_project_{}({env} *env, ScoreItem {n})",
+                f.name
+            )
         } else {
             self.signature(f)
         };
@@ -1747,6 +1920,11 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         let owned = fx.owned_locals.clone();
         for l in owned {
             let ty = fx.f.locals[l as usize].1;
+            if fx.score_map.is_some_and(|p| p.local == l) {
+                let k = self.key(self.score_types.expect("private score map").map);
+                fx.line(&format!("release_{k}({});", fx.lv(l)));
+                continue;
+            }
             if fx.packed_heaps.contains(&l) {
                 fx.line(&format!(
                     "hp_free_{}(&{});",
@@ -1780,6 +1958,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
     // ============================================================ statements
 
     fn stmts(&mut self, fx: &mut Fx<'a>, ss: &'a [TStmt]) {
+        let main_scope = fx.is_main && std::ptr::eq(ss, fx.f.body.stmts.as_slice());
         let mut i = 0;
         while i < ss.len() {
             if let Some(n) = self.split_unpack(fx, &ss[i..]) {
@@ -1790,11 +1969,26 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 i += n;
                 continue;
             }
+            if fx.is_main && self.stdin_once {
+                if let Some(n) = self.emit_finite_lines(fx, &ss[i..]) {
+                    i += n;
+                    continue;
+                }
+            }
             if self.emit_filtered_mirror(fx, &ss[i..]).is_some() {
                 i += 2;
                 continue;
             }
+            if main_scope {
+                fx.direct_range = match &ss[i] {
+                    TStmt::For(header, _) => Some(header),
+                    _ => None,
+                };
+            }
             self.stmt(fx, &ss[i]);
+            if main_scope {
+                fx.direct_range = None;
+            }
             i += 1;
         }
     }
@@ -2087,6 +2281,15 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 fx.discard(v);
             }
             TStmt::Assign(place, value) => match (&place.kind, &value.kind) {
+                (TPlaceKind::Local(l), TExprKind::Map(entries))
+                    if fx.score_map.is_some_and(|p| p.local == *l) =>
+                {
+                    debug_assert!(entries.is_empty());
+                    fx.line(&format!(
+                        "{} = NULL; /* closed deferred integer score map */",
+                        fx.lv(*l)
+                    ));
+                }
                 (TPlaceKind::Local(l), TExprKind::Builtin(_, args))
                     if fx.folds.contains_key(l) && folds::foldable(value) =>
                 {
@@ -2113,7 +2316,10 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             TStmt::Compound(place, op, value) => self.compound(fx, place, *op, value),
             TStmt::If(arms, els) => self.if_stmt(fx, arms, els.as_ref(), None),
             TStmt::While(cond, body) => {
-                if !self.rect_view_while(fx, cond, body) {
+                if !self.rect_view_while(fx, cond, body)
+                    && !self.ascii_equal_run_while(fx, cond, body)
+                    && !self.unicode_while(fx, cond, body)
+                {
                     self.plain_while(fx, cond, body);
                 }
             }
@@ -2174,6 +2380,47 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         self.pop_frame(fx);
     }
 
+    /// Use checked code-point reads over one retained, immutable local string. The same
+    /// statements are lowered in their original order on both arms. No borrowed character or
+    /// slice escapes the view, and the proof excludes exits out of the versioned region.
+    fn unicode_while(&mut self, fx: &mut Fx<'a>, cond: &'a TExpr, body: &'a TBlock) -> bool {
+        if fx.unicode_version || fx.versioned {
+            return false;
+        }
+        let Some(plan) = unicode_view::prove(&self.t, fx.f, cond, body) else {
+            return false;
+        };
+        if fx.char_locals.contains(&plan.root) || fx.split_vars.contains_key(&plan.root) {
+            return false;
+        }
+        if self.lazy_done.insert("unicode_view".into()) {
+            self.helpers += include_str!("unicode_view.h");
+        }
+        let s = fx.lv(plan.root);
+        // A successful gate initializes the entire view. Do not zero it on ordinary rows.
+        let v = format!("uview{}", fx.ntmp);
+        fx.ntmp += 1;
+        fx.line(&format!("RtUnicodeView {v};"));
+        fx.line(&format!("if (rt_unicode_view(&{v}, {s})) {{"));
+        fx.indent += 1;
+        fx.unicode_version = true;
+        fx.unicode_walk = Some(UnicodeWalk {
+            view: v.clone(),
+            plan,
+        });
+        self.plain_while(fx, cond, body);
+        fx.unicode_walk = None;
+        fx.line(&format!("release_str({v}.row);"));
+        fx.indent -= 1;
+        fx.line("} else {");
+        fx.indent += 1;
+        self.plain_while(fx, cond, body);
+        fx.unicode_version = false;
+        fx.indent -= 1;
+        fx.line("}");
+        true
+    }
+
     fn plain_while(&mut self, fx: &mut Fx<'a>, cond: &'a TExpr, body: &'a TBlock) {
         fx.line("for (;;) {");
         fx.indent += 1;
@@ -2188,6 +2435,99 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         fx.loops.pop();
         fx.indent -= 1;
         fx.line("}");
+    }
+
+    /// Scan a run of equal ASCII bytes only when the checked character accesses and
+    /// checked increment cannot fail. Every rejected case uses ordinary lowering.
+    fn ascii_equal_run_while(
+        &mut self,
+        fx: &mut Fx<'a>,
+        cond: &'a TExpr,
+        body: &'a TBlock,
+    ) -> bool {
+        let [TStmt::Compound(place, BinOp::Add, one)] = &body.stmts[..] else {
+            return false;
+        };
+        let TPlaceKind::Local(cursor) = place.kind else {
+            return false;
+        };
+        if !fx.inout.is_empty()
+            || fx.versioned
+            || body.value.is_some()
+            || self.kind(place.ty) != TyKind::Int
+            || self.kind(one.ty) != TyKind::Int
+            || !matches!(one.kind, TExprKind::Int(1))
+        {
+            return false;
+        }
+        let TExprKind::And(test, chars) = &cond.kind else {
+            return false;
+        };
+        let TExprKind::Binary(BinOp::Lt, j, end) = &test.kind else {
+            return false;
+        };
+        let TExprKind::Builtin(Builtin::Len, args) = &end.kind else {
+            return false;
+        };
+        let [src] = &args[..] else {
+            return false;
+        };
+        let TExprKind::Local(source) = src.kind else {
+            return false;
+        };
+        if !matches!(j.kind, TExprKind::Local(local) if local == cursor)
+            || self.kind(src.ty) != TyKind::Str
+            || fx.char_locals.contains(&source)
+        {
+            return false;
+        }
+        let TExprKind::Binary(BinOp::Eq, a, b) = &chars.kind else {
+            return false;
+        };
+        let (TExprKind::Index(sa, ja), TExprKind::Index(sb, ib)) = (&a.kind, &b.kind) else {
+            return false;
+        };
+        let TExprKind::Local(needle) = ib.kind else {
+            return false;
+        };
+        if needle == cursor
+            || self.kind(ib.ty) != TyKind::Int
+            || self.kind(ja.ty) != TyKind::Int
+            || !matches!(ja.kind, TExprKind::Local(local) if local == cursor)
+            || !matches!(sa.kind, TExprKind::Local(local) if local == source)
+            || !matches!(sb.kind, TExprKind::Local(local) if local == source)
+        {
+            return false;
+        }
+
+        // No part of the matched loop can mutate the source or needle. Known ASCII
+        // makes character offsets byte offsets; don't scan or mutate an unknown cache in
+        // dispatch. Unsigned comparisons reject negative entry offsets before any load.
+        let s = fx.lv(source);
+        let j = fx.lv(cursor);
+        let i = fx.lv(needle);
+        fx.line("/* guarded ASCII equal-byte run */");
+        fx.line(&format!(
+            "if ({s} && {s}->ascii == 1 && {s}->len >= 16 && (uint64_t){s}->len <= PTRDIFF_MAX && (uint64_t){j} < (uint64_t){s}->len && (uint64_t){i} < (uint64_t){s}->len) {{"
+        ));
+        fx.indent += 1;
+        fx.line(&format!("const int64_t run_end = {s}->len;"));
+        fx.line(&format!(
+            "const unsigned char *run_data = (const unsigned char *)str_ptr({s});"
+        ));
+        fx.line(&format!("const unsigned char run_byte = run_data[{i}];"));
+        // The increment starts below run_end <= INT64_MAX. It cannot overflow,
+        // and the next comparison short-circuits before reading run_end itself.
+        fx.line(&format!(
+            "while ({j} < run_end && run_data[{j}] == run_byte) ++{j};"
+        ));
+        fx.indent -= 1;
+        fx.line("} else {");
+        fx.indent += 1;
+        self.plain_while(fx, cond, body);
+        fx.indent -= 1;
+        fx.line("}");
+        true
     }
 
     /// Keep rectangular backing for a loop that drains its first row and rotates the rest.
@@ -3027,7 +3367,130 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         all.join(" && ")
     }
 
+    fn finite_builder(
+        &mut self,
+        fx: &mut Fx<'a>,
+        plan: &finite_map::Plan<'_>,
+        table: &str,
+    ) -> String {
+        let helper = format!("finite_ascii_map_build_{}", self.finite_map_count);
+        if self.finite_map_count == 0 {
+            self.helpers += finite_map::WRITE;
+        }
+        self.finite_map_count += 1;
+        self.helpers += &plan.emit_builder(&helper);
+        let globals = plan
+            .globals
+            .iter()
+            .map(|g| {
+                let value = match self.consts.get(g).copied() {
+                    Some(e) => self.expr(fx, e).c,
+                    None => format!("g{g}"),
+                };
+                format!(", {value}")
+            })
+            .collect::<String>();
+
+        format!("{helper}({table}{globals})")
+    }
+
+    /// Keep an eager input snapshot and the ordinary checked prefix. On a
+    /// successful byte-domain proof, suffix rows are never Thorn heap values.
+    /// Unsuited input takes the ordinary line-list lowering before the prefix
+    /// statements. A later preflight rejection completes that same list from
+    /// the saved offset. Both use the original checked slice and loop.
+    fn emit_finite_lines(&mut self, fx: &mut Fx<'a>, ss: &'a [TStmt]) -> Option<usize> {
+        let plan = finite_map::lines(&self.t, self.fns, fx.f, ss)?;
+        if fx.char_locals.contains(&plan.map.row)
+            || fx.inout.contains(&plan.local)
+            || fx.inout.contains(&plan.map.row)
+        {
+            return None;
+        }
+        fx.frames.push(vec![]);
+        let src = self.held_expr(fx, plan.input).c;
+        let pos = fx.tmp_plain("int64_t".into());
+        let span = fx.tmp_plain("bool".into());
+        let list = fx.lv(plan.local);
+        let list_ty = fx.f.locals[plan.local as usize].1;
+        let k = self.key(list_ty);
+        let skip = plan.skip;
+        fx.line("/* closed input prefix and finite-map line suffix */");
+        fx.line(&format!("{span} = {src} && {src}->ascii == 1 && {src}->len <= PTRDIFF_MAX && {src}->len >= INT64_C(128);"));
+        fx.line(&format!("if ({span}) {{"));
+        fx.indent += 1;
+        fx.line(&format!("release_{k}({list}); {list} = NULL;"));
+        fx.line(&format!("{pos} = 0;"));
+        fx.line(&format!("{{ Str piece; while (len_{k}({list}) < INT64_C({skip}) && str_next_line({src}, &{pos}, &piece)) push_{k}(&{list}, piece); }}"));
+        fx.indent -= 1;
+        fx.line("} else {");
+        fx.indent += 1;
+        fx.frames.push(vec![]);
+        fx.line("/* ordinary lines: release input before prefix statements */");
+        let lines = self.emit_owned_lines(fx, list_ty, &src);
+        self.store_at(fx, &format!("&{list}"), lines, list_ty);
+        self.pop_frame(fx);
+        fx.line(&format!("release_str({src}); {src} = NULL;"));
+        fx.indent -= 1;
+        fx.line("}");
+        for st in plan.head_stmts {
+            self.stmt(fx, st);
+        }
+        fx.line(&format!("if ({span}) {{"));
+        fx.indent += 1;
+        fx.line("unsigned char table[128];");
+        let build = self.finite_builder(fx, &plan.map, "table");
+        if self.lazy_done.insert("finite_ascii_lines".into()) {
+            self.helpers += finite_map::WRITE_LINES;
+        }
+        fx.line(&format!(
+            "if ({pos} < {src}->len && {src}->len - {pos} >= (int64_t)sizeof table && {build}) {{"
+        ));
+        fx.indent += 1;
+        fx.line(&format!("release_{k}({list}); {list} = NULL;"));
+        fx.line(&format!("finite_ascii_lines({src}, {pos}, table);"));
+        fx.indent -= 1;
+        fx.line("} else {");
+        fx.indent += 1;
+        fx.line("/* checked suffix: release input before callbacks */");
+        fx.line(&format!("{{ Str piece; while (str_next_line({src}, &{pos}, &piece)) push_{k}(&{list}, piece); }}"));
+        fx.line(&format!("{list} = pieces_fit_{k}({list});"));
+        fx.line(&format!("release_str({src}); {src} = NULL;"));
+        fx.line(&format!("{span} = false;"));
+        fx.indent -= 1;
+        fx.line("}");
+        fx.indent -= 1;
+        fx.line("}");
+        fx.line(&format!("if (!{span}) {{"));
+        fx.indent += 1;
+        fx.frames.push(vec![]);
+        self.for_stmt_stock(fx, plan.for_head, plan.body);
+        self.pop_frame(fx);
+        fx.indent -= 1;
+        fx.line("}");
+        self.pop_frame(fx);
+        Some(2 + plan.head_stmts.len())
+    }
+
+    fn emit_owned_lines(&mut self, fx: &mut Fx<'a>, ty: Ty, source: &str) -> Val {
+        self.new_owned(fx, ty, &format!("pieces_line_{}({source})", self.key(ty)))
+    }
+
     fn for_stmt(&mut self, fx: &mut Fx<'a>, header: &'a TFor, body: &'a TBlock) {
+        if let Some(plan) = finite_map::prove(&self.t, self.fns, header, body) {
+            let cache = fx.tmp_plain("struct { unsigned char table[128]; unsigned state; }".into());
+            let build_call = self.finite_builder(fx, &plan, &format!("{cache}.table"));
+            fx.line(&format!("{cache}.state = 0;"));
+            let old = fx.finite_map.replace(FiniteMapSite {
+                args: plan.print_args.as_ptr() as usize,
+                row: plan.row,
+                cache,
+                build_call,
+            });
+            self.for_stmt_stock(fx, header, body);
+            fx.finite_map = old;
+            return;
+        }
         if let Some(run) = &fx.contraction {
             if std::ptr::eq(run.header, header) {
                 let TFor::Range { end, .. } = header else {
@@ -3221,6 +3684,41 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                     fx.indent += 1;
                     emit_loop(self, fx);
                     fx.versioned = false;
+                    fx.indent -= 1;
+                    fx.line("}");
+                } else if let Some((repeat, helper)) = self.prepare_byte_stencil(fx, header, body) {
+                    let verdict = fx.tmp_plain("int".into());
+                    let (h, w) = (
+                        fx.tmp_plain("int64_t".into()),
+                        fx.tmp_plain("int64_t".into()),
+                    );
+                    let grid = fx.lv(repeat.grid);
+                    let gk = self.key(repeat.ty);
+                    let TyKind::List(row) = self.kind(repeat.ty) else {
+                        unreachable!("proved nested list");
+                    };
+                    let rk = self.key(row);
+                    // Both paths share the already-evaluated header. Reject small
+                    // grids in the caller without entering the full classifier.
+                    fx.line(&format!("{verdict} = -1;"));
+                    fx.line("/* closed repeated binary stencil */");
+                    fx.line(&format!(
+                        "if ({hi} > 1 && len_{gk}({grid}) > 0 && len_{rk}({grid}->data[0]) >= 64 && \
+                         {helper}(&{grid}, {hi}, &{verdict}, &{h}, &{w})) {{"
+                    ));
+                    fx.indent += 1;
+                    fx.line(&format!("{v} = {hi} - 1;"));
+                    fx.indent -= 1;
+                    fx.line("} else {");
+                    fx.indent += 1;
+                    fx.first_stencil = Some(StencilVerdict {
+                        repeat,
+                        verdict,
+                        h,
+                        w,
+                    });
+                    emit_loop(self, fx);
+                    fx.first_stencil = None;
                     fx.indent -= 1;
                     fx.line("}");
                 } else {
@@ -4030,8 +4528,16 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                         return Val::b(format!("({})->data[{i}]", fx.lv(id)));
                     }
                 }
+                let cursor = fx.unicode_slot(base, idx);
                 let b = self.operand_before(fx, base, std::iter::once(idx.as_ref()));
                 let i = self.expr(fx, idx);
+                if let Some((view, site)) = cursor {
+                    return self.new_owned(
+                        fx,
+                        Ty::STR,
+                        &format!("rt_unicode_at(&{view}, {site}, {}, {line})", i.c),
+                    );
+                }
                 match self.kind(base.ty) {
                     TyKind::List(_) => Val::b(format!(
                         "get_{}({}, {}, {line})",
@@ -4071,6 +4577,10 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                         return v;
                     }
                 }
+                let cursor = fx.unicode_source(base).and_then(|c| {
+                    let slot = |x: Option<&TExpr>| x.map_or(Some(0), |e| c.plan.slot(e));
+                    Some((c.view.clone(), slot(lo.as_deref())?, slot(hi.as_deref())?))
+                });
                 let b =
                     self.operand_before(fx, base, lo.as_deref().into_iter().chain(hi.as_deref()));
                 let l = lo
@@ -4079,6 +4589,13 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 let h = hi.as_deref().map(|x| self.expr(fx, x).c);
                 let (hl, hh) = (l.is_some(), h.is_some());
                 let (l, h) = (l.as_deref().unwrap_or("0"), h.as_deref().unwrap_or("0"));
+                if let Some((view, ls, hs)) = cursor {
+                    return self.new_owned(
+                        fx,
+                        e.ty,
+                        &format!("rt_unicode_slice(&{view}, {ls}, {hs}, {hl}, {l}, {hh}, {h})"),
+                    );
+                }
                 let f = if self.kind(base.ty) == TyKind::Str {
                     "str_slice".to_string()
                 } else {
@@ -4596,7 +5113,12 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         let b = self.operand_before(fx, base, std::iter::once(idx.as_ref()));
         let i = self.expr(fx, idx);
         let t = fx.tmp_plain("RtCh".into());
-        fx.line(&format!("{t} = rt_ch_at({}, {}, {line});", b.c, i.c));
+        let read = if let Some((view, site)) = fx.unicode_slot(base, idx) {
+            format!("rt_unicode_ch(&{view}, {site}, {}, {line})", i.c)
+        } else {
+            format!("rt_ch_at({}, {}, {line})", b.c, i.c)
+        };
+        fx.line(&format!("{t} = {read};"));
         Some(t)
     }
 
@@ -5518,6 +6040,107 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         }
     }
 
+    fn prepare_byte_stencil(
+        &mut self,
+        fx: &mut Fx<'a>,
+        header: &'a TFor,
+        body: &'a TBlock,
+    ) -> Option<(RepeatedStencil<'a>, String)> {
+        if !fx
+            .direct_range
+            .is_some_and(|direct| std::ptr::eq(direct, header))
+            || fx.versioned
+            || !fx.inout.is_empty()
+            || !fx.carried.is_empty()
+            || fx.contraction.is_some()
+            || fx.first_stencil.is_some()
+            || self.src.project.is_some()
+            || self.src.files().len() != 1
+            || !self.src.imports.is_empty()
+            || fx.stencil_attempts == 0
+            || body.value.is_some()
+        {
+            return None;
+        }
+        let TFor::Range {
+            var,
+            start,
+            step: None,
+            ..
+        } = header
+        else {
+            return None;
+        };
+        if !matches!(start.kind, TExprKind::Int(0)) || self.kind(start.ty) != TyKind::Int {
+            return None;
+        }
+        let [TStmt::Assign(place, rhs)] = body.stmts.as_slice() else {
+            return None;
+        };
+        let TPlaceKind::Local(grid) = place.kind else {
+            return None;
+        };
+        let TExprKind::Builtin(Builtin::MapF(function), args) = &rhs.kind else {
+            return None;
+        };
+        let ty = self.t.shallow(place.ty);
+        if self.t.shallow(rhs.ty) != ty
+            || grid == *var
+            || fx.narrow.contains(&grid)
+            || fx.packed_heaps.contains(&grid)
+            || fx.folds.contains_key(&grid)
+        {
+            return None;
+        }
+        let TyKind::List(row) = self.kind(ty) else {
+            return None;
+        };
+        let TyKind::List(cell) = self.kind(row) else {
+            return None;
+        };
+        // Only ordinary managed locals of the standalone main frame reach here.
+        if self.kind(cell) != TyKind::Int {
+            return None;
+        }
+        fx.stencil_attempts -= 1;
+        let rule = stencil::prove_binary(&self.t, self.fns, *function, args, ty)?;
+        if !matches!(rule.matrix, stencil::Matrix::Local(l) if l == grid) {
+            return None;
+        }
+        let gk = self.key(ty);
+        let index = self.byte_stencils.iter().position(|(k, excludes, post)| {
+            *k == gk && *excludes == rule.excludes_center && *post == rule.scalar
+        });
+        let idx = if let Some(idx) = index {
+            idx
+        } else {
+            let idx = self.byte_stencils.len();
+            if idx == 4 {
+                return None;
+            }
+            let rk = self.key(row);
+            self.helpers += &stencil::byte_helper(
+                &rule,
+                &idx.to_string(),
+                &self.cty(ty),
+                &self.cty(row),
+                &gk,
+                &rk,
+            );
+            self.byte_stencils
+                .push((gk, rule.excludes_center, rule.scalar.clone()));
+            idx
+        };
+        let repeat = RepeatedStencil {
+            grid,
+            function: *function,
+            args,
+            ty,
+            rule,
+        };
+        Some((repeat, format!("byte_stencil_{idx}")))
+    }
+
     fn emit_stencil(
         &mut self,
         fx: &mut Fx<'a>,
@@ -5543,7 +6166,25 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             stencil::Matrix::Global(g) => format!("g{g}"),
             stencil::Matrix::Local(g) => fx.lv(g),
         };
-        fx.line(&format!("if (stencil_ok_{fid}({g}, &{h}, &{w})) {{"));
+        let cached = fx.first_stencil.as_ref().and_then(|probe| {
+            (probe.repeat.function == fid && std::ptr::eq(probe.repeat.args, args))
+                .then(|| (probe.verdict.clone(), probe.h.clone(), probe.w.clone()))
+        });
+        if let Some((verdict, checked_h, checked_w)) = cached {
+            let ready = fx.tmp_plain("bool".into());
+            fx.line(&format!("if ({verdict} >= 0) {{"));
+            fx.indent += 1;
+            fx.line(&format!(
+                "{h} = {checked_h}; {w} = {checked_w}; {ready} = {verdict} != 0; {verdict} = -1;"
+            ));
+            fx.indent -= 1;
+            fx.line(&format!(
+                "}} else {ready} = stencil_ok_{fid}({g}, &{h}, &{w});"
+            ));
+            fx.line(&format!("if ({ready}) {{"));
+        } else {
+            fx.line(&format!("if (stencil_ok_{fid}({g}, &{h}, &{w})) {{"));
+        }
         fx.indent += 1;
         fx.line(&format!("{} = stencil_run_{fid}({g}, {h}, {w});", out.c));
         fx.indent -= 1;
@@ -5570,15 +6211,48 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         line: usize,
     ) -> Val {
         use Builtin as B;
+        if let Some(p) = fx.score_map {
+            if let (B::MapF(fid), [items, callback]) = (b, args) {
+                if fid == p.callback
+                    && matches!(&items.kind, TExprKind::Builtin(Builtin::Items, a)
+                        if matches!(a.as_slice(),[source] if std::ptr::eq(source,p.source)))
+                {
+                    return self.emit_score_projection(fx, p, callback, ty);
+                }
+            }
+        }
+        if let (Some(param), B::Len | B::Sum, [x]) = (fx.score_param, b, args) {
+            if score_fold::item_field(x, param, 1) {
+                let row = format!("{}.f1", fx.lv(param));
+                if b == B::Len {
+                    return Val::b(format!("{row}->f0"));
+                }
+                // The stock sum evaluates now, at this span, before another throwing operand.
+                let n = fx.tmp_plain("int64_t".into());
+                fx.line(&format!("{n} = score_sum({row}, {line});"));
+                return Val::b(n);
+            }
+        }
         if let B::MapF(fid) = b {
             if !fx.stencil_fallback {
-                if let Some(plan) = stencil::prove(&self.t, self.fns, fid, args, ty) {
+                let prepared = fx.first_stencil.as_ref().and_then(|probe| {
+                    (probe.repeat.function == fid && std::ptr::eq(probe.repeat.args, args))
+                        .then(|| probe.repeat.rule.clone())
+                });
+                if let Some(plan) =
+                    prepared.or_else(|| stencil::prove(&self.t, self.fns, fid, args, ty))
+                {
                     return self.emit_stencil(fx, fid, args, ty, line, &plan);
                 }
             }
         }
         if let Some(v) = self.char_builtin(fx, b, args, line) {
             return v;
+        }
+        if let (B::Len, [s]) = (b, args) {
+            if let Some(c) = fx.unicode_source(s) {
+                return Val::b(format!("{}.chars", c.view));
+            }
         }
         // `len(l)` and `l.sum` of a list that was folded instead of built (see `folds.rs`).
         if let (
@@ -5601,6 +6275,45 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                     None => v.sum.clone(),
                 });
             }
+        }
+        if b == B::Print
+            && fx
+                .finite_map
+                .as_ref()
+                .is_some_and(|p| p.args == args.as_ptr() as usize)
+        {
+            let plan = fx.finite_map.take().expect("matched the print site");
+            let row = fx.lv(plan.row);
+            let cache = &plan.cache;
+            let builds = &plan.build_call;
+            // The loop variable owns the unchanged row for the duration of this statement.
+            // No callback or other user code runs on the byte path after its table is proved.
+            fx.line(&format!(
+                "if ({row} && {row}->len != 0 && {row}->ascii == 1 && {cache}.state != 2) {{"
+            ));
+            fx.indent += 1;
+            fx.line(&format!(
+                "if ({cache}.state == 0) {cache}.state = {builds} ? 1 : 2;"
+            ));
+            fx.indent -= 1;
+            fx.line("}");
+            fx.line(&format!(
+                "if ({row} && {row}->len != 0 && {row}->ascii == 1 && {cache}.state == 1) {{"
+            ));
+            fx.indent += 1;
+            fx.line(&format!(
+                "finite_ascii_map_write({row}->data, {row}->len, {cache}.table);"
+            ));
+            fx.line("rt_putc('\\n');");
+            fx.indent -= 1;
+            fx.line("} else {");
+            fx.indent += 1;
+            let stock = self.builtin(fx, b, args, ty, line);
+            debug_assert!(stock.c.is_empty());
+            fx.indent -= 1;
+            fx.line("}");
+            fx.finite_map = Some(plan);
+            return Val::b("");
         }
         // `print(xs.join(sep))` of strings or ints: the pieces go straight to the output. Only
         // as the sole argument: with others, nothing may be printed before all are evaluated.
@@ -6246,7 +6959,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 Some(c) => owned!(format!("pieces_byte_{rk}({}, {c})", a[0])),
                 None => owned!(format!("pieces_sep_{rk}({}, {}, {line})", a[0], a[1])),
             },
-            B::Lines => owned!(format!("pieces_line_{rk}({})", a[0])),
+            B::Lines => self.emit_owned_lines(fx, ty, &a[0]),
             B::Words => owned!(format!("pieces_word_{rk}({})", a[0])),
             B::Chars => owned!(format!("pieces_char_{rk}({})", a[0])),
             B::Trim => owned!(format!("str_trim({})", a[0])),
@@ -6335,6 +7048,17 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         line: usize,
     ) -> Val {
         use Builtin as B;
+        if let (Some(p), B::Push) = (fx.score_map, b) {
+            if let Some((_, key, value)) = score_fold::append(&self.t, place, args, p.local) {
+                let map = fx.lv(p.local);
+                let k = self.key(self.score_types.expect("private score map").map);
+                // Both operands are leaf reads. The normal slot retains the key after lookup.
+                let key = self.expr(fx, key).c;
+                let v = self.expr(fx, value).c;
+                fx.line(&format!("score_append(slot_{k}(&{map}, {key}), {v});"));
+                return Val::b("");
+            }
+        }
         if let TPlaceKind::Local(l) = place.kind {
             if fx.packed_heaps.contains(&l) {
                 let k = self.key(place.ty);
@@ -6404,6 +7128,16 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
 }
 
 impl Fx<'_> {
+    fn unicode_source(&self, e: &TExpr) -> Option<&UnicodeWalk<'_>> {
+        let c = self.unicode_walk.as_ref()?;
+        matches!(e.kind, TExprKind::Local(l) if l == c.plan.root).then_some(c)
+    }
+
+    fn unicode_slot(&self, base: &TExpr, idx: &TExpr) -> Option<(String, usize)> {
+        let c = self.unicode_source(base)?;
+        Some((c.view.clone(), c.plan.slot(idx)?))
+    }
+
     fn filtered_equality(&self, e: &TExpr) -> Option<Val> {
         self.filtered_equality
             .iter()
