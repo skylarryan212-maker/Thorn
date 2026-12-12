@@ -80,8 +80,47 @@ static bool expired(int64_t deadline) {
     int64_t now = th_host_steady_ms();
     return now < 0 || now >= deadline;
 }
+
+/* SIGTERM/SIGINT are scoped to one POSIX serving call. The signal handler
+   touches only a lock-free atomic; normal code does all I/O and cleanup. */
+#ifndef _WIN32
+#include <signal.h>
+_Static_assert(ATOMIC_INT_LOCK_FREE == 2, "service requires lock-free int signals");
+static atomic_int signals;
+typedef struct { struct sigaction term, interrupt; } Signals;
+static void request_stop(int sig) {
+    (void)sig;
+    int zero = 0;
+    if (!atomic_compare_exchange_strong(&signals, &zero, 1)) atomic_store(&signals, 2);
+}
+static bool install_signals(Signals *old) {
+    struct sigaction action = {0};
+    action.sa_handler = request_stop;
+    sigemptyset(&action.sa_mask);
+    atomic_store(&signals, 0);
+    if (sigaction(SIGTERM, &action, &old->term)) return false;
+    if (!sigaction(SIGINT, &action, &old->interrupt)) return true;
+    sigaction(SIGTERM, &old->term, NULL);
+    return false;
+}
+static void restore_signals(Signals *old) {
+    sigaction(SIGINT, &old->interrupt, NULL);
+    sigaction(SIGTERM, &old->term, NULL);
+}
+static int stop_level(void) { return atomic_load(&signals); }
+#else
+/* Windows service control is explicit: a finite limit or a handler
+   requesting drain/cancel. Never take over the application's console. */
+typedef int Signals;
+static bool install_signals(Signals *old) { (void)old; return true; }
+static void restore_signals(Signals *old) { (void)old; }
+static int stop_level(void) { return 0; }
+#endif
+static bool draining(Group *g) {
+    return atomic_load(&g->drain) || (g->server && stop_level() >= 1);
+}
 static bool stopping(Group *g) {
-    return atomic_load(&g->cancel);
+    return atomic_load(&g->cancel) || (g->server && stop_level() >= 2);
 }
 bool th_task_cancelled(void) {
     return current && (stopping(current->group) || expired(current->deadline));
@@ -145,6 +184,7 @@ static Outcome process_map(Group *g, Item item) {
     return EXPIRED;
 }
 
+static Outcome process_http(Group *g, Item item);
 static WORKER work(void *arg) {
     current = arg;
     Group *g = current->group;
@@ -160,7 +200,7 @@ static WORKER work(void *arg) {
         unlock(&g->mutex);
 
         current->deadline = item.deadline;
-        Outcome outcome = process_map(g, item);
+        Outcome outcome = g->server ? process_http(g, item) : process_map(g, item);
 
         lock(&g->mutex);
         g->outcomes[outcome]++;
@@ -244,7 +284,7 @@ static bool submit(Group *g, Item item) {
     lock(&g->mutex);
     while (!g->server && g->count == g->cap && !stopping(g))
         wait_for(&g->space, &g->mutex);
-    bool accept = g->count < g->cap && !stopping(g) && !atomic_load(&g->drain);
+    bool accept = g->count < g->cap && !stopping(g) && !draining(g);
     if (accept) {
         g->queue[(g->head + g->count) % g->cap] = item;
         if (++g->count > g->peak_queue) g->peak_queue = g->count;
@@ -272,3 +312,151 @@ ThornResult th_task_map(const ThornView *in, int64_t n, int64_t workers,
     return g.cause.data ? g.cause : problem("task scope cancelled");
 }
 
+
+/* The owner accepts only on the existing IPv4 loopback listener. Workers
+   exclusively own their socket from dequeue until close. All task I/O is
+   nonblocking, including the overload response in the accepting thread. */
+#ifdef _WIN32
+static bool nonblocking(Socket s) {
+    u_long mode = 1;
+    return ioctlsocket(s, FIONBIO, &mode) == 0;
+}
+static bool transient(void) {
+    int e = WSAGetLastError();
+    return e == WSAEWOULDBLOCK || e == WSAEINTR;
+}
+static int ready(Socket s, bool write_side) {
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET(s, &set);
+    struct timeval t = {0, 25000};
+    int r = select(0, write_side ? NULL : &set, write_side ? &set : NULL, NULL, &t);
+    return r < 0 && transient() ? 0 : r;
+}
+#else
+static bool nonblocking(Socket s) {
+    int flags = fcntl(s, F_GETFL, 0);
+    return flags >= 0 && fcntl(s, F_SETFL, flags | O_NONBLOCK) == 0;
+}
+static bool transient(void) {
+    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+}
+static int ready(Socket s, bool write_side) {
+    struct pollfd p = {s, write_side ? POLLOUT : POLLIN, 0};
+    int r = poll(&p, 1, 25);
+    return r < 0 && transient() ? 0 : r;
+}
+#endif
+
+static bool task_io_ready(Socket s, bool write_side) {
+    if (!current) return true; /* original synchronous path */
+    while (!th_task_cancelled()) {
+        int r = ready(s, write_side);
+        if (r) return r > 0 && !th_task_cancelled();
+    }
+    return false;
+}
+
+/* Short, best-effort replies. Never wait for another client before
+   shedding work, and never send another status after a partial write. */
+static void reject(Socket s, int status) {
+    const char *reason = status == 400 ? "400 Bad Request" :
+                         status == 500 ? "500 Internal Server Error" :
+                         status == 504 ? "504 Gateway Timeout" :
+                                         "503 Service Unavailable";
+    char reply[144];
+    int n = snprintf(reply, sizeof reply,
+        "HTTP/1.0 %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", reason);
+    if (n > 0 && (size_t)n < sizeof reply)
+        (void)send(s, reply, n, TH_MSG);
+}
+
+static Outcome process_http(Group *g, Item item) {
+    Socket s = item.socket;
+    ThornResult request = {0}, reply = {0};
+    if (!th_task_cancelled()) request = receive_http(s, true);
+    if (request.ok && !th_task_cancelled())
+        reply = g->run(g->context, (ThornView){request.data, request.len});
+    Outcome outcome;
+    if (stopping(g)) {
+        reject(s, 503);
+        outcome = CANCELLED;
+    } else if (expired(item.deadline)) {
+        reject(s, 504);
+        outcome = EXPIRED;
+    } else if (!request.ok || (!reply.ok && !reply.release && reply.data &&
+                               !strcmp(reply.data, "invalid UTF-8"))) {
+        reject(s, 400);
+        outcome = INVALID;
+    } else if (!reply.ok) {
+        reject(s, 500);
+        outcome = FAILED;
+    } else if (send_all(s, (ThornView){reply.data, reply.len})) {
+        outcome = FINISHED;
+    } else {
+        outcome = stopping(g) ? CANCELLED : expired(item.deadline) ? EXPIRED : FAILED;
+    }
+    drop_text(reply);
+    drop_text(request);
+    th_close(s);
+    return outcome;
+}
+
+ThornResult th_task_serve(int64_t limit, int64_t workers, int64_t queue,
+                          int64_t ms, ThornJob job, const void *ctx) {
+    if (listener == BAD || peer != BAD) return problem("serve requires an idle HTTP listener");
+    Group g = {.server=true, .run=job, .context=ctx};
+    const char *err = NULL;
+    if (limit < 0) err = "HTTP connection limit must be nonnegative";
+    else if (ms < 1 || ms > 86400000) err = "HTTP timeout must be between 1 and 86400000 ms";
+    else if (!nonblocking(listener)) err = "cannot configure HTTP listener";
+    else err = start_group(&g, workers, queue, ms);
+    if (err) {
+        th_host_stop();
+        return problem(err);
+    }
+    Signals old;
+    if (!install_signals(&old)) {
+        th_host_stop();
+        finish_group(&g);
+        return problem("cannot install HTTP stop handlers");
+    }
+    int64_t accepted = 0, rejected = 0;
+    while (accepted < (limit ? limit : INT64_MAX) && !stopping(&g) && !draining(&g)) {
+        int r = ready(listener, false);
+        if (r < 0) { err = "cannot wait for HTTP connections"; break; }
+        if (!r || stopping(&g) || draining(&g)) continue;
+        Socket s = accept(listener, NULL, NULL);
+        if (s == BAD) {
+            if (transient()) continue;
+            err = "HTTP accept failed";
+            break;
+        }
+        int64_t end = after_ms(ms);
+        if (end < 0 || !set_options(s) || !nonblocking(s)) {
+            th_close(s);
+            err = "cannot configure HTTP request deadline";
+            break;
+        }
+        accepted++;
+        if (!submit(&g, (Item){accepted, end, s})) {
+            reject(s, 503);
+            th_close(s);
+            rejected++;
+        }
+    }
+    th_host_stop();
+    finish_group(&g);
+    restore_signals(&old);
+    if (err) return problem(err);
+    char summary[512];
+    int n = snprintf(summary, sizeof summary,
+        "accepted=%lld rejected=%lld completed=%lld expired=%lld cancelled=%lld "
+        "invalid=%lld failed=%lld peak_active=%d peak_queue=%d",
+        (long long)accepted, (long long)rejected, (long long)g.outcomes[FINISHED],
+        (long long)g.outcomes[EXPIRED], (long long)g.outcomes[CANCELLED],
+        (long long)g.outcomes[INVALID], (long long)g.outcomes[FAILED],
+        g.peak_active, g.peak_queue);
+    if (n < 0 || (size_t)n >= sizeof summary) return problem("cannot report service counters");
+    return th_task_copy(true, (ThornView){summary, (size_t)n});
+}
