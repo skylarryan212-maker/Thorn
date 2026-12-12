@@ -1,0 +1,15 @@
+lower(&xs)=
+ xs[0]="new"
+ 0
+upper(&xs)=
+ xs.push("last")
+ 5
+sep(&xs)=
+ xs[0]="other"
+ ""
+xs=["first","second"]
+a=xs[lower(&xs):upper(&xs)].join("")
+if a!="firstsecond"||xs.join("")!="newsecondlast":panic("slice snapshot")
+b=xs.join(sep(&xs))
+if b!="newsecondlast"||xs.join("")!="othersecondlast":panic("separator order")
+print("ok")

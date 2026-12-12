@@ -1,0 +1,17 @@
+# Held source, checked order, bounded header and projection snapshots.
+source="3  1.25 20  2.5 -7   -3.75 +42"
+w=source.split
+n=int(w[0])
+source="not the source"
+xs=range(n).map{float(w[1+2*_])}
+ys=range(n).map{int(w[_*2+2])}
+print(n,xs,ys,w[0],source)
+xs[0]=10.0
+print(ys[0],w[1])
+a="7 8 9".split
+x=range(0).map{int(a[_])}
+y=range(-1).map{float(a[_])}
+print(x,y,a[2])
+b="001 2 -3 4".split
+z=range(4).map{int(b[_])}
+print(z)

@@ -1,0 +1,10 @@
+# Signed floor, scalar tail, shared destination on the first pass.
+n=int(stdin)
+a=[0]*n;b=[0]*n
+for i in range(n):a[i]=(i*37)%101
+a[0]=-19
+frozen=b
+for t in range(7):
+ for i in range(1,n-1):b[i]=(a[i+1]-a[i-1])//2
+ a,b=b,a
+print(a.sum,b.sum,frozen.sum,a[1],a[n-2])

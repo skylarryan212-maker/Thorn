@@ -1,0 +1,26 @@
+# Both orientations, negative indices, short circuit, break, emitted fallback.
+matches(s,p,j)=
+ count=0
+ for ch in s:
+  if ch==p[j]:
+   count+=1
+   continue
+  if p[j]!=ch:count-=2
+ count
+print(matches("abba","az",-2),matches("eéé🚗","abé",-1),matches("","",0))
+p="x"
+n=0
+for ch in "aaaaaa":
+ p="a"
+ if ch==p[0]:n+=1
+print(n)
+p="ab"
+n=0
+for ch in "abc":
+ if n==2||ch==p[n]:n+=1
+print(n)
+i=0
+for ch in "aaaaab":
+ if ch==p[1]:break
+ i+=1
+print(i)

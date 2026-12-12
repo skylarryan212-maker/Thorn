@@ -484,6 +484,13 @@ static inline int64_t rt_abs(int64_t a, int line) { return a < 0 ? rt_neg(a, lin
 /* `//` and `%` divide by the same d (b, or 1 for b == -1, where `//` negates instead, so that
    INT64_MIN % -1 cannot trap): `n%b` and a later `n//b` can then share one division. */
 static inline int64_t rt_floordiv(int64_t a, int64_t b, int line) {
+#if ((-1 >> 1) == -1)
+    /* With an arithmetic signed shift, dropping k low bits rounds toward
+       negative infinity, exactly matching floor division by positive 2^k.
+       Here 0 <= k <= 62 and ctz is never called with zero. */
+    if (__builtin_constant_p(b) && b > 0 && ((uint64_t)b & ((uint64_t)b - 1)) == 0)
+        return a >> __builtin_ctzll((unsigned long long)b);
+#endif
     if (RT_UNLIKELY(b == 0)) rt_panic(line, "division by zero");
     if (RT_UNLIKELY(a == INT64_MIN && b == -1)) rt_panic(line, "integer overflow in //");
     int64_t d = b + 2 * (int64_t)(b == -1); /* 1 for b == -1, else b; no branch, so GCC sees one value */
@@ -493,11 +500,56 @@ static inline int64_t rt_floordiv(int64_t a, int64_t b, int line) {
     return q;
 }
 static inline int64_t rt_mod(int64_t a, int64_t b, int line) {
+    /* Low bits are the nonnegative remainder even for a negative dividend. */
+    if (__builtin_constant_p(b) && b > 0 && ((uint64_t)b & ((uint64_t)b - 1)) == 0)
+        return (int64_t)((uint64_t)a & ((uint64_t)b - 1));
     if (RT_UNLIKELY(b == 0)) rt_panic(line, "modulo by zero");
     int64_t d = b + 2 * (int64_t)(b == -1); /* 1 for b == -1, else b; no branch, so GCC sees one value */
     int64_t r = a % d;
     if (r != 0 && ((r < 0) != (b < 0))) r += b;
     return r;
+}
+/* An immutable, reused divisor. Never trap when preparing an unentered
+   loop: division by zero must fail only at the original operation. */
+static inline uint64_t rt_mod_magnitude(int64_t x) {
+    return x < 0 ? UINT64_C(0) - (uint64_t)x : (uint64_t)x;
+}
+
+static inline uint64_t rt_mod_inverse(int64_t m) {
+#if defined(__SIZEOF_INT128__)
+    return m != 0 ? UINT64_MAX / rt_mod_magnitude(m) : 0;
+#else
+    (void)m;
+    return 0;
+#endif
+}
+
+#if defined(__SIZEOF_INT128__)
+static inline uint64_t rt_mod_reduce(uint64_t a, uint64_t m, uint64_t inv) {
+    /* inv = floor((2^64 - 1) / m). Since a <= 2^63 and
+       0 < 2^64/m - inv <= 1, q is exact or one low.
+       q*m <= a; the residual lies in [0, 2*m) before correction. */
+    uint64_t q = (uint64_t)(((__uint128_t)a * inv) >> 64);
+    uint64_t r = a - q * m;
+    return r < m ? r : r - m;
+}
+#endif
+
+static inline int64_t rt_mod_repeated(int64_t a, int64_t m, uint64_t inv, int line) {
+#if defined(__SIZEOF_INT128__)
+    if (RT_LIKELY(a >= 0 && m > 0))
+        return (int64_t)rt_mod_reduce((uint64_t)a, (uint64_t)m, inv);
+    if (RT_UNLIKELY(!m)) rt_panic(line, "modulo by zero");
+    uint64_t d = rt_mod_magnitude(m);
+    uint64_t r = rt_mod_reduce(rt_mod_magnitude(a), d, inv);
+    /* For unlike signs complement nonzero residues. Always r < d
+       even when m is INT64_MIN, so both conversions below fit. */
+    if (r && ((a < 0) != (m < 0))) r = d - r;
+    return m < 0 ? -(int64_t)r : (int64_t)r;
+#else
+    (void)inv;
+    return rt_mod(a, m, line);
+#endif
 }
 #ifdef THORN_RT_DECL
 RT_FN int64_t rt_pow(int64_t base, int64_t exp, int line);
@@ -587,10 +639,97 @@ static inline int64_t rt_index(int64_t i, int64_t n, int line) {
     return j;
 }
 
+/* An unaliased int stack: keep length and capacity local. The slow
+   growth call takes no address of these fields, so they can stay in
+   registers between stack operations. */
+typedef struct {
+    int64_t *data;
+    int64_t len, cap;
+} RtIntStack;
+
+#ifdef THORN_RT_DECL
+RT_FN int64_t *rt_stack_more(int64_t *data, int64_t cap);
+#else
+RT_FN __attribute__((noinline)) int64_t *rt_stack_more(int64_t *data, int64_t cap) {
+    return rt_table_realloc(data, rt_array_bytes(0, (uint64_t)cap, sizeof(int64_t)));
+}
+#endif
+
+static inline void rt_stack_clear(RtIntStack *s) {
+    if (s->data) rt_table_free(s->data);
+    *s = (RtIntStack){0};
+}
+
+static inline void rt_stack_push(RtIntStack *s, int64_t v) {
+    if (RT_UNLIKELY(s->len == s->cap)) {
+        int64_t cap = rt_grow(s->cap, rt_len_add(s->len, 1));
+        s->data = rt_stack_more(s->data, cap);
+        s->cap = cap;
+    }
+    s->data[s->len++] = v;
+}
+
+static inline int64_t rt_stack_pop(RtIntStack *s, int line) {
+    if (RT_UNLIKELY(!s->len)) rt_panic(line, "pop from an empty list");
+    return s->data[--s->len];
+}
+
+static inline int64_t *rt_stack_at(RtIntStack *s, int64_t i, int line) {
+    int64_t j = rt_index(i, s->len, line);
+    return &s->data[j];
+}
+
+static inline int64_t rt_stack_get(RtIntStack *s, int64_t i, int line) {
+    return *rt_stack_at(s, i, line);
+}
+
+/* Width of a signed range as an unsigned delta. Avoid signed overflow,
+   even for the full integer domain. Zero never reaches clz. */
+static inline unsigned rt_key_width(int64_t low, int64_t high) {
+    uint64_t span = (uint64_t)high - (uint64_t)low;
+    return span ? 64U - (unsigned)__builtin_clzll(span) : 0;
+}
+
+/* Stable byte passes on native numeric keys. The caller lends its
+   unaliased result's storage as scratch. Copy via character pointers;
+   there are no alignment, byte-order or type-punning assumptions. */
+#ifdef THORN_RT_DECL
+RT_FN void rt_sort_keys(uint64_t *keys, unsigned char *scratch, size_t n, unsigned bits);
+#else
+RT_FN void rt_sort_keys(uint64_t *keys, unsigned char *scratch, size_t n, unsigned bits) {
+    unsigned char *src = (unsigned char *)keys, *dst = scratch;
+    for (unsigned shift = 0; shift < bits; shift += 8) {
+        size_t pos[256] = {0};
+        uint64_t k;
+        for (size_t i = 0; i < n; i++) {
+            memcpy(&k, src + sizeof k * i, sizeof k);
+            ++pos[(k >> shift) & 255U];
+        }
+        memcpy(&k, src, sizeof k);
+        if (pos[(k >> shift) & 255U] == n) continue;
+        size_t off = 0;
+        for (unsigned j = 0; j < 256; j++) {
+            size_t count = pos[j];
+            pos[j] = off;
+            off += count;
+        }
+        for (size_t i = 0; i < n; i++) {
+            memcpy(&k, src + sizeof k * i, sizeof k);
+            size_t out = pos[(k >> shift) & 255U]++;
+            memcpy(dst + sizeof k * out, &k, sizeof k);
+        }
+        unsigned char *swap = src;
+        src = dst;
+        dst = swap;
+    }
+    if (src != (unsigned char *)keys) memcpy(keys, src, n * sizeof(*keys));
+}
+#endif
+
 /* A narrow list: 32-bit values until one does not fit, then 64-bit. Only the function that owns
    it sees it, through these functions, so no other code depends on the representation. */
 typedef struct {
-    int64_t len;
+    int64_t len, cap;
     void *data;
     bool wide;
 } RtNarrow;
@@ -614,7 +753,7 @@ RT_FN void rt_narrow_new(RtNarrow *l, int64_t c, int64_t n) {
     }
     rt_table_free(l->data);
     l->data = d;
-    l->len = n;
+    l->len = l->cap = n;
     l->wide = wide;
 }
 #endif
@@ -622,7 +761,7 @@ RT_FN void rt_narrow_new(RtNarrow *l, int64_t c, int64_t n) {
 static inline void rt_narrow_free(RtNarrow *l) {
     rt_table_free(l->data);
     l->data = NULL;
-    l->len = 0;
+    l->len = l->cap = 0;
 }
 
 /* Every value to 64 bits, in place from the end: element j moves from bytes [4j, 4j+4) to
@@ -641,9 +780,41 @@ RT_COLD RT_FN void rt_narrow_widen(RtNarrow *l) {
         memcpy(d + 8 * j, &w, 8);
     }
     l->data = d;
+    l->cap = n;
     l->wide = true;
 }
 #endif
+
+/* Growth may follow widening, which discards any spare capacity. */
+static inline void rt_narrow_reserve(RtNarrow *l, int64_t need) {
+    if (RT_UNLIKELY(need > l->cap)) {
+        const size_t width = l->wide ? sizeof(int64_t) : sizeof(int32_t);
+        const int64_t cap = rt_grow(l->cap, need);
+        l->data = rt_table_realloc(l->data, rt_array_bytes(0, (uint64_t)cap, width));
+        l->cap = cap;
+    }
+}
+
+/* The argument was evaluated before entering, including a possible read
+   from the old data. No derived pointer survives a grow or widen. */
+static inline void rt_narrow_push(RtNarrow *l, int64_t v) {
+    const int64_t len = l->len;
+    const int64_t need = rt_len_add(len, 1);
+    if (RT_UNLIKELY(!l->wide && !rt_fits_i32(v))) rt_narrow_widen(l);
+    rt_narrow_reserve(l, need);
+    if (l->wide) ((int64_t *)l->data)[len] = v;
+    else ((int32_t *)l->data)[len] = (int32_t)v;
+    l->len = need;
+}
+
+static inline void rt_narrow_extend_zero(RtNarrow *l, int64_t count) {
+    const int64_t len = l->len;
+    const int64_t need = rt_len_add(len, count);
+    const size_t width = l->wide ? sizeof(int64_t) : sizeof(int32_t);
+    rt_narrow_reserve(l, need);
+    memset((char *)l->data + (size_t)len * width, 0, (size_t)count * width);
+    l->len = need;
+}
 
 static inline int64_t rt_narrow_get(const RtNarrow *l, int64_t i, int line) {
     int64_t j = rt_index(i, l->len, line);
@@ -913,6 +1084,37 @@ static __attribute__((noinline)) void sb_add(Str *sb, const char *p, int64_t n) 
 static inline void sb_addc(Str *sb, char c) { sb_add(sb, &c, 1); }
 static inline void sb_adds(Str *sb, const char *z) { sb_add(sb, z, (int64_t)strlen(z)); }
 static inline void sb_addstr(Str *sb, Str s) { sb_add(sb, str_ptr(s), str_bytes(s)); }
+
+/* Only for a held contiguous span of existing strings joined without a
+   separator. There is no user callback to move or evaluate twice. */
+#ifdef THORN_RT_DECL
+RT_FN Str rt_join_text(Str const *parts, int64_t n);
+#else
+RT_FN Str rt_join_text(Str const *parts, int64_t n) {
+#ifdef THORN_NO_DIRECT_JOIN
+    Str out = NULL;
+    for (int64_t i = 0; i < n; ++i) sb_addstr(&out, parts[i]);
+    return out;
+#else
+    int64_t total = 0;
+    for (int64_t i = 0; i < n; ++i)
+        total = rt_len_add(total, str_bytes(parts[i]));
+    if (!total) return NULL;
+    Str out = str_alloc(total);
+    int64_t offset = 0;
+    for (int64_t i = 0; i < n; ++i) {
+        Str piece = parts[i];
+        int64_t len = str_bytes(piece);
+        if (len == 1) out->data[offset] = piece->data[0];
+        else if (len) rt_copy(out->data + offset, piece->data, len);
+        offset += len; /* the checked total bounds every partial sum */
+    }
+    out->len = total;
+    out->data[total] = 0;
+    return out;
+#endif
+}
+#endif
 
 /* Failures that bad data can cause (a malformed number, a missing file, an index or key that is
    not there) stop the program with a runtime error, or, under `?` and `??`, become an error value.
@@ -1696,6 +1898,47 @@ static inline bool str_next_line(Str s, int64_t *pos, Str *out) {
     return true;
 }
 
+/* For a list seen only through fixed header entries and sliced row loops.
+   The caller owns the whole source. Read into a reusable buffer only when
+   the previous row has no remaining observer. CR and LF match str_next_line. */
+static inline int64_t rt_line_end(Str s, int64_t pos, int64_t n) {
+    const char *p = str_ptr(s);
+    const char *nl = memchr(p + pos, '\n', (size_t)(n - pos));
+    return nl ? nl - p : n;
+}
+static inline bool rt_line_into(Str s, int64_t *pos, Str *out) {
+    int64_t n = str_bytes(s), i = *pos;
+    if (i >= n) return false;
+    int64_t j = rt_line_end(s, i, n);
+    int64_t e = (j > i && s->data[j - 1] == '\r') ? j - 1 : j;
+    rt_piece_into(out, s, i, e - i);
+    *pos = j < n ? j + 1 : n;
+    return true;
+}
+static inline void rt_line_window(Str s, bool has_lo, int64_t lo, bool has_hi, int64_t hi,
+                                  int64_t *pos, int64_t *left) {
+    int64_t n = str_bytes(s), rows = INT64_MAX, i = 0, a, b;
+    /* Positive bounds only require a scan to the start and a stop at EOF.
+       Negative indices are relative to the true number of rows. */
+    if ((has_lo && lo < 0) || (has_hi && hi < 0)) {
+        rows = 0;
+        while (i < n) {
+            int64_t j = rt_line_end(s, i, n);
+            i = j < n ? j + 1 : n;
+            ++rows;
+        }
+        i = 0;
+    }
+    slice_bounds(rows, has_lo, lo, has_hi, hi, &a, &b);
+    *left = b - a;
+    while (i < n && a > 0 && *left > 0) {
+        int64_t j = rt_line_end(s, i, n);
+        i = j < n ? j + 1 : n;
+        --a;
+    }
+    *pos = i;
+}
+
 static inline bool str_next_word(Str s, int64_t *pos, Str *out) {
     int64_t n = str_bytes(s), i = *pos;
     const char *p = str_ptr(s);
@@ -1720,6 +1963,37 @@ static inline bool str_next_char(Str s, int64_t *pos, Str *out) {
     *pos = i + w;
     return true;
 }
+
+/* Refill a span of old string slots. The caller has already retained src and
+   detached any shared list. A nonnegative position means that another field
+   remains and the caller must grow the list. No callback can see a partial row. */
+#ifdef THORN_RT_DECL
+RT_FN int64_t rt_refill_span(Str src, int delim, int64_t *pos, Str *items,
+                            int64_t start, int64_t old_len, int64_t cap);
+#else
+RT_FN int64_t rt_refill_span(Str src, int delim, int64_t *pos, Str *items,
+                            int64_t start, int64_t old_len, int64_t cap) {
+    for (int64_t i = start; i < cap; ++i) {
+        Str *slot = &items[i];
+        if (i >= old_len) {
+            *slot = NULL;
+        } else if (*slot && (*slot)->cap > 4096) {
+            /* Don't pin an unusually large backing buffer to a tiny field. */
+            release_str(*slot);
+            *slot = NULL;
+        }
+        bool found = delim < 0 ? str_next_ws_into(src, pos, slot)
+                               : str_next_byte_into(src, (char)delim, pos, slot);
+        if (!found) {
+            while (old_len > i) release_str(items[--old_len]);
+            *pos = -1;
+            return i;
+        }
+    }
+    if (delim < 0 && !str_more_ws(src, *pos)) *pos = -1;
+    return cap;
+}
+#endif
 
 #ifdef THORN_RT_DECL
 RT_FN RtStrs str_split_ws(Str s);
@@ -1780,6 +2054,27 @@ static int64_t rt_ord(Str s, int line) {
     int64_t cp = p[0] & (0x7F >> w);
     for (int64_t i = 1; i < w && i < s->len; i++) cp = (cp << 6) | (p[i] & 0x3F);
     return cp;
+}
+
+/* A character span supplied by a held string iteration. Do not
+   inspect unvisited code points. Decode a single valid UTF-8 unit
+   directly, and retain ord()'s handling of any other byte sequence. */
+static inline int64_t rt_ord_point(const char *p, int64_t n, int line) {
+    const unsigned char *u = (const unsigned char *)p;
+    if (RT_LIKELY(u[0] < 0x80)) return u[0];
+    if (u[0] >= 0xC0 && utf8_width(u[0]) == n) {
+        int64_t cp = u[0] & (0x7F >> n);
+        int64_t j;
+        for (j = 1; j < n; ++j) {
+            if ((u[j] & 0xC0) != 0x80) break;
+            cp = (cp << 6) | (u[j] & 0x3F);
+        }
+        if (j == n) return cp;
+    }
+    Str piece = n == 1 ? str_char(u[0]) : str_new(p, n);
+    int64_t value = rt_ord(piece, line);
+    release_str(piece);
+    return value;
 }
 
 /* s[i] read only by a comparison, an `in "..."` test, a character test or ord(): an ASCII
@@ -2226,6 +2521,36 @@ RT_COLD RT_FN int64_t rt_parse_int_piece(Str s, const char *p, int64_t n, int li
     return v;
 }
 #endif
+/* Ranges borrow their held source. A bad positive subscript is
+   detected only if evaluated; count is then the exact split length. */
+typedef struct { const char *p; int64_t n; } RtWord;
+typedef struct { int64_t count; RtWord words[4]; } RtWordFields;
+
+static inline void rt_word_fields(Str src, RtWordFields *out, int64_t limit) {
+    const char *p = str_ptr(src);
+    int64_t n = str_bytes(src), i = 0;
+    out->count = 0;
+    while (out->count < limit) {
+        while (i < n && rt_isspace((unsigned char)p[i])) i++;
+        if (i == n) break;
+        int64_t j = rt_ws_end(p, i + 1, n);
+        out->words[out->count++] = (RtWord){p + i, j - i};
+        i = j;
+    }
+}
+
+static inline int64_t rt_word_int(Str src, const RtWordFields *fields, int64_t i, int check, int parse) {
+    RtWord word = fields->words[rt_index(i, fields->count, check)];
+    int64_t value;
+    if (rt_parse_dec_mem(word.p, word.n, &value)) return value;
+    return rt_parse_int_piece(src, word.p, word.n, parse);
+}
+
+static inline bool rt_word_eq(const RtWordFields *fields, int64_t i, int check, Str lit) {
+    RtWord word = fields->words[rt_index(i, fields->count, check)];
+    return word.n == str_bytes(lit) && rt_bytes_eq(word.p, str_ptr(lit), word.n);
+}
+
 /* `s.split.map{int(_)}` without a string per piece: the next piece's value, read in place when it
    is a plain decimal and otherwise as int() reads the piece `split` would have made, so values
    and errors are the same. */
@@ -2569,6 +2894,35 @@ RT_FN bool rt_in_fill(void) {
 }
 #endif
 
+/* The returned word borrows the current block until the next input read. */
+#ifdef THORN_RT_DECL
+RT_FN RtWord rt_next_stream_word(void);
+#else
+static inline bool rt_stdin_word(RtWord *out) {
+    for (;;) {
+        while (rt_in.lo < rt_in.hi && rt_isspace((unsigned char)rt_in.buf[rt_in.lo])) rt_in.lo++;
+        if (rt_in.lo < rt_in.hi) break;
+        if (!rt_in_fill()) return false;
+    }
+    int64_t len = 0; /* bytes of the piece found so far, from lo */
+    for (;;) {
+        int64_t j = rt_ws_end(rt_in.buf, rt_in.lo + len, rt_in.hi);
+        len = j - rt_in.lo;
+        if (j < rt_in.hi || !rt_in_fill()) break;
+    }
+    *out = (RtWord){rt_in.buf + rt_in.lo, len};
+    rt_in.lo += len;
+    return true;
+}
+
+/* Return the span by value. On EOF only its NULL pointer is observed. */
+RT_FN RtWord rt_next_stream_word(void) {
+    RtWord word;
+    if (!rt_stdin_word(&word)) return (RtWord){0};
+    return word;
+}
+#endif
+
 /* The next piece of input, p[0..n), into *out in place of its old value: the old buffer is
    reused when nothing else holds it and it is large enough. */
 #ifdef THORN_RT_DECL
@@ -2619,25 +2973,14 @@ RT_FN bool rt_stdin_next_line(Str *out) {
 }
 
 RT_FN bool rt_stdin_next_ws(Str *out) {
-    for (;;) {
-        while (rt_in.lo < rt_in.hi && rt_isspace((unsigned char)rt_in.buf[rt_in.lo])) rt_in.lo++;
-        if (rt_in.lo < rt_in.hi) break;
-        if (!rt_in_fill()) return false;
-    }
-    int64_t len = 0; /* bytes of the piece found so far, from lo */
-    for (;;) {
-        int64_t j = rt_ws_end(rt_in.buf, rt_in.lo + len, rt_in.hi);
-        len = j - rt_in.lo;
-        if (j < rt_in.hi || !rt_in_fill()) break;
-    }
-    const char *p = rt_in.buf + rt_in.lo;
-    if (len == 1) {
+    RtWord word;
+    if (!rt_stdin_word(&word)) return false;
+    if (word.n == 1) {
         release_str(*out);
-        *out = str_char((unsigned char)p[0]);
+        *out = str_char((unsigned char)word.p[0]);
     } else {
-        rt_in_piece(out, p, len);
+        rt_in_piece(out, word.p, word.n);
     }
-    rt_in.lo += len;
     return true;
 }
 
@@ -2660,6 +3003,27 @@ RT_FN Str rt_read_file_e(Str path, int line, Str *err) {
     return s;
 }
 #endif
+/* A closed input loop needs no owned word in the ordinary decimal case.
+   Fall back to the same parser on the same owned bytes for all other forms;
+   even the scratch slot can reuse capacity across iterations. */
+#ifdef THORN_RT_DECL
+RT_FN int64_t rt_stream_other(RtWord word, Str *scratch, int line);
+#else
+RT_FN int64_t rt_stream_other(RtWord word, Str *scratch, int line) {
+    if (word.n == 1) return rt_parse_int(str_char((unsigned char)word.p[0]), line);
+    rt_in_piece(scratch, word.p, word.n);
+    return rt_parse_int(*scratch, line);
+}
+#endif
+static inline int64_t rt_stream_int(RtWord word, Str *scratch, int line) {
+    int64_t value;
+    if (rt_parse_dec_mem(word.p, word.n, &value)) return value;
+    return rt_stream_other(word, scratch, line);
+}
+static inline bool rt_stream_eq(RtWord word, Str lit) {
+    return word.n == str_bytes(lit) && rt_bytes_eq(word.p, str_ptr(lit), word.n);
+}
+
 static inline Str rt_read_file(Str path, int line) { return rt_read_file_e(path, line, NULL); }
 
 #ifdef THORN_RT_DECL

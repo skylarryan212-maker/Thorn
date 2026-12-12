@@ -1,0 +1,32 @@
+words:[str]=[]
+orig:[str]=[]
+part=""
+keys:{str}=set()
+for i in range(60):
+ row=i==0?"blue green red":i==1?"one two":i==2?"three":i==3?"":i==4?"é 雪 🏁":i==5?"x"*24000+" tail":i==6?"item "*200:"a b"
+ words=row.split
+ if words!=row.split:panic("words")
+ if i==0:orig=words
+ if i==1:
+  part=words[1]
+  keys.add(words[0])
+ if i==2:words[0]="other"
+if orig!=["blue","green","red"]||part!="two"||"one" !in keys:panic("retained word")
+cells=["a|b|c"]
+for i in range(200):
+ row=i==0?cells[0]:i==1?"||":i==2?" |🧭|":i==3?"|":i==4?"a|b||c|":i==5?"x|"*70000:i==6?"x"*64000+"|y":"123|4"
+ cells=row.split("|")
+ if cells!=row.split("|"):panic("delimiter")
+ if i==2:part=cells[1]
+if part!="🧭":panic("retained cell")
+a=["red/green/blue"]
+for n in range(4):
+ a=a[0].split("/")
+ if n==0&&a!=["red","green","blue"]:panic("same source")
+ if n>0&&a!=["red"]:panic("next source")
+b=["a b c"]
+for n in range(4):
+ b=b[0].split
+ if n==0&&b!=["a","b","c"]:panic("same words")
+ if n>0&&b!=["a"]:panic("next words")
+print("ok")

@@ -242,6 +242,47 @@ static void heappush_$K($L *p, $E v);
 static $E heappop_$K($L *p, int line);
 ";
 
+/// Only for natural sorting of plain int pairs and triples. All bounds
+/// are determined before allocation, movement or any modification.
+pub const TUPLE_KEYS: &str = r#"
+static $L key_sort_$K($L a, bool owned) {
+    int64_t n = len_$K(a);
+    if (n < 4096) return owned ? sort_own_$K(a) : sort_$K(a);
+    int64_t prefix = 1;
+    while (prefix < n && cmp_$EK(a->data[prefix-1], a->data[prefix]) <= 0) ++prefix;
+    if (prefix == n) return owned ? a : retain_$K(a);
+
+    $E low = a->data[0], high = low;
+    for (int64_t i = 1; i < n; i++) {
+        $E v = a->data[i];
+$BOUNDS    }
+$WIDTHS    unsigned bits = $TOTAL;
+    /* Each delta fits in int64_t. Every shift is at most 63, and
+       low + decoded_delta is between that column's min and max. */
+    if (bits > 63) return owned ? sort_own_$K(a) : sort_$K(a);
+    uint64_t *keys = (uint64_t *)rt_alloc(rt_array_bytes(0, (uint64_t)n, sizeof(uint64_t)));
+    for (int64_t i = 0; i < n; i++) {
+        $E v = a->data[i];
+        uint64_t key = 0;
+$PACK        keys[i] = key;
+    }
+    $L r = a;
+    if (!owned || a->rc != 1) {
+        r = alloc_$K(n);
+        if (owned) release_$K(a);
+    }
+    rt_sort_keys(keys, (unsigned char *)r->data, (size_t)n, bits);
+    for (int64_t i = 0; i < n; i++) {
+        uint64_t key = keys[i];
+        $E v;
+$UNPACK        r->data[i] = v;
+    }
+    r->len = n;
+    rt_free(keys);
+    return r;
+}
+"#;
+
 pub const LIST_ORD_BODY: &str = "\
 static int cmp_$K($L a, $L b) {
     int64_t n = len_$K(a), m = len_$K(b);
@@ -399,8 +440,20 @@ static $L pieces_word_$K(Str s) {
     return pieces_fit_$K(r);
 }
 static $L pieces_char_$K(Str s) {
-    /* An ASCII string has exactly one character per byte. */
+    /* Every ASCII byte denotes one immortal character. The size check
+       in alloc is the same as for any other character list. */
+#ifndef THORN_NO_DIRECT_CHARS
+    if (s && s->len && str_is_ascii(s)) {
+        $L a = alloc_$K(s->len);
+        for (int64_t j = 0; j < s->len; ++j)
+            a->data[j] = str_char((unsigned char)s->data[j]);
+        a->len = s->len;
+        return a;
+    }
+    $L r = NULL;
+#else
     $L r = s && s->len && s->ascii == 1 ? alloc_$K(s->len) : NULL;
+#endif
     int64_t i = 0;
     Str x;
     while (str_next_char(s, &i, &x)) push_$K(&r, x);
@@ -860,4 +913,25 @@ pub const ASCII_SORT_JOIN_RETURN: &str = r#"#if !defined(THORN_NO_ASCII_SORT_JOI
         return result;
     }
 #endif
+"#;
+
+/// Loop-carried split destinations can recycle a small, uniquely owned list.
+/// The input is held before entry even when it came from the old destination.
+/// $MODE is ws or byte; separators are fixed literals, never user callbacks.
+pub const REFILL_SPLIT: &str = r#"
+static void refill_$MODE_$K($L *dst, Str src$PARAM) {
+    $L row = *dst;
+    if (!row || row->rc != 1 || row->cap > 64) {
+        release_$K(row);
+        *dst = row = alloc_$K(8);
+    }
+    int64_t start = 0, pos = 0;
+    for (;;) {
+        row->len = rt_refill_span(src, $ARG, &pos, row->data, start, row->len, row->cap);
+        if (pos < 0) break;
+        start = row->len;
+        row = unique_$K(dst, rt_len_add(start, 1));
+    }
+    *dst = pieces_fit_$K(row);
+}
 "#;

@@ -1,0 +1,16 @@
+a=[1,2];b=[3,4];c=[5,6]
+saved=[a,b,c]
+for i in range(5):
+ a,b,c=b,c,a
+ a[0]+=i+1
+print(a.sum,b.sum,c.sum)
+print(saved[0].sum,saved[1].sum,saved[2].sum)
+l={1:7};r={1:9}
+before=l
+l,r=r,l
+r[1]+=10
+print(before[1],l[1],r[1])
+p=[9];q=[7]
+p,q=q,q
+p[0]+=5
+print(p[0],q[0])

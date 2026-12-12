@@ -1,0 +1,11 @@
+rewrite(&s)=
+ s="mutated"
+ 2
+s="1 2 3 4"
+w=s.split
+n=rewrite(&s)
+v=range(n).map{int(w[_*2])}
+print(v,s)
+t="8 10 -5".split
+q=range(3).map{int(t[_])}
+print(q,t[7]??"no eighth entry")

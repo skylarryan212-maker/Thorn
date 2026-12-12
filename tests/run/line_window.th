@@ -1,0 +1,22 @@
+cmp(s,lo,hi)=
+ rows=s.lines
+ orig=s
+ s="changed"
+ got:[str]=[]
+ for x in rows[lo:hi]:
+  got.push(x)
+  x+="!"
+ if got!=orig.lines[lo:hi]:panic("line slice")
+for src in ["","a","\n","\n\n","\na\n\nβ\r\nb\r\n", "0\nx\r\r\n\né\r", "1\n|a\0b|\r\n🏁\r\n", "x"*65537+"\r\n\r\nshort"]:
+ for lo in [-999,-8,-5,-3,-1,0,1,2,4,5,7,999]:
+  for hi in [-999,-8,-5,-3,-1,0,1,2,4,5,7,999]:cmp(src,lo,hi)
+rows="3\r\nA\nB\r\nC\n\nlast\r".lines
+vals:[str]=[]
+for row in rows[1:int(rows[0])+1]:
+ if row=="B":continue
+ vals.push(row)
+for row in rows[-2:]:
+ vals.push(row)
+ if row:break
+if vals!=["A","C","","last"]||rows[1]!="A":panic("reused row")
+print("ok")

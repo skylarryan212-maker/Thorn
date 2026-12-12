@@ -1,0 +1,22 @@
+same(xs,want)=
+ a=xs.join
+ b=xs.join("")
+ c=xs[:].join("")
+ if a!=want||b!=want||c!=want:panic("join changed")
+empty:[str]=[]
+same(empty,"")
+same(["","",""],"")
+same(["","a","b","cd","","é","🏁","\0","雪"],"abcdé🏁\0雪")
+for s in ["","a","a\0b","π⛅☁🏁\0xyz","á"*103,"x"*16384,"z"*16385]:
+ cs=s.chars
+ copy=cs
+ same(cs,s)
+ cs.push("end")
+ same(copy,s)
+ same(cs,s+"end")
+xs=["aa","","β","c","d"]
+part=xs[-4:-1].join("")
+xs[2]="changed"
+if part!="βc"||xs[2:1].join("")!=""||xs[-100:101].join("")!="aachangedcd":panic("bounds")
+if xs.rev.join("")!="dcchangedaa"||xs[:2].join("-")!="aa-":panic("fallback")
+print("ok")
