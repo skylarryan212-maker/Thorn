@@ -850,13 +850,39 @@ pub fn build_web(_: &str) -> Result<Vec<u8>, String> {
     Err("browser compilation requires a supported build workspace".into())
 }
 
-#[cfg(any(unix, windows))]
 pub fn build_native(
     c_source: &str,
     cc: &CCompiler,
     header: &str,
     bridge: Option<&Path>,
     host: Option<&str>,
+) -> Result<BuildArtifact, String> {
+    native_program(c_source, cc, header, bridge, host, "-O2")
+}
+
+/// Debug sessions always link a fresh, whole program, including the runtime
+/// and any standard host code. They never touch release executable caches.
+pub fn build_debug(
+    c_source: &str,
+    cc: &CCompiler,
+    header: &str,
+    host: Option<&str>,
+) -> Result<BuildArtifact, String> {
+    let mut debug = cc.clone();
+    debug
+        .argv
+        .extend(["-g".into(), "-fno-omit-frame-pointer".into()]);
+    native_program(c_source, &debug, header, None, host, "-O0")
+}
+
+#[cfg(any(unix, windows))]
+fn native_program(
+    c_source: &str,
+    cc: &CCompiler,
+    header: &str,
+    bridge: Option<&Path>,
+    host: Option<&str>,
+    opt: &str,
 ) -> Result<BuildArtifact, String> {
     let workspace = native_workspace()?;
     let dir = &workspace.0;
@@ -874,7 +900,7 @@ pub fn build_native(
     let include_dir = windows_workspace::include_dir(dir)?;
     #[cfg(unix)]
     let include_dir = dir;
-    let mut command = cc.command("-O2");
+    let mut command = cc.command(opt);
     // Force identical declarations on both sides. A conflicting implementation
     // must be a C compile error, not a link that happens to have a matching name.
     command
@@ -933,12 +959,13 @@ pub fn build_native(
 }
 
 #[cfg(not(any(windows, unix)))]
-pub fn build_native(
+fn native_program(
     _: &str,
     _: &CCompiler,
     _: &str,
     _: Option<&Path>,
     _: Option<&str>,
+    _: &str,
 ) -> Result<BuildArtifact, String> {
     Err("native bridge requires a supported build workspace".into())
 }

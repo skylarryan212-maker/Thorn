@@ -10,6 +10,8 @@ for word,n in counts.items.sort{(-_[1],_[0])}[:10]:print(word,n)
 
 ## Try it
 
+Have a preview candidate? [Install and pin it, run Laps, then stop in the Thorn source](preview/README.md). This is a trial, not a public release. To build Thorn yourself:
+
 Install Rust with Cargo, and a GNU-compatible C compiler (`clang`, `gcc` or Zig's C driver). From the root of this checkout:
 
 ```sh
@@ -113,7 +115,7 @@ object. The names are sorted and use full module paths for imports.
 
 Start with the [language specification](spec/thorn.md), [22 worked programs](bench/tasks), the [decisions and Phase 1 review](docs/decisions/phase-1.md), or the [Phase 3 decisions](docs/decisions/phase-3.md) behind v1.
 
-Want to contribute? Start with [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.md) has the goals, rules and current status. The [roadmap](docs/roadmap.md) lists the capability milestones through Phase 24; [Phases 13–24](docs/roadmap-13-24.md) are planned, not implemented.
+Want to contribute? Start with [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.md) has the goals, rules and current status. The [roadmap](docs/roadmap.md) lists the capability milestones through Phase 24; [Phase 13](docs/decisions/phase-13.md) has a candidate under test; [14–24](docs/roadmap-13-24.md) remain plans.
 
 ## What we measured
 

@@ -489,11 +489,31 @@ impl Project {
         Ok(())
     }
 
+    pub fn debug(&self, location: &str, args: &[String]) -> Result<ExitCode, String> {
+        if self.library || self.manifest.native {
+            return Err("thorn debug requires an application without a native bridge".into());
+        }
+        let mut src = self.main();
+        let program = thorn::check_source(&mut src, Options { v1: true })?;
+        let code = thorn::codegen::generate_debug(program, &src, &self.root, location)?;
+        let host = src
+            .imports
+            .iter()
+            .any(|(_, m)| m == "std._host")
+            .then_some(include_str!("../runtime/host.c"));
+        let exe =
+            thorn::driver::build_debug(&code, &CCompiler::find()?, &self.files.header(), host)?;
+        self.execute(exe, args)
+    }
+
     pub fn run(&self, args: &[String]) -> Result<ExitCode, String> {
         if self.library {
             return Err("a library has no executable; run thorn test".into());
         }
         let exe = self.compile(self.main(), &CCompiler::find()?)?;
+        self.execute(exe, args)
+    }
+    fn execute(&self, exe: BuildArtifact, args: &[String]) -> Result<ExitCode, String> {
         let status = Command::new(&exe)
             .current_dir(&self.root)
             .args(args)
