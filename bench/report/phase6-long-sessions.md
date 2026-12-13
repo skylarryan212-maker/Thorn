@@ -339,8 +339,8 @@ files):
   own directory; issue #12 asked for isolated environments. The audit found no run that read
   another's files, the repository or the hidden tests, but containers would have ruled it out.
 - **Three languages.** JavaScript and C++, also named in #12, were not run.
-- **Not reviewed yet.** The independent review checkpoint for these results is requested in the
-  pull request that adds them.
+- **Not reviewed yet.** The independent review checkpoint for these results is requested in
+  [#91](https://github.com/skylarryan212-maker/Thorn/pull/91).
 
 ## Reproduce
 
