@@ -69,12 +69,32 @@ Four milestones arrive one at a time, in the same words for every language:
 
 **More runs if they are cheap.** Fixed while the pilot was running and before its results were
 read: if the three pilot runs average at most 1.5 million tokens each, every Sonnet cell gets 5 runs
-and every Haiku cell 3, instead of the counts above. Cost is the only input to this rule. A second
+and every Haiku cell 3, instead of the counts above. Cost is the only input to this rule. Applied:
+the pilot averaged 1,373,400 tokens per run, needed no change, and counts as the first run of its
+three cells. A second
 project, written from scratch, will be added as its own section, with its hashes, before its runs.
 
 **Pilot.** The first S-th, S-rs and S-py runs go first. If they show no problem with the materials or
 the procedure, they count as the first runs of their cells. If anything changes after them, the change
 is listed below and the pilot is reported separately, not pooled.
+
+## Second project: budget
+
+Added, with the SHA-256 of its private files in [manifest-budget.sha256](manifest-budget.sha256),
+after the laps pilot and before any budget run. `budget` starts as the hello-world project each
+toolchain makes (as `thorn new` does: a greeting module, a main program and one test), with a README
+and an example budget file. Three milestones, in the same words for every language:
+
+1. **Build:** the whole first version from a written specification: reading and validating a budget
+   file (dates, amounts in cents, categories, date order), two commands and their errors.
+2. **Extend:** a command that checks a month's spending against a second file of limits.
+3. **Change across the program:** every command takes several files, the argument order changes,
+   and errors name their file.
+
+The hidden suites have 34, 18 and 21 cases. They were produced by Python reference solutions and
+checked against separate Thorn reference solutions, which pass them all; the starters pass none.
+Cells: Sonnet with Thorn (full reference), Rust and Python, three runs each; Haiku with the same
+three languages, two runs each. Everything else follows the rules above.
 
 ## Grading
 

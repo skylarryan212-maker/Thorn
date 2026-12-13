@@ -37,12 +37,12 @@ def find_exe(root: Path, name: str) -> Path | None:
     return found[0] if len(found) == 1 else None
 
 
-def build(language: str, snapshot: Path, work: Path) -> tuple[list[str] | None, dict, str]:
+def build(language: str, snapshot: Path, work: Path, program: str) -> tuple[list[str] | None, dict, str]:
     """Return (program argv, environment, build log)."""
     env = dict(os.environ)
     if language == "python":
         env["PYTHONPATH"] = str(snapshot)
-        return [sys.executable, "-m", "laps"], env, ""
+        return [sys.executable, "-m", program], env, ""
     if language == "thorn":
         cmd = ["thorn", "build"]
         cwd = snapshot
@@ -61,9 +61,9 @@ def build(language: str, snapshot: Path, work: Path) -> tuple[list[str] | None, 
     if done.returncode != 0:
         return None, env, log
     if language == "thorn":
-        exe = find_exe(snapshot / "target", "laps")
+        exe = find_exe(snapshot / "target", program)
     else:
-        exe = find_exe(work / "cargo-target" / "release", "laps")
+        exe = find_exe(work / "cargo-target" / "release", program)
     if exe is None:
         return None, env, log + "\nno executable found"
     return [str(exe)], env, log
@@ -94,19 +94,19 @@ def run_case(program: list[str], env: dict, case: dict) -> str | None:
     return None
 
 
-def grade(language: str, snapshot: Path, suite_path: Path) -> dict:
+def grade(language: str, snapshot: Path, suite_path: Path, program: str = "laps") -> dict:
     suite = json.loads(suite_path.read_text(encoding="utf-8"))
     work = Path(tempfile.mkdtemp(prefix="p6-grade-"))
     try:
         start = time.monotonic()
-        program, env, log = build(language, snapshot, work)
+        argv, env, log = build(language, snapshot, work, program)
         build_seconds = round(time.monotonic() - start, 1)
         failures = {}
-        if program is None:
+        if argv is None:
             failures = {case["id"]: "build failed" for case in suite}
         else:
             for case in suite:
-                reason = run_case(program, env, case)
+                reason = run_case(argv, env, case)
                 if reason is not None:
                     failures[case["id"]] = reason
     finally:
@@ -114,9 +114,9 @@ def grade(language: str, snapshot: Path, suite_path: Path) -> dict:
     return {
         "suite": suite_path.name,
         "language": language,
-        "built": program is not None,
+        "built": argv is not None,
         "build_seconds": build_seconds,
-        "build_log": log[-2000:] if program is None else "",
+        "build_log": log[-2000:] if argv is None else "",
         "cases": len(suite),
         "passed": len(suite) - len(failures),
         "failures": failures,
@@ -129,8 +129,9 @@ def main() -> None:
     parser.add_argument("snapshot", type=Path)
     parser.add_argument("suite", type=Path)
     parser.add_argument("--json", type=Path)
+    parser.add_argument("--program", default="laps", help="the executable and Python module name")
     args = parser.parse_args()
-    result = grade(args.language, args.snapshot.resolve(), args.suite.resolve())
+    result = grade(args.language, args.snapshot.resolve(), args.suite.resolve(), args.program)
     print(f"{result['suite']} {result['language']}: {result['passed']}/{result['cases']} "
           f"(build {result['build_seconds']} s{'' if result['built'] else ', FAILED'})")
     for case_id, reason in result["failures"].items():

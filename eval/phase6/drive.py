@@ -101,9 +101,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("run")
     parser.add_argument("--first", type=int, default=1)
-    parser.add_argument("--last", type=int, default=4)
+    parser.add_argument("--last", type=int)
     args = parser.parse_args()
-    for k in range(args.first, args.last + 1):
+    project = trial.load_meta(args.run)["project"]
+    last = args.last or len(list((HERE / project / "milestones").glob("m*.md")))
+    for k in range(args.first, last + 1):
         milestone(args.run, k)
 
 

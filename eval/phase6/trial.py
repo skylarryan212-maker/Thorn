@@ -92,7 +92,7 @@ def snapshot(run: str, k: int) -> dict:
     if dst.exists():
         shutil.rmtree(dst)
     copy_tree(Path(meta["dir"]), dst)
-    result = grade(meta["language"], dst, HERE / meta["project"] / "hidden" / f"m{k}.json")
+    result = grade(meta["language"], dst, HERE / meta["project"] / "hidden" / f"m{k}.json", meta["project"])
     (RUNS / run / f"grade-m{k}.json").write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
     # the build output is not part of the snapshot
     for name in SKIP:

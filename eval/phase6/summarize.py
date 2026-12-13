@@ -59,6 +59,7 @@ def run_summary(run: str) -> dict | None:
         return None
     analysis = Analyzer(meta["dir"], HARNESS[meta["model"]]).run(path)
     milestones = {}
+    previous_cost = 0.0
     for k in (1, 2, 3, 4):
         g = trial.RUNS / run / f"grade-m{k}.json"
         if not g.exists():
@@ -67,6 +68,8 @@ def run_summary(run: str) -> dict | None:
         result_path = trial.RUNS / run / f"m{k}.result.json"
         result = json.loads(result_path.read_text(encoding="utf-8")) if result_path.exists() else {}
         a = analysis["milestones"].get(k, {})
+        cumulative = result.get("total_cost_usd") or previous_cost   # the session's running total
+        cost, previous_cost = cumulative - previous_cost, cumulative
         milestones[k] = {
             "accepted": grade["built"] and grade["passed"] == grade["cases"],
             "passed": grade["passed"], "cases": grade["cases"],
@@ -76,7 +79,7 @@ def run_summary(run: str) -> dict | None:
             "uncached": a.get("uncached", 0), "calls": a.get("calls", 0),
             "tool_calls": a.get("tool_calls", 0), "tools": a.get("tools", {}),
             "seconds": result.get("_seconds"), "reply": (result.get("result") or "").strip()[-200:],
-            "subtype": result.get("subtype"), "cost_usd": result.get("total_cost_usd"),
+            "subtype": result.get("subtype"), "cost_usd": round(cost, 4),
             "context_end": a.get("context_end", 0),
             "input_by": a.get("input_by", {}), "output_by": a.get("output_by", {}),
             "context_end_by": a.get("context_end_by", {}),
