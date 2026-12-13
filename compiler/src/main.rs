@@ -133,12 +133,14 @@ fn run_check(args: &[String], mut opts: Options) -> Result<ExitCode, String> {
         return Ok(ExitCode::SUCCESS);
     }
     let (path, format, mut library) = check_args(args, &mut opts)?;
+    let mut c_library = false;
     let src = match path {
         Some(path) => read_source(path).map_err(|e| format!("cannot read source: {e}")),
         None => {
             opts.v1 = true;
             project::Project::here().map(|p| {
                 library |= p.library;
+                c_library = p.c_library();
                 p.main()
             })
         }
@@ -154,7 +156,9 @@ fn run_check(args: &[String], mut opts: Options) -> Result<ExitCode, String> {
             return Err(format!("error: {name}: {message}"));
         }
     };
-    let result = if library {
+    let result = if c_library {
+        thorn::check_c_library_diagnostic(&mut src).map(|l| Some(l.report()))
+    } else if library {
         thorn::check_library_diagnostic(&mut src).map(Some)
     } else {
         thorn::check_source_diagnostic(&mut src, opts).map(|_| None)

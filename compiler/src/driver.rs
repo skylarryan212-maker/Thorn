@@ -781,6 +781,94 @@ pub fn build_cached(_: &str, _: &CCompiler, _: &str) -> Result<BuildArtifact, St
     Err("secure native build workspace is not supported on this platform".into())
 }
 
+/// Create a native-only static archive and force a final link of its entire
+/// public surface. Neither a configure script nor the linked probe is run.
+#[cfg(any(unix, windows))]
+pub fn build_c_library(
+    code: &str,
+    header: &str,
+    bridge: Option<&Path>,
+    cc: &CCompiler,
+    probe: &str,
+) -> Result<Vec<u8>, String> {
+    let workspace = native_workspace()?;
+    let dir = &workspace.0;
+    #[cfg(windows)]
+    let include_dir = windows_workspace::include_dir(dir)?;
+    #[cfg(unix)]
+    let include_dir = dir;
+    let h = dir.join("thorn.h");
+    let c = dir.join("library.c");
+    let probe_c = dir.join("probe.c");
+    let a = dir.join("library.a");
+    for (path, source) in [(&c, code), (&h, header), (&probe_c, probe)] {
+        std::fs::write(path, source).map_err(|e| e.to_string())?;
+    }
+    let mut objects = vec![];
+    for path in std::iter::once(c.as_path()).chain(bridge) {
+        let o = dir.join(format!("unit{}.o", objects.len()));
+        let mut cmd = cc.command("-O2");
+        cmd.arg("-include")
+            .arg(&h)
+            .arg("-I")
+            .arg(include_dir.as_path())
+            .arg("-c")
+            .arg(path)
+            .arg("-o")
+            .arg(&o);
+        run_cc(&mut cmd, cc)
+            .map_err(|e| format!("library-v1 compiling {}: {e}", path.display()))?;
+        objects.push(o);
+    }
+    // Use the matching archiver for both zig cc and python -m ziglang cc.
+    let mut ar = if let Some(i) = cc.argv.iter().position(|a| a == "cc").filter(|&i| {
+        i > 0
+            && matches!(
+                Path::new(&cc.argv[i - 1])
+                    .file_stem()
+                    .and_then(|s| s.to_str()),
+                Some("zig" | "ziglang")
+            )
+    }) {
+        let mut cmd = Command::new(&cc.argv[0]);
+        cmd.args(&cc.argv[1..i]).arg("ar");
+        cmd
+    } else {
+        Command::new("ar")
+    };
+    let result =
+        ar.arg("rcs").arg(&a).args(&objects).output().map_err(|e| {
+            format!("cannot run the library archiver (install ar or use zig cc): {e}")
+        })?;
+    if !result.status.success() {
+        return Err(format!(
+            "library archiver failed: {}",
+            String::from_utf8_lossy(&result.stderr)
+        ));
+    }
+    let mut link = cc.command("-O2");
+    link.arg("-o")
+        .arg(dir.join("probe.exe"))
+        .arg(probe_c)
+        .arg(&a);
+    if !cfg!(windows) {
+        link.arg("-lm");
+    }
+    run_cc(&mut link, cc).map_err(|e| format!("library-v1 link check failed: {e}"))?;
+    std::fs::read(a).map_err(|e| e.to_string())
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn build_c_library(
+    _: &str,
+    _: &str,
+    _: Option<&Path>,
+    _: &CCompiler,
+    _: &str,
+) -> Result<Vec<u8>, String> {
+    Err("native libraries are not supported on this platform".into())
+}
+
 // Native includes can change independently of generated C. Always link a
 // fresh program and let the artifact own the workspace until the child exits.
 #[cfg(unix)]

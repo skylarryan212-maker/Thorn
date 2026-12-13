@@ -1,0 +1,24 @@
+use native
+
+type Summary(laps:int,best:int,total:int)
+
+_decode(packet:str):Summary!str=
+ decoded=native.decode(packet)?
+ fields=decoded.split(",")
+ if fields.len<1||fields.len>256:return Err("bad sample count")
+ best=1200000
+ total=0
+ for field in fields:
+  time=int(field)??return Err("bad milliseconds")
+  if time<10000||time>1200000:return Err("lap outside 10000..1200000 ms")
+  best=min(best,time)
+  total+=time
+ Summary(fields.len,best,total)
+
+report(packet:str):str!str=
+ s=_decode(packet)?
+ "{\"laps\":{s.laps},\"best_ms\":{s.best},\"mean_ms\":{s.total//s.laps}}"
+
+fastest(packet:str):int!str=
+ s=_decode(packet)?
+ s.best

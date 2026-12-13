@@ -1,0 +1,5 @@
+[package]
+name = "telemetry"
+version = "1.0.0"
+edition = "v1"
+native = "library-v1"

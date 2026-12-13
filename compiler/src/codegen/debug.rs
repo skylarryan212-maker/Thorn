@@ -50,7 +50,7 @@ pub fn generate_debug(
         line: file.first_line as usize + line - 1,
         emitted: Cell::new(false),
     };
-    let c = emit(p, src, None, Some(&mark));
+    let c = emit(p, src, None, Some(&mark), None);
     if !mark.emitted.get() {
         return Err(format!(
             "no executable breakpoint at {location}; choose a statement in a called function"

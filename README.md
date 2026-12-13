@@ -63,6 +63,7 @@ to share a pinned library and build offline.
 [Project guide](docs/projects.md) · [Local HTTP example](examples/pitwall) ·
 [Bounded workers](docs/tasks.md) · [Concurrent Pitwall](examples/pitwall_pool) ·
 [Native bridge and dependencies](examples/bridge) ·
+[Callable telemetry library for C and C++](examples/telemetry) ·
 [Measured comparisons](examples/compare) · [Design and limits](docs/decisions/phase-5.md)
 
 For numerical code, try the [500 Hz simulation and 48 kHz audio project](examples/realtime)
@@ -115,7 +116,7 @@ object. The names are sorted and use full module paths for imports.
 
 Start with the [language specification](spec/thorn.md), [22 worked programs](bench/tasks), the [decisions and Phase 1 review](docs/decisions/phase-1.md), or the [Phase 3 decisions](docs/decisions/phase-3.md) behind v1.
 
-Want to contribute? Start with [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.md) has the goals, rules and current status. The [roadmap](docs/roadmap.md) lists the capability milestones through Phase 24; [Phase 13](docs/decisions/phase-13.md) has a candidate under test; [14–24](docs/roadmap-13-24.md) remain plans.
+Want to contribute? Start with [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.md) has the goals, rules and current status. The [roadmap](docs/roadmap.md) lists the capability milestones through Phase 24; [Phase 13](docs/decisions/phase-13.md) awaits an outside trial, [Phase 14](docs/decisions/phase-14.md) has a native library candidate, and [15–24](docs/roadmap-13-24.md) remain plans.
 
 ## What we measured
 
