@@ -22,7 +22,7 @@ privileges or global PATH edits are needed for the trial.
 | Windows x64 | `x86_64-pc-windows-msvc` | Zig's C driver (`python -m ziglang cc`) |
 | macOS Apple silicon | `aarch64-apple-darwin` | Apple Clang with command line tools (`clang`) |
 
-These are the [native test jobs](../.github/workflows/preview.yml), not a
+These are the [native test jobs](../.github/workflows/ci.yml), not a
 promise of compatibility with every OS version. Use the test runner's
 toolchain or a separately trusted equivalent. For Windows the job uses
 `python -m pip install --only-binary=:all: --no-deps ziglang==0.17.1` inside
@@ -142,7 +142,8 @@ A tester not on the compiler team should follow this page without private
 coaching. Record OS, architecture, Python/C tools, both installed versions and
 reported source commits; whether missing-tool advice was actionable; build,
 test, Vega result, breakpoint, stack and step; upgrade and rollback result;
-and any unclear steps. Redact private paths. Report via the agreed maintainer
+and any unclear steps. Report the observations, not a raw debugger transcript:
+it includes source text. Redact private data, paths and native-tool output. Report via the agreed maintainer
 channel or [#85](https://github.com/skylarryan212-maker/Thorn/issues/85).
 An automated run or AI review does not fill this role.
 

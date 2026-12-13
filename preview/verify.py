@@ -52,6 +52,22 @@ def exercise(scratch, old, new):
             meta = json.loads(z.read("manifest.json"))
             require(meta["source"] == git("rev-parse", "HEAD").decode().strip(),
                     "preview archive built from a different commit")
+    # A trusted download may still be the wrong platform or mispackaged.
+    # Use the actual compiler bytes and correct outer hashes in both controls.
+    with zipfile.ZipFile(old) as original:
+        contents = {name: original.read(name) for name in original.namelist()}
+    for fault, reason in (("target", "wrong preview target"), ("files", "checksum mismatch")):
+        bad = scratch / (fault + ".zip")
+        manifest = json.loads(contents["manifest.json"])
+        if fault == "target":
+            manifest["target"] = "unsupported-host"
+        else:
+            manifest["files"][BIN] = "0" * 64
+        with zipfile.ZipFile(bad, "x") as z:
+            for name, data in contents.items():
+                z.writestr(name, json.dumps(manifest) if name == "manifest.json" else data)
+        require(reason in call("install", bad, sha(bad.read_bytes()), ok=False), reason)
+        require(not home.exists(), "incorrect package changed the installation")
     old_hash, new_hash = (sha(p.read_bytes()) for p in (old, new))
     require("SHA-256 mismatch" in call("install", old, new_hash, ok=False), "accepted wrong digest")
     require(not home.exists(), "failed install modified the new home")
@@ -82,6 +98,7 @@ def exercise(scratch, old, new):
                        input="where\nstep\ncontinue\n", text=True, encoding="utf-8",
                        capture_output=True, timeout=180)
     require(p.returncode == 0 and p.stdout == release, p.stderr)
+    require("race day" not in p.stderr, "project directory leaked into debugger trace")
     for fragment in ("breakpoint at ", "#0 timing__row", "#1 timing_standings",
                      "#2 timing_report", "#3 main", "step at ", "/src/timing.th:6"):
         require(fragment in p.stderr, p.stderr)
@@ -100,6 +117,7 @@ def exercise(scratch, old, new):
     identity(OLD)
     call("pin", NEW, cwd=app)
     identity(NEW)
+    require("2 passed" in compiler("test"), "Laps tests failed after upgrade")
     require(compiler("run", "--", sample) == release, "different result after upgrade")
     second = scratch / "other"
     call("new", second, NEW)
@@ -113,7 +131,9 @@ def exercise(scratch, old, new):
     (home / NEW / BIN).write_bytes(b"broken copy in disposable install")
     require("checksum mismatch" in call("exec", "version", cwd=second, ok=False),
             "corrupt local binary accepted")
+    before = pin.read_bytes()
     call("rollback", cwd=app, ok=False)
+    require(pin.read_bytes() == before, "failed rollback changed pin")
     identity(OLD)
     print("PASS independent pins, real binary switch, rollback, corruption refusal; no public release")
 
@@ -122,6 +142,7 @@ def main():
     if len(sys.argv) != 1:
         sys.exit("usage: python preview/verify.py")
     print(f"native {platform.platform()}, Python {platform.python_version()}, {target()}", flush=True)
+    print("source", git("rev-parse", "HEAD").decode().strip(), flush=True)
     with tempfile.TemporaryDirectory(prefix="thorn-preview-") as tmp:
         out = Path(tmp)
         # Trust only archives created here from the checked-out commit. The

@@ -2921,9 +2921,12 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             TStmt::Compound(place, op, value) => self.compound(fx, place, *op, value),
             TStmt::If(arms, els) => self.if_stmt(fx, arms, els.as_ref(), None),
             TStmt::While(cond, body) => {
-                if !self.rect_view_while(fx, cond, body)
-                    && !self.ascii_equal_run_while(fx, cond, body)
-                    && !self.unicode_while(fx, cond, body)
+                // The fast paths can replace every call to the condition
+                // or body. Keep each source evaluation in a debug session.
+                if self.breakpoint.is_some()
+                    || (!self.rect_view_while(fx, cond, body)
+                        && !self.ascii_equal_run_while(fx, cond, body)
+                        && !self.unicode_while(fx, cond, body))
                 {
                     self.plain_while(fx, cond, body);
                 }
@@ -3030,6 +3033,7 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         fx.line("for (;;) {");
         fx.indent += 1;
         fx.frames.push(vec![]);
+        self.debug_point(fx, cond.span);
         let c = self.expr(fx, cond);
         let cv = fx.tmp_plain("bool".into());
         fx.line(&format!("{cv} = {};", c.c));
@@ -4025,7 +4029,11 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         }
         let mut closes = 0;
         for (i, (cond, body)) in arms.iter().enumerate() {
-            let _ = i;
+            if i != 0 {
+                // An elif condition belongs to the skipped arm's else
+                // branch, and must not stop if a previous arm ran.
+                self.debug_point(fx, cond.span);
+            }
             let c = self.expr(fx, cond);
             fx.line(&format!("if ({}) {{", c.c));
             fx.indent += 1;

@@ -50,16 +50,17 @@ fn breakpoint_and_step_across_real_frames_without_modifying_stdout() {
     assert_eq!(session.stdout, normal.stdout);
     assert!(normal.stderr.is_empty());
     let trace = err(&session);
+    assert!(!trace.contains("examples/laps/"), "{trace}");
     for frame in [
         "breakpoint at ",
-        "/src/timing.th:5 in timing__row",
+        "./src/timing.th:5 in timing__row",
         "parts=text.split",
         "#0 timing__row at ",
         "#1 timing_standings at ",
         "#2 timing_report at ",
         "#3 main at ",
         "step at ",
-        "/src/timing.th:6 in timing__row",
+        "./src/timing.th:6 in timing__row",
     ] {
         assert!(trace.contains(frame), "missing {frame:?} in {trace}");
     }
@@ -129,12 +130,69 @@ fn missing_tool_has_a_remedy_and_check_remains_independent() {
         Command::new(THORN)
             .arg(arg)
             .current_dir(&laps)
-            .env("THORN_CC", "no-thorn-c-compiler-installed")
+            .env(
+                "THORN_CC",
+                "no-thorn-c-compiler-installed --local-wrapper-flag",
+            )
             .output()
             .unwrap()
     };
     let missing = invoke("doctor");
     assert!(!missing.status.success());
     assert!(err(&missing).contains("THORN_CC"), "{}", err(&missing));
+    assert!(!String::from_utf8_lossy(&missing.stdout).contains("local-wrapper-flag"));
+    assert!(!err(&missing).contains("local-wrapper-flag"));
     assert!(invoke("check").status.success());
+}
+
+#[test]
+fn debug_stops_only_on_conditions_as_they_execute() {
+    let root = std::env::temp_dir().join(format!("thorn debug conditions {}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("thorn.toml"),
+        "[package]\nname=\"conditions\"\nversion=\"0.1.0\"\nedition=\"v1\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/main.th"),
+        "i=0\nwhile i<2:\n i+=1\nif args.len:\n print(1)\nelif i==2:\n print(2)\n",
+    )
+    .unwrap();
+    let args = ["debug", "--break", "src/main.th:6"];
+    let hit = run(&root, &args, "where\ncontinue\n");
+    assert!(hit.status.success(), "{}", err(&hit));
+    assert!(
+        err(&hit).contains("breakpoint at ./src/main.th:6"),
+        "{}",
+        err(&hit)
+    );
+    assert_eq!(hit.stdout, b"2\n");
+    let missed = run(
+        &root,
+        &["debug", "--break", "src/main.th:6", "--", "skip"],
+        "",
+    );
+    assert!(missed.status.success() && err(&missed).contains("breakpoint not reached"));
+    assert_eq!(missed.stdout, b"1\n");
+    let steps = run(
+        &root,
+        &["debug", "--break", "src/main.th:2"],
+        "step\nstep\nstep\nstep\ncontinue\n",
+    );
+    let trace = err(&steps);
+    assert!(steps.status.success(), "{trace}");
+    assert_eq!(
+        trace.matches("step at ./src/main.th:2").count(),
+        2,
+        "{trace}"
+    );
+    assert_eq!(
+        trace.matches("step at ./src/main.th:3").count(),
+        2,
+        "{trace}"
+    );
+    assert_eq!(steps.stdout, b"2\n");
+    std::fs::remove_dir_all(root).unwrap();
 }

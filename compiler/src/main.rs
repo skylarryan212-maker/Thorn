@@ -360,8 +360,23 @@ int main(void) {
 }
 "#;
     let cc = CCompiler::find()?;
-    println!("native compiler: {}", cc.argv.join(" "));
+    // A doctor result should be usable in a trial report. Local tool paths,
+    // wrapper arguments and raw compiler diagnostics are not part of the report.
+    let name = match cc.argv.as_slice() {
+        [name] if matches!(name.as_str(), "clang" | "gcc" | "cc") => name.as_str(),
+        [zig, sub] if zig == "zig" && sub == "cc" => "Zig",
+        [.., module, name, sub] if module == "-m" && name == "ziglang" && sub == "cc" => "Zig",
+        _ => "custom command (details omitted)",
+    };
+    println!("native compiler: {name}");
     let result = thorn::driver::build_debug(PROBE, &cc, "", None)
+        .map_err(|e| {
+            if e.starts_with("cannot launch native compiler:") {
+                "cannot start the C compiler; check PATH and THORN_CC".to_owned()
+            } else {
+                "could not build the native probe".to_owned()
+            }
+        })
         .and_then(|exe| {
             Command::new(&exe)
                 .output()
@@ -380,7 +395,7 @@ int main(void) {
     result.map_err(|e| {
         format!(
             "native toolchain probe failed: {e}\n\
-             Check THORN_CC, C headers and linker; select GCC, Clang or python -m ziglang cc."
+             Check THORN_CC, C headers, linker and build directory; select GCC, Clang or python -m ziglang cc."
         )
     })?;
     println!(

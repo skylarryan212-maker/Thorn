@@ -31,6 +31,8 @@ def target():
     machine = platform.system(), platform.machine().lower()
     if machine not in TRIPLES or sys.maxsize < 2**32:
         raise ValueError(f"unsupported preview host {machine}; see the support matrix")
+    if machine[0] == "Linux" and platform.libc_ver()[0] != "glibc":
+        raise ValueError("the Linux preview requires glibc; see the support matrix")
     return TRIPLES[machine]
 
 
@@ -59,11 +61,12 @@ def home():
 
 
 def validate(meta, v, files):
-    if not isinstance(meta, dict) or meta.get("format") != 1 or meta.get("version") != v:
+    if (not isinstance(meta, dict) or type(meta.get("format")) is not int
+            or meta["format"] != 1 or meta.get("version") != v):
         raise ValueError("invalid Thorn preview manifest or version")
     if meta.get("target") != target():
         raise ValueError(f"wrong preview target; expected {target()}")
-    if not re.fullmatch(r"[0-9a-f]{40}", str(meta.get("source"))):
+    if not isinstance(meta.get("source"), str) or not re.fullmatch(r"[0-9a-f]{40}", meta["source"]):
         raise ValueError("missing or invalid source revision")
     if meta.get("files") != {name: sha(files[name]) for name in FILES}:
         raise ValueError("preview file checksum mismatch; do not run this installation")

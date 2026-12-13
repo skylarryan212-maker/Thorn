@@ -77,8 +77,9 @@ pub(super) fn statement(s: &TStmt) -> Option<Span> {
         | TStmt::Assign(_, e)
         | TStmt::Compound(_, _, e)
         | TStmt::Return(Some(e))
-        | TStmt::Match(e, _)
-        | TStmt::While(e, _) => e,
+        | TStmt::Match(e, _) => e,
+        // Reached once per condition evaluation, not just on loop entry.
+        TStmt::While(..) => return None,
         TStmt::If(arms, _) => &arms.first()?.0,
         TStmt::For(header, _) => match header {
             TFor::Range { end, .. } => end,

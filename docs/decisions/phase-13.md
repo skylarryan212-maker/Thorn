@@ -2,7 +2,7 @@
 
 [Tracker #85](https://github.com/skylarryan212-maker/Thorn/issues/85) ·
 [Outside operator instructions](../../preview/README.md) ·
-[Native rehearsal](../../.github/workflows/preview.yml)
+[Native rehearsal](../../.github/workflows/ci.yml)
 
 **Release candidate, not a published release or a completed outside trial.**
 The goal is for someone who did not build Thorn to get from a trusted
@@ -85,13 +85,45 @@ On Linux x86-64 (glibc 2.41, Rust 1.92.0, GCC 14.2, Python 3.12.16):
   `5c66a1668e8a71900724d64a95488b5961b5f899` byte for byte (76 checks).
   No claim about build or execution speed.
 
-Native CI separately builds and runs on Ubuntu 24.04 x86-64, Windows Server
+Native CI is configured to build and run separately on Ubuntu 24.04 x86-64, Windows Server
 2022 x64 and macOS 15 Apple silicon. See the checks for the exact revision;
 a Linux Zig run is **not** a Windows run. No cross-build substitutes for native
 execution. The rehearsal job uses read-only checkout, no stored credentials,
 no uploads, no publishing and no system changes on the operator's machine.
 
-Keep #85 open for actual native results, independent review, a trusted
+Keep #85 open for actual native results, a trusted
 release handoff and a recorded outside operator's trial using the public
 instructions. A successful workflow alone does not establish usability or
 a language-stability promise.
+
+## Independent review
+
+A separate OpenAI GPT-6.3 Astra Max reviewer checked the candidate in
+[PR #86](https://github.com/skylarryan212-maker/Thorn/pull/86) against
+`5c66a16`, starting at `44ec2ad`. This is implementation review, not the
+outside operator trial. It found and corrected these problems:
+
+- A breakpoint on an executed `elif` was rejected and stepping skipped the
+  second and later `while` conditions. Debug mode now marks the actual
+  evaluations, including the terminating test. It avoids loop shortcuts that
+  erase those stops. An earlier true arm still skips the later condition.
+- Doctor output echoed the compiler command, and normal stack traces showed
+  the full project directory. The probe now reports a tool family or a
+  generic label and remediation, not wrapper flags or raw tool diagnostics.
+  Debug traces use project-relative names; they still show source text.
+- The installer classified any 64-bit x86 Linux as the glibc target. Check
+  the libc family as well. Reject malformed manifest field types, wrong
+  targets and mismatched inner file digests independently of the outer digest.
+- The original PR checks did not show a separate preview run. Rehearse in
+  a dedicated matrix in the existing read-only CI workflow, checking out
+  the exact candidate commit with no persisted credentials. Its job does
+  not replace, relax or skip the merged-tree checks.
+
+On the corrected Linux code, all four focused CLI tests passed with GCC,
+the debug allocator and ASan/UBSan separately. The two-package rehearsal
+passed, including refusal of mismatched packages, testing the upgraded
+app, and keeping both pin fields intact when a rollback failed. The
+independent review also compared all 76 ordinary emitted C outputs against
+the pre-PR compiler with no differences. For native-platform results use the
+checks on the reviewed revision of #86. Keep #85 open for the trusted
+candidate handoff and an actual first-time operator's observations.
