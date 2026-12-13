@@ -7,3 +7,16 @@ accept():str!str
 respond(str):int
 stop():int
 exchange(str,int,str):str!str
+stream_open(str,int):str!str
+stream_read(int,int,int):[u8]!str
+stream_write(int,[u8]):str!str
+stream_close(int):str!str
+sql_open(str,bool):str!str
+sql_close(int):str!str
+sql_prepare(int,str):str!str
+sql_bind(int,int,int,int,str):str!str
+sql_step(int):str!str
+sql_type(int,int):int
+sql_column(int,int):str!str
+sql_reset(int):str!str
+sql_finish(int):str!str

@@ -1,0 +1,105 @@
+use std.sqlite as sql
+use std.stream
+use std.csv
+use std.json
+use laplog
+
+_v1=["CREATE TABLE catalogue_meta(name TEXT NOT NULL)","INSERT INTO catalogue_meta VALUES ('thorn-laps')","CREATE TABLE laps(car TEXT NOT NULL,lap INTEGER NOT NULL CHECK(lap BETWEEN 1 AND 1000000000),ms INTEGER NOT NULL CHECK(ms BETWEEN 10000 AND 1200000),PRIMARY KEY(car,lap)) WITHOUT ROWID"]
+_v2=["CREATE INDEX laps_by_time ON laps(car,ms,lap)"]
+
+setup(db:sql.Database):()!str=
+ sql.exec(db,"PRAGMA cache_size=-512")?
+ sql.exec(db,"PRAGMA mmap_size=0")?
+ sql.exec(db,"PRAGMA temp_store=FILE")?
+ sql.exec(db,"PRAGMA synchronous=FULL")?
+
+_check(db:sql.Database):int!str=
+ v=sql.version(db)?
+ if v<1||v>2:return Err("unsupported catalogue version {v}; check the database before migrating")
+ if sql.scalar(db,"SELECT name FROM catalogue_meta")?!="thorn-laps":return Err("not a Thorn catalogue")
+ v
+
+current(db:sql.Database):()!str=
+ if _check(db)?!=2:return Err("run migrate on a backup first")
+
+migrate(db:sql.Database):int!str=
+ if sql.version(db)?==0:
+  if sql.scalar(db,"SELECT count(*) FROM sqlite_master")?!="0":return Err("expected an empty database")
+ else:_check(db)?
+ sql.migrate(db,[_v1,_v2])?
+
+_drop_index(db:sql.Database):int!str=
+ current(db)?
+ sql.exec(db,"DROP INDEX laps_by_time")?
+ sql.exec(db,"PRAGMA user_version=1")?
+ 1
+downgrade(db:sql.Database):int!str=sql.transaction(db,_drop_index)?
+
+_load(s:sql.Statement,source:laplog.Reader):int!str=
+ laplog.start(source)?
+ count=0
+ while true:
+  present,l=laplog.read_lap(source,count)?
+  if !present:break
+  sql.bind_text(s,1,l.car)?
+  sql.bind_int(s,2,l.lap)?
+  sql.bind_int(s,3,l.ms)?
+  if sql.step(s)?:return Err("unexpected row from INSERT")
+  sql.reset(s)?
+  count+=1
+  if count%4096==0:print("staged",count)
+ count
+
+_insert(db:sql.Database,source:laplog.Reader):int!str=
+ current(db)?
+ sql.using(db,"INSERT INTO laps(car,lap,ms) VALUES(?,?,?)",{_load(_,source)})?
+
+_receive(db:sql.Database,path:str,table:bool):int!str=
+ file=path=="-"?stream.input()?:stream.open(path)?
+ result=_insert(db,laplog.Reader(file,table))
+ stream.close(file)?
+ result?
+
+ingest(db:sql.Database,path:str,table:bool):int!str=
+ # Input must be read and closed before commit.
+ sql.transaction(db,{_receive(_,path,table)})?
+
+_rows(s:sql.Statement):()!str=
+ while sql.step(s)?:
+  name=json.quote(sql.column(s,0)?)
+  count=sql.column(s,1)?
+  minimum=sql.column(s,2)?
+  total=sql.column(s,3)?
+  print("{\"car\":"+name+",\"laps\":"+count+",\"best_ms\":"+minimum+",\"total_ms\":"+total+"}")
+
+summary(db:sql.Database):()!str=
+ current(db)?
+ sql.using(db,"SELECT car,count(*),min(ms),sum(ms) FROM laps GROUP BY car ORDER BY car",_rows)?
+
+_pick(s:sql.Statement,car:str):str!str=
+ sql.bind_text(s,1,car)?
+ if !sql.step(s)?:return Err("car not found")
+ lap=sql.column(s,0)?
+ ms=sql.column(s,1)?
+ "{\"lap\":"+lap+",\"ms\":"+ms+"}"
+
+best(db:sql.Database,car:str):str!str=
+ current(db)?
+ sql.using(db,"SELECT lap,ms FROM laps WHERE car=? ORDER BY ms,lap LIMIT 1",{_pick(_,car)})?
+
+_dump(s:sql.Statement,out:stream.Stream,table:bool):int!str=
+ if table:csv.write_row(out,["car","lap","ms"])?
+ count=0
+ while sql.step(s)?:
+  l=laplog.Lap(sql.column(s,0)?,int(sql.column(s,1)?)?,int(sql.column(s,2)?)?)
+  laplog.write_lap(out,table,l)?
+  count+=1
+ laplog.end(out,table,count)?
+ count
+
+save(db:sql.Database,path:str,table:bool):int!str=
+ current(db)?
+ out=stream.create(path)?
+ result=sql.using(db,"SELECT car,lap,ms FROM laps ORDER BY car,lap",{_dump(_,out,table)})
+ stream.close(out)?
+ result?

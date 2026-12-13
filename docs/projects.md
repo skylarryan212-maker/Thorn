@@ -33,6 +33,7 @@ Run these from the checkout after installing the tool:
 
 | Directory | Try | What to inspect |
 |---|---|---|
+| [catalogue](../examples/catalogue) | `thorn test`, `thorn build`, `./target/catalogue migrate race.db` | Incremental CSV and JSON Lines import into SQLite, recovery and indexed queries |
 | [lap_viewer](../examples/lap_viewer) | `thorn deps`, `python tools/package.py` | Tk desktop app and static WebAssembly browser app sharing one Thorn engine |
 | [laps](../examples/laps) | `thorn test`, `thorn run -- fixtures/laps.csv` | Validated synthetic records, stable JSON summaries, recoverable errors |
 | [pitwall](../examples/pitwall) | `thorn test`, `thorn run -- 0 2` | The actual port printed first, then two HTTP requests on loopback |
@@ -287,6 +288,8 @@ remain available. Errors use v1 `T!str`, `?`, `??` or `match`.
 | `std.strings` | `cut(text,sep)` returns `(before,after,found)`. `without_prefix`, `without_suffix`, `pad_left`, `pad_right`, `collapse`. |
 | `std.unicode` | `bytes(s)` counts encoded bytes. `encode`, `decode`, `points`, `from_points`, `scalar`, `width`. UTF-8 and scalar values, not grapheme clusters or normalization. |
 | `std.files` | `text(path)?`, `lines(path)?`, `save(path,text)?`. Whole-file text I/O, not atomic replacement or streaming. `save` overwrites the destination. Path limit: 4,095 UTF-8 bytes; the OS may impose a lower limit. |
+| `std.stream`, `std.csv`, `std.jsonl` | [Bounded native reads and writes](#data-streams-and-sqlite), one logical record at a time. |
+| `std.sqlite` | [Prepared statements, transactions and ordered migrations](#data-streams-and-sqlite) using system SQLite. |
 | `std.path` | `join`, `name`, `parent`, `extension`, `clean` and `absolute`. Lexical slash paths, including `C:/folder`; not UNC or symlink resolution. |
 | `std.json` | `parse(s)?` preserves number spelling. `fields(v)?`, `elements(v)?`, `text(v)?`, `quote`, `array`, `object`. `Value.kind` and `Value.raw` expose validated slices. Use the parser, not hand-created records. Rejects duplicate keys, invalid surrogate pairs and nesting deeper than 64. |
 | `std.process` | `status(program,argv)?` returns the exit code; `check(program,argv)?` also fails on nonzero status. Synchronous, no shell, inherits stdio/environment. At most 1,023 arguments, no NUL; OS size and encoding limits apply. |
@@ -294,6 +297,117 @@ remain available. Errors use v1 `T!str`, `?`, `??` or `match`.
 | `std.math` | `clamp`, `lerp`, `degrees`, `radians`, `hypot`, `gcd` and `mean` (rejects empty input). Ordinary checked integer overflow rules apply. |
 | `std.http` | `get(host,port,target)?`, `post(host,port,target,kind,body)?`, `listen(port)?`, `serve_one(handler)?`, `stop()`. [Synchronous example](../examples/pitwall/README.md). For concurrent dispatch use [`serve(limit,workers,queue,timeout_ms,handler)?`](tasks.md#serving-requests). |
 | `std.tasks` | [`map(inputs,workers,queue,timeout_ms,work)?`](tasks.md) on UTF-8 messages; `worker`, `cancelled`, `wait`, `cancel`, `drain`. |
+
+## Data streams and SQLite
+
+[Run the offline catalogue](../examples/catalogue) for a complete
+transaction, indexed queries and tested recovery steps. These modules
+are for native v1 projects, on the synchronous owner thread only. They
+do not add ambient file or database capabilities to a web build, a
+`no_alloc` kernel, a worker or a freestanding program. No new syntax.
+All I/O operations return `T!str`. Preserve or handle the first error
+*and* release owned resources, including on a returned error:
+
+```text
+use std.stream
+use std.csv
+
+count_rows(file:stream.Stream):int!str=
+ n=0
+ while csv.row(file,4096)?:n+=1
+ n
+
+file=stream.open("laps.csv")?
+result=count_rows(file)
+stream.close(file)?
+print(result?)
+```
+
+- **Streams.** `open(path)?` reads a binary file. `input()?` duplicates
+  standard input; do not combine this buffered reader with another
+  consumer of stdin. `create(path)?` refuses to replace any existing
+  file. The OS may impose a shorter path limit than 4,095 UTF-8 bytes.
+  `bytes(f,n)?` returns up to n arbitrary bytes; `text(f,n)?` can take
+  up to three more bytes to finish one Unicode scalar. Neither waits
+  for EOF on a file longer than the requested chunk, but a pipe read
+  may block waiting for those bytes. `line(f,n)?` includes the LF
+  terminator and preserves any CR. It fails on a partial last line.
+  Empty results signal EOF. The read limit n is 1–65,536 **bytes**.
+  `put(f,text)?` and `write_bytes(f,chunk)?` accept up to 65,536 bytes.
+  Check `close(f)?` for delayed write errors. Close exactly once; a
+  copied handle shares cursor and lifetime. There are 32 stream slots.
+- **UTF-8.** All text variants use strict decoding: no replacement,
+  normalization, line-ending conversion or automatic BOM removal. A
+  BOM at the start of a CSV header becomes part of that field. Bytes
+  may contain NUL, as can strings, except for paths, SQL text and
+  SQLite parameters or text results. After any parse, size or encoding
+  error, stop and close: the read may have consumed part of a record.
+- **CSV.** `row(f,n)?` returns a nonempty field list or `[]` at EOF.
+  The limit applies to the entire logical record, including delimiters,
+  quotes, embedded line breaks and final LF or CRLF. Empty fields and
+  blank lines are data. A quote inside a quoted field is doubled; a
+  quote in an unquoted field, text after a closing quote, bare CR outside
+  quotes, or unfinished quotes fail. `write_row(f,fields)?` quotes every
+  field and ends with CRLF. Limit 1–1,024 fields and 65,536 encoded bytes.
+- **JSON Lines.** `next(f,n)?` returns `(present, value)`, distinguishing
+  JSON null from EOF. One complete [`std.json`](../compiler/std/json.th)
+  value per line, not a streaming parser for a single giant JSON tree.
+  `write_value(f,v)?` validates the raw JSON again, rejects actual CR/LF
+  within it and writes with one LF. The same 65,536-byte ceiling applies.
+
+```text
+use std.sqlite as sql
+
+insert_one(db:sql.Database):()!str=
+ sql.exec(db,"INSERT INTO readings VALUES(42)")?
+
+demo(db:sql.Database):str!str=
+ sql.migrate(db,[["CREATE TABLE readings(n INTEGER)"]])?
+ sql.transaction(db,insert_one)?
+ sql.scalar(db,"SELECT sum(n) FROM readings")?
+
+db=sql.open(":memory:")?
+result=demo(db)
+sql.close(db)?
+print(result?)
+```
+
+- **SQLite.** Requires a [system SQLite 3 library](../examples/catalogue)
+  when called. `open(path)?` can create; `existing(path)?` requests a
+  file without creating one. Use plain local paths, not URI filenames.
+  For a fresh, temporary database use only `open(":memory:")`; `existing`
+  rejects that name because no previous contents can be reopened.
+  Up to eight connections and 32 live statements per process. IDs
+  are runtime-checked, not pointers, access controls or linear types.
+  Use only trusted database files and SQL. Do not interpolate data.
+- **One statement at a time.** `prepare(db,sql)?` accepts up to 65,536
+  bytes of SQL. Bind **every** parameter by 1-based index using
+  `bind_text(s,i,text)?`, `bind_int(s,i,n)?` or `bind_null(s,i)?` (up to
+  32 slots; use consecutive `?` placeholders). SQLite copies borrowed
+  text. `step(s)?` is true for a row, false when done. On a current
+  row use **zero-based** `is_null(s,i)?` and `column(s,i)?`. The latter
+  copies a UTF-8 text cell or a signed 64-bit integer in decimal. NULL,
+  BLOB and REAL are not implicitly stringified. The configured SQLite
+  value/row limit is 1 MiB. `reset(s)?` also clears bindings. Finish
+  every statement, including after errors, before closing the connection.
+  `finish(s)?` consumes the handle even if it reports a prior step error.
+- **Scoped operations.** `using(db,sql,fn)?` prepares, passes the
+  statement to a callback returning `T!str`, then finishes it on either
+  result. `exec(db,sql)?` drains rows. `scalar(db,sql)?` requires one
+  row and returns its first column. `transaction(db,fn)?` begins an
+  immediate transaction, calls the callback and commits on success.
+  On a returned error or failed commit it attempts rollback. No nested
+  transaction support. A callback owns neither the transaction nor the
+  supplied handle. Avoid exits or panics; return an error instead.
+- **Schema.** `migrate(db,plan)?` takes a list of versions, each a list
+  of trusted DDL or data statements. It applies missing versions and
+  records the new `PRAGMA user_version` atomically. Append versions, do
+  not edit existing ones. Negative/future versions fail. A migration's
+  initial keyword must be CREATE, ALTER, DROP, INSERT, UPDATE or DELETE;
+  no leading comments. This is a guardrail for authors, not a sandbox.
+  Keep backups and define reversals per application. Neither arbitrary
+  SQL nor the total storage of a database has a fixed memory or disk
+  budget. See [verification and limits](decisions/phase-16.md).
 
 ## Native library v1
 
@@ -407,6 +521,8 @@ a build checks that C definitions match. See the [runnable example](../examples/
 | `int`, `float`, `bool` argument/result | `int64_t`, `double`, `bool` |
 | `str` input | `ThornView`: borrowed `const char *data` plus `size_t len` for **this call only**. May contain NUL. Do not mutate, retain, release or rely on termination. |
 | `str!str` return | `ThornResult`: `ok` selects success vs error, `data` and `len` give UTF-8 bytes, `release` is the producing library's cleanup function. |
+| `[u8]` input | `ThornU8View`: borrowed, contiguous `const uint8_t *data` and `size_t len` in bytes, no UTF-8 requirement. |
+| `[u8]!str` return | `ThornU8Result`: copied byte values on success, UTF-8 error on failure. Same lifetime and release rules as `[f32]!str`. |
 | `[f32]` input | `ThornF32View`: borrowed, contiguous `const float *data`, `size_t len` in elements. Read only for the duration of the call. An empty view may use `NULL`. |
 | `[f32]!str` return | `ThornF32Result`: if `ok`, `values` holds a view copied into a new Thorn list. Otherwise `error` holds UTF-8. See ownership below. |
 
