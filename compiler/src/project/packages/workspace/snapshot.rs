@@ -53,6 +53,7 @@ fn lock_file(file: &Path) -> Result<Option<String>, String> {
 
 pub(super) struct Snapshot {
     lock: String,
+    native_owner: Option<String>,
     pub(super) images: BTreeMap<String, Image>,
 }
 
@@ -111,6 +112,7 @@ impl Workspace {
             lock.push('\n');
         }
         let mut images = BTreeMap::new();
+        let mut native_owner = None;
         let mut total = 0;
         for (name, v) in chosen {
             let index = &indexes[&name];
@@ -129,6 +131,14 @@ impl Workspace {
                     "release identity or dependencies for {name}@{v} disagree with signed index"
                 ));
             }
+            // A graph we cannot build must not displace a usable lock.
+            if !image.native.is_empty() {
+                if let Some(first) = native_owner.replace(name.clone()) {
+                    return Err(format!(
+                        "only one library-v1 native release per workspace is supported; found {first} and {name}"
+                    ));
+                }
+            }
             let hash = sha256::digest(&index.raw);
             let key = &self.publishers[&name].key;
             writeln!(lock, "release {name} {v} {key} {} {hash}", r.sha).unwrap();
@@ -139,7 +149,11 @@ impl Workspace {
             }
             images.insert(name, image);
         }
-        Ok(Snapshot { lock, images })
+        Ok(Snapshot {
+            lock,
+            native_owner,
+            images,
+        })
     }
 
     pub(super) fn change(&self, action: &[&str], dir: &Path) -> Result<(), String> {
@@ -219,15 +233,8 @@ impl Workspace {
         allowed: Option<&str>,
         dir: &Path,
     ) -> Result<(), String> {
-        let native = s
-            .images
-            .iter()
-            .filter(|(_, p)| !p.native.is_empty())
-            .collect::<Vec<_>>();
-        if native.len() > 1 {
-            return Err("only one library-v1 native release per workspace is supported".into());
-        }
-        let bridge = if let Some((name, image)) = native.first().copied() {
+        let bridge = if let Some(name) = &s.native_owner {
+            let image = &s.images[name];
             if Some(name.as_str()) != allowed {
                 return Err(format!(
                     "review {name}'s native code before using --allow-native {name}"

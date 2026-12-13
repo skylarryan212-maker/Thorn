@@ -234,8 +234,9 @@ A build or test involving a released C adapter **refuses by default**.
 After inspecting the code, use `thorn workspace build --allow-native NAME`
 or `thorn workspace test --allow-native NAME`. This is explicit trust in
 the selected source, not isolation. At most one package per workspace can
-provide a private `library-v1` bridge. Its own modules may call `native`;
-the application and other packages cannot call it directly. Dependencies
+provide a private `library-v1` bridge. If an update selects two, it names
+both and leaves the current lock in place. Only the package's own modules
+may call its `native` bridge directly. Dependencies
 are compiled from verified sources, not prebuilt foreign binaries. This
 does not add a new ABI or a native extension sandbox. Running tests or
 apps can execute their code, including any imported dependencies.

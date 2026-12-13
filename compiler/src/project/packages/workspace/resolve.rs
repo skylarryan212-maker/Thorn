@@ -55,13 +55,18 @@ pub(super) fn validate(deps: &Deps) -> Result<(), String> {
     Ok(())
 }
 
+struct Choice {
+    name: String,
+    versions: Vec<Version>,
+}
+
 // A partial assignment can be inconsistent even when each package separately
 // has a match. Backtrack on version conflicts (not fetch or signature errors).
 fn inspect(
     members: &Members,
     indexes: &Indexes,
     chosen: &Selected,
-) -> Result<Option<String>, String> {
+) -> Result<Option<Choice>, String> {
     let mut missing = None;
     let mut edges = BTreeMap::new();
     for (name, m) in members {
@@ -101,6 +106,29 @@ fn inspect(
             }
         }
     }
+    // Never spend a search state on a release already excluded by the graph.
+    // Otherwise the final, irrelevant candidate can hide a transitive conflict.
+    let mut versions = Vec::new();
+    if let Some(name) = &missing {
+        'version: for &v in indexes[name].versions.keys().rev() {
+            for req in edges.values().filter_map(|deps| deps.get(name)) {
+                if !accepts(req, v)? {
+                    continue 'version;
+                }
+            }
+            versions.push(v);
+        }
+        if versions.is_empty() {
+            let reasons = edges
+                .iter()
+                .filter_map(|(owner, deps)| {
+                    deps.get(name)
+                        .map(|req| format!("{owner} requires {name} {req}"))
+                })
+                .collect::<Vec<_>>();
+            return Err(format!("no matching release: {}", reasons.join("; ")));
+        }
+    }
     // Topological elimination also covers cycles crossing member boundaries.
     while !edges.is_empty() {
         let Some(&leaf) = edges
@@ -111,7 +139,7 @@ fn inspect(
         };
         edges.remove(leaf);
     }
-    Ok(missing)
+    Ok(missing.map(|name| Choice { name, versions }))
 }
 
 pub(super) fn solve(members: &Members, indexes: &Indexes) -> Result<Selected, String> {
@@ -121,22 +149,20 @@ pub(super) fn solve(members: &Members, indexes: &Indexes) -> Result<Selected, St
         chosen: &mut Selected,
         budget: &mut usize,
     ) -> Result<(), String> {
-        if *budget == 0 {
-            return Err("version search limit reached; use narrower constraints".into());
-        }
         *budget -= 1;
-        let Some(name) = inspect(members, indexes, chosen)? else {
+        let Some(Choice { name, versions }) = inspect(members, indexes, chosen)? else {
             return Ok(());
         };
         let mut reason = String::new();
-        for &v in indexes[&name].versions.keys().rev() {
+        for v in versions {
+            if *budget == 0 {
+                reason = "version search limit reached; use narrower constraints".into();
+                break;
+            }
             chosen.insert(name.clone(), v);
             match search(members, indexes, chosen, budget) {
                 Ok(()) => return Ok(()),
                 Err(e) => reason = e,
-            }
-            if *budget == 0 {
-                break;
             }
         }
         chosen.remove(&name);

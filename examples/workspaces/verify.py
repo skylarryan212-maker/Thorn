@@ -213,9 +213,25 @@ def exercise(root, thorn):
         # Explicitly incompatible direct vs transitive constraints.
         write(direct, direct.read_text().replace("^1.0.0", "=1.1.0"))
         before = (c / lock.name).read_bytes()
-        ws(c, "update", fail="workspace resolution failed")
+        ws(c, "update", fail="relay requires telemetry ^2.0.0; summary requires telemetry ^1.0.0")
         assert (c / lock.name).read_bytes() == before
         ws(c, "build", *ALLOW, fail="workspace resolution failed")
+        # A compatible relay update introduces a second native adapter.
+        # Reject this before switching locks; the old graph must still build.
+        write(direct, direct.read_text().replace("=1.1.0", "^1.0.0"))
+        alternate = a / "alternate"
+        shutil.copytree(telemetry, alternate)
+        write(alternate / "thorn.toml", initial.replace('"telemetry"', '"alternate"'))
+        ws(alternate, "publish", public, issuer)
+        write(relay_manifest, relay_base.replace("1.0.0", "1.2.0", 1) + 'alternate = "^1.0.0"\n')
+        ws(relay, "publish", public, issuer_b)
+        write(relay_manifest, relay_base)
+        config = c / "thorn.workspace"
+        write(config, config.read_text() + f"publisher alternate {pub} {base}\n")
+        ws(c, "update", fail="only one library-v1 native release")
+        assert (c / lock.name).read_bytes() == before
+        ws(c, "build", *ALLOW)
+        expect(c, True)
         # Wrong signer, modified index and corrupted archive all fail
         # before replacing a consumer's last good lock.
         write(settings, cfg.replace(pub, pub_b))

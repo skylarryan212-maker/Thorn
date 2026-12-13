@@ -122,3 +122,26 @@ Windows and macOS. The signed HTTPS exercise is Linux-only: no Windows
 OpenSSL installation, macOS signing workflow, public service, external
 publisher, key custody process, real-world uptime, new self-hosted commands
 or speed claims were tested. The outside Phase 13 trial remains separate.
+
+## Independent review
+
+A separate OpenAI reviewer checked [PR #92](https://github.com/skylarryan212-maker/Thorn/pull/92)
+at `3a67e9a` against `5f50e5e` in a fresh clone. Two changes followed:
+
+1. An exact relay requirement was blamed for a conflict between its
+   telemetry 2.x dependency and a second member's telemetry 1.x constraint.
+   The resolver now skips versions already ruled out, names the conflicting
+   requirements and distinguishes an exhausted search from a conflict.
+2. An update could replace a working lock with two native adapters, which
+   no build could use. The snapshot now rejects that combination before
+   switching locks. The regression test adds a second adapter through a
+   transitive update, then rebuilds both apps with the unchanged old lock.
+
+On the corrected Linux code, formatting, strict Clippy and 168 workspace
+tests passed, plus the separately enabled browser test. The expanded
+loopback replay passed with GCC, the debug allocator and ASan/UBSan
+without leak detection. Separate local CLI fixtures hit the 4,096-state
+limit, solved a compatible graph, read the pre-PR bridge lock with an empty
+PATH and ran the original bridge example without changing its lock.
+The native matrix checks ordinary Windows and macOS builds, not the
+Linux-only signed HTTPS replay.
