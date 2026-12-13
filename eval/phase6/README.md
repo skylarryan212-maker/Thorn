@@ -33,19 +33,25 @@ Four milestones arrive one at a time, in the same words for every language:
 
 ## Sessions
 
-- **Agent.** A Claude Code subagent with file, search and shell tools and no web access:
-  `sonnet-executor` (Claude Sonnet 5.5, high effort) or `haiku-executor` (Claude Haiku 5.5, high
-  effort). The harness, tools and Claude Code version are the same for every language. The agent's
-  instructions contain no Thorn material; only the trial directory does.
+- **Agent.** A headless Claude Code session (`claude -p`, Claude Code 2.1.335) started in the run
+  directory by [drive.py](drive.py): Claude Sonnet 5.5 or Claude Haiku 5.5 at high effort, with the
+  built-in tools Read, Write, Edit, Bash, Glob and Grep only. It has no web access, no MCP servers, no
+  skills, no user settings and no auto-memory (`--strict-mcp-config`, `--disable-slash-commands`,
+  `--setting-sources project,local`, `--settings '{"autoMemoryEnabled":false}'`), and permissions are
+  bypassed. The harness and tools are the same for every language. The only instructions file it
+  loads is the machine's global user file, which says nothing about Thorn, Rust or Python; only the
+  run directory holds Thorn material. Calibration sessions put the context before the first prompt at
+  about 8,000 tokens for Sonnet and 8,820 for Haiku: system prompt, tool definitions and that file.
 - **One session per run.** The first message holds the session rules and milestone 1
   (`trial.py brief RUN 1`). When the agent replies, its directory is copied and graded, and the next
-  milestone goes to the same agent, which keeps its whole context. The agent never sees the hidden
-  tests or their results.
+  milestone resumes the same session (`--resume`), which keeps its whole context. The agent never sees
+  the hidden tests or their results.
 - **Directory.** Each run starts from a fresh copy of the starter in `%TEMP%/p6/rNN`, the same path
   length for every run. The agent is told to work only there, with absolute paths.
 - **Stopping.** The agent is told to reply `STUCK` once a milestone has taken about 60 tool calls. A
-  milestone that reaches 120 tool calls is stopped. Either way its snapshot is graded as it is and
-  the session continues with the next milestone.
+  milestone that reaches 120 turns is stopped (`--max-turns 120`), as is one still running after 75
+  minutes. Either way its snapshot is graded as it is and the session continues with the next
+  milestone.
 - **Order.** Runs start in waves with one run of each language for the same model, so machine load
   and time of day fall on every language alike. At most four sessions run at once.
 
@@ -122,4 +128,9 @@ with Zig 0.17.1 as Thorn's C compiler.
 
 ## Deviations
 
-None yet.
+- **2026-12-13, before any trial: sessions instead of subagents.** The first version of this
+  protocol ran each trial as a Claude Code subagent of the coordinating session. Calibration probes
+  showed that a subagent receives the coordinating session's cached project instructions, which
+  then included this repository's AGENTS.md: 57,645 characters about Thorn, sent to every agent in
+  every language. That cache cannot be cleared from inside the session. Trials therefore run as
+  separate headless sessions, as described above. No trial had started.
