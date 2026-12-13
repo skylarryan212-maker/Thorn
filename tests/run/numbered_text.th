@@ -1,0 +1,20 @@
+walk(s,d)=
+ saved=[]
+ for i,w in s.split(d).enumerate:
+  saved.push((i,w))
+  s="edited";d="changed"
+  if i==1:i=70;continue
+  if i==3:break
+  w+="!"
+ saved
+print(walk("a::::β::last::tail","::"))
+s="aa\r\n\nlast\r"
+r=[]
+for i,s in s.lines.enumerate:r.push((i,s))
+print(r)
+for j,ch in "ζ".lower.chars.enumerate:print(j,ch)
+s="R 2 a-b  test"
+for i,w in s.words.enumerate:print(i,w)
+for i,w in s.split.enumerate:print(i,w)
+s="||x|"
+for i,w in s.split("|").enumerate:print(i,w.len)

@@ -4656,9 +4656,19 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             TFor::List {
                 vars: ForVars::One(var),
                 list,
-            } if string_pieces(list).is_some() => {
-                // `for l in s.lines`: walk the pieces without building the list. Each piece is a
-                // new reference that moves into the loop variable.
+            }
+            | TFor::Enumerate {
+                vars: ForVars::One(var),
+                list,
+                ..
+            } if string_pieces(list).is_some_and(|(_, s, _)| {
+                // Keep fixed literal tables on the existing enumeration path.
+                matches!(header, TFor::List { .. }) || !matches!(s.kind, TExprKind::Str(_))
+            }) =>
+            {
+                // Walk the same pieces the list builder would push. Keep the
+                // input and separator alive even if a binder or body replaces
+                // either variable. This does not opt into block-wise stdin.
                 let (kind, s, sep) = string_pieces(list).unwrap();
                 let Seq::Pieces { kind, src, sep } =
                     self.open_pieces(fx, kind, s, sep, self.line(list.span))
@@ -4669,11 +4679,23 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                 let piece = fx.tmp_plain(self.cty(Ty::STR));
                 let sep = sep.map_or(String::new(), |s| format!("{s}, "));
                 fx.line(&format!("{pos} = 0;"));
+                let ordinal = if let TFor::Enumerate { index, .. } = header {
+                    let i = fx.tmp_plain("int64_t".into());
+                    fx.line(&format!("/* numbered text pieces */ {i} = 0;"));
+                    Some((lname(fx, *index), i))
+                } else {
+                    None
+                };
                 fx.line("for (;;) {");
                 fx.indent += 1;
                 fx.line(&format!(
                     "if (!str_next_{kind}({src}, {sep}&{pos}, &{piece})) break;"
                 ));
+                if let Some((binder, i)) = ordinal {
+                    // Only publish a successful step. The next index cannot
+                    // depend on assignment to the binder or on a continue.
+                    fx.line(&format!("{binder} = {i}; {i} = rt_len_add({i}, 1);"));
+                }
                 let v = lname(fx, *var);
                 fx.line(&format!("release_str({v}); {v} = {piece};"));
                 self.loop_body(fx, body);
