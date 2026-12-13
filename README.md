@@ -64,7 +64,9 @@ to share a pinned library and build offline.
 [Measured comparisons](examples/compare) · [Design and limits](docs/decisions/phase-5.md)
 
 For numerical code, try the [500 Hz simulation and 48 kHz audio project](examples/realtime)
-with [checked no-allocation kernels](docs/decisions/phase-9.md).
+with [checked no-allocation kernels](docs/decisions/phase-9.md). For explicit GPU dispatch and a
+CPU fallback, see the [OpenCL heat grid](examples/heat_grid) and
+[transfer-inclusive measurements](docs/decisions/phase-10.md).
 
 ### Checking library exports
 

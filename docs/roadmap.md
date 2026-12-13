@@ -49,6 +49,8 @@ The sequence below is proposed, not a release schedule. Later milestones can mov
 
 **Unlock:** Run a meaningful Thorn workload on a GPU through a supported backend, with an explicit CPU fallback.
 
+**Implementation:** [Heat grid](../examples/heat_grid), [buffer contract and hardware measurements](decisions/phase-10.md).
+
 - Specify buffer layout, ownership, transfers, synchronization, and numeric semantics. Start with explicit dispatch and a narrow kernel API. Automatic offload stays research.
 - **Flagship and done when:** Run a particle or grid workload through both paths. Publish output agreement, device and host memory, end-to-end time including transfers, break-even size, and the behavior when the accelerator is unavailable.
 
