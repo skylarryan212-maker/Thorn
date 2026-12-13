@@ -1,0 +1,2 @@
+now():int
+wait_until(int):bool

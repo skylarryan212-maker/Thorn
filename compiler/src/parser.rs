@@ -251,6 +251,14 @@ impl<'a, 'b> Parser<'a, 'b> {
                 {
                     prog.uses.push(self.use_line()?);
                 }
+                Tok::Ident(w)
+                    if self.v1 && w == "no_alloc" && matches!(self.peek_at(1), Tok::Ident(_)) =>
+                {
+                    self.bump();
+                    let mut def = self.fn_def()?;
+                    def.no_alloc = true;
+                    prog.fns.push(def);
+                }
                 Tok::Type => prog.types.push(self.type_def()?),
                 Tok::Ident(_) if self.is_fn_def() => prog.fns.push(self.fn_def()?),
                 Tok::Indent => return Err(Diag::new(self.span(), "unexpected indentation")),
@@ -378,6 +386,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             }
         };
         Ok(FnDef {
+            no_alloc: false,
             name,
             span: name_span,
             params,

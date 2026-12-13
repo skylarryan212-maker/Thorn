@@ -633,3 +633,25 @@ fn bridge_example_builds_with_its_vendored_source_pin() {
         }
     }
 }
+
+#[test]
+fn no_alloc_rejects_calls_through_the_native_bridge() {
+    let d = Scratch::project();
+    d.write(
+        "thorn.toml",
+        "[package]\nname=\"hot\"\nversion=\"0.1.0\"\nedition=\"v1\"\nnative=\"bridge-v1\"\n",
+    );
+    fs::create_dir(d.0.join("native")).unwrap();
+    d.write("native/bridge.abi", "now():int\n");
+    d.write("native/bridge.c", "/* not needed for checking */\n");
+    d.write(
+        "src/main.th",
+        "use native\nhelper()=native.now()\nno_alloc step()=helper()\nprint(step())\n",
+    );
+    let o = d.invoke(&["check", "--diagnostic-format=json"]);
+    let report = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        !o.status.success() && report.contains("no_alloc cannot verify an external call"),
+        "{o:?}"
+    );
+}

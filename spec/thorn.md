@@ -124,6 +124,11 @@ marked `&` (`add(&p.xs,1)`, `swap(&a,&b)`) or written before the method (`ys.add
 can hand over a uniquely owned local used only as that argument. A top-level variable read by a
 function is not handed over: its old value remains visible until the call returns.
 
+**Numerical kernels.** `no_alloc gain(&xs:[f32],k:f32)=...` checks the body and
+its direct calls for Thorn heap allocation. Use scalars, range loops and flat
+unique `&` buffers (index, length, element updates). A shared buffer stops
+before entry. Argument setup is outside. See [limits](../docs/decisions/phase-9.md).
+
 **Method syntax.** `a.f(b)` means `f(a,b)`, and `a.f` means `f(a)` when `f` is not a field of `a`.
 A trailing lambda is the last argument: `xs.map{_*2}` is `map(xs,{_*2})`, `xs.fold(0){a,x->a+x}` is
 `fold(xs,0,{a,x->a+x})`. Chains read left to right: `stdin.lines.map{int(_)}.sum`.

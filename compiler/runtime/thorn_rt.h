@@ -413,6 +413,41 @@ RT_FN void *rt_table_realloc(void *p, size_t bytes) {
 }
 #endif
 
+/* A no_alloc program is always built with the whole runtime. Guard the
+   allocation API itself, not just calls into libc: reusing a free-list block
+   is also an allocation. Place the hooks after allocator internals so a nested
+   calloc -> alloc or realloc -> alloc counts as one request. */
+#ifdef THORN_NO_ALLOC
+static RT_LOCAL int rt_hot_line;
+#ifdef THORN_ALLOC_AUDIT
+static RT_LOCAL uint64_t rt_hot_calls, rt_hot_attempts, rt_cold_requests;
+#endif
+static inline int rt_hot_enter(int line) {
+    int prev = rt_hot_line;
+    rt_hot_line = line;
+#ifdef THORN_ALLOC_AUDIT
+    rt_hot_calls++;
+#endif
+    return prev;
+}
+static inline void rt_hot_request(void) {
+    if (RT_UNLIKELY(rt_hot_line != 0)) {
+#ifdef THORN_ALLOC_AUDIT
+        rt_hot_attempts++;
+#endif
+        rt_panic(rt_hot_line, "allocation forbidden inside no_alloc");
+    }
+#ifdef THORN_ALLOC_AUDIT
+    rt_cold_requests++;
+#endif
+}
+#define rt_alloc(...) (rt_hot_request(), rt_alloc(__VA_ARGS__))
+#define rt_calloc(...) (rt_hot_request(), rt_calloc(__VA_ARGS__))
+#define rt_realloc(...) (rt_hot_request(), rt_realloc(__VA_ARGS__))
+#define rt_table_alloc(...) (rt_hot_request(), rt_table_alloc(__VA_ARGS__))
+#define rt_table_realloc(...) (rt_hot_request(), rt_table_realloc(__VA_ARGS__))
+#endif
+
 static inline int64_t rt_grow(int64_t cap, int64_t need) {
     int64_t c = 4;
     /* If speculative growth doesn't fit, request only the size actually needed. */
@@ -3075,6 +3110,12 @@ RT_FN void rt_init(int argc, char **argv, const char *file) {
 /* The program finished normally. */
 RT_FN void rt_finish(void) {
     rt_flush();
+#if defined(THORN_NO_ALLOC) && defined(THORN_ALLOC_AUDIT)
+    /* Thread-local: this summary covers the owner thread only. */
+    fprintf(stderr, "thorn no_alloc: calls=%llu allocation_attempts=%llu outside_requests=%llu\n",
+        (unsigned long long)rt_hot_calls, (unsigned long long)rt_hot_attempts,
+        (unsigned long long)rt_cold_requests);
+#endif
 #ifdef THORN_DEBUG_ALLOC
     if (rt_stdin_cache) rt_forever++;
     if (rt_live != rt_forever) {

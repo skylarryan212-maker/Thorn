@@ -541,6 +541,7 @@ impl<'p> Checker<'p> {
         let main = self.main;
         let body = self.block(cx, main, false)?;
         Ok(TFn {
+            no_alloc: false,
             name: "main".into(),
             params: vec![],
             inout: vec![],
@@ -565,6 +566,7 @@ impl<'p> Checker<'p> {
         self.finish_body(cx, &mut body, def.span, name)?;
         let ret = cx.ret;
         let f = TFn {
+            no_alloc: def.no_alloc,
             name: mangle(name, cx.fn_id),
             params,
             inout: def.params.iter().map(|p| p.inout).collect(),
@@ -712,6 +714,7 @@ impl<'p> Checker<'p> {
         };
         self.finish_body(cx, &mut block, lambda.span, "lambda")?;
         Ok(TFn {
+            no_alloc: false,
             name: format!("lambda_{}", cx.fn_id),
             inout: vec![false; ps.len()],
             params: ps,
@@ -3321,6 +3324,7 @@ impl<'p> Checker<'p> {
         let callee = self.mk(fty, span, TExprKind::EnvSelf);
         let call = self.mk(ret, span, TExprKind::CallFn(Box::new(callee), args));
         TFn {
+            no_alloc: false,
             name: format!("fncall_{id}"),
             params: (0..params.len() as LocalId).collect(),
             inout: vec![false; params.len()],
@@ -4420,6 +4424,7 @@ impl<'p> Checker<'p> {
         if self.v1 {
             check_global_refs(&fns, &globals)?;
             crate::task_check::check(&self.t, &fns)?;
+            crate::no_alloc::check(&self.t, &fns)?;
         }
         Ok(TProgram {
             types: self.t,

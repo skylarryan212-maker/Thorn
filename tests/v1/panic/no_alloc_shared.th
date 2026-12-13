@@ -1,0 +1,6 @@
+# panic: no_alloc requires a unique buffer
+no_alloc tick(&xs)=xs[0]+=1
+xs=[1]
+alias=xs
+tick(&xs)
+print(alias)

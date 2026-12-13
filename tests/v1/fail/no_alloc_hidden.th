@@ -1,0 +1,7 @@
+# error: no_alloc cannot verify
+hidden(x)=
+ if x>3:print(x)
+ x
+helper(x)=hidden(x)*2
+no_alloc step(x)=helper(x)+1
+print(step(1))

@@ -36,6 +36,9 @@ The sequence below is proposed, not a release schedule. Later milestones can mov
 
 **Unlock:** Run meaningful simulation and audio workloads with a testable hot-path allocation contract.
 
+**Implementation:** [Checked numerical kernels](decisions/phase-9.md) and
+[fixed-step simulation and paced audio](../examples/realtime).
+
 - Use typed contiguous buffers and suitable math/SIMD support; investigate explicit ownership and layout controls only where profiling justifies them.
 - Define a scoped no-allocation guarantee and what external calls it covers. Measure allocation counts and over-budget behavior; don't promise hard deadlines on ordinary desktop OSes.
 - **Flagship and done when:** Run a fixed-step simulation and a real-time audio processing example. Verify physics outputs against a reference and document tolerance where floating-point results differ. Report latency distribution, memory use and allocation counts in the marked hot regions.
