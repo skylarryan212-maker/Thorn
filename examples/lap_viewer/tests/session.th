@@ -8,7 +8,10 @@ cars=session.parse(s)?
 if cars.len!=2||cars[0].car!="B"||cars[1].mean!=71001||cars[0].best!=71001:panic("rank or mean")
 data=json.fields(json.parse(session.report(s)?)?)?
 if data["total"].raw!="4"||json.elements(data["cars"])?.len!=2:panic("report")
-for text in ["","a,b,c","A,1,0","A,0,1","A,1,9\nA,1,8","A,4,9\nA,3,8","A,1,86400001","A,1,","A,1.0,4"," ,1,4","A\t,1,4","A,1,2,3"]:
+inside="Two"+chr(160)+"Words"
+accepted=session.parse("car,lap,ms\n{inside},1,1\n")?
+if accepted[0].car!=inside:panic("internal space")
+for text in ["A"+chr(160)+",1,1",chr(12288)+"A,1,1","","a,b,c","A,1,0","A,0,1","A,1,9\nA,1,8","A,4,9\nA,3,8","A,1,86400001","A,1,","A,1.0,4"," ,1,4","A\t,1,4","A,1,2,3"]:
  match session.parse("car,lap,ms\n"+text):
   Ok(_):panic("accepted invalid input")
   Err(_):continue

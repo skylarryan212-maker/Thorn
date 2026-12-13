@@ -9,6 +9,12 @@ _decimal(s:str):int!str=
   if c<"0"||c>"9":return Err("use digits 0 through 9")
  int(s)?
 
+# Thorn trim is ASCII-only. Check the rest of Unicode White_Space at the
+# boundaries too, without changing ordinary spaces inside a car name.
+_edge_space(c:str)=
+ n=ord(c)
+ n==32||n==133||n==160||n==5760||(n>=8192&&n<=8202)||n==8232||n==8233||n==8239||n==8287||n==12288
+
 parse(csv:str):[Stint]!str=
  rows=csv.lines
  if rows.len<2||rows[0]!="car,lap,ms":return Err("Start with car,lap,ms and at least one timed lap.")
@@ -18,7 +24,7 @@ parse(csv:str):[Stint]!str=
   cols=rows[i].split(",")
   if cols.len!=3:return Err("Line {i+1}: expected car,lap,ms.")
   car,lap,time=cols
-  if !car||car.trim!=car||car.len>32||"\"" in car:return Err("Line {i+1}: invalid car name.")
+  if !car||car.len>32||_edge_space(car[0])||_edge_space(car[-1])||"\"" in car:return Err("Line {i+1}: invalid car name.")
   for c in car:
    if ord(c)<32||ord(c)==127:return Err("Line {i+1}: invalid car name.")
   no=_decimal(lap)??return Err("Line {i+1}: use a whole lap number.")
