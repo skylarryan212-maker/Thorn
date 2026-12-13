@@ -54,6 +54,10 @@ executable in `target/`. Use `thorn new my-app` in an empty parent directory
 to start your own. Projects use v1; passing a file path keeps the standalone
 behavior described above.
 
+For an app with a UI, [build the lap viewer](examples/lap_viewer). The desktop and
+browser packages use the same Thorn timing engine. See [source distribution](docs/projects.md#sharing-source-packages)
+to share a pinned library and build offline.
+
 [Project guide](docs/projects.md) · [Local HTTP example](examples/pitwall) ·
 [Bounded workers](docs/tasks.md) · [Concurrent Pitwall](examples/pitwall_pool) ·
 [Native bridge and dependencies](examples/bridge) ·

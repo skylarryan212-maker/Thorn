@@ -15,7 +15,8 @@ This is the handoff file for anyone who works on Thorn, AI agent or person. It c
 | 5. Usable | Standard library in Thorn, C interop, build tool, formatter, language server | **Done and independently reviewed**, [#54](https://github.com/skylarryan212-maker/Thorn/pull/54); [guide](docs/projects.md), [scope and review](docs/decisions/phase-5.md) |
 | 6. AI learnability at scale | The headline claim, measured on realistic multi-file work | **Ready, not started**; [study plan](https://github.com/skylarryan212-maker/Thorn/issues/12) |
 | 7. Concurrent services | Bounded workers and HTTP services | [Implemented and measured on Linux](docs/decisions/phase-7.md); independent review and native CI pending |
-| 8+. Domains | Web, desktop, real time, GPU, embedded, operating systems; self-hosting | Planned |
+| 8. Applications and distribution | [Lap viewer](examples/lap_viewer), WebAssembly and source packages | [Implemented and measured](docs/decisions/phase-8.md); independent review and CI pending |
+| 9+. Domains | Real time, GPU, embedded, operating systems; self-hosting | Planned |
 
 **Phase status:** [Phase 5](#phase-5-usable-for-real-software) is complete. [Phase 6](#phase-6-ai-learnability-at-scale) is ready to start, but no study has been launched; coordinate the pilot in [#12](https://github.com/skylarryan212-maker/Thorn/issues/12). Phase 4 stays open as continuous work: [#38](https://github.com/skylarryan212-maker/Thorn/issues/38) tracks performance. [#39](https://github.com/skylarryan212-maker/Thorn/issues/39) added a configurable Unix build cache budget. Keep the independent Phase 4 architecture and optimization reviews separate ([#24](https://github.com/skylarryan212-maker/Thorn/issues/24), [#34](https://github.com/skylarryan212-maker/Thorn/issues/34)).
 
@@ -406,7 +407,7 @@ See the [future roadmap](docs/roadmap.md) for the proposed sequence and the [62-
 | Phase | Capability |
 | --- | --- |
 | 7. Concurrent services | [Structured tasks](docs/tasks.md), [concurrent Pitwall](examples/pitwall_pool) and [deployment evidence](docs/decisions/phase-7.md). |
-| 8. Applications and distribution | Build and share desktop and browser apps with pinned dependencies. |
+| 8. Applications and distribution | [Desktop and browser apps](examples/lap_viewer) with [pinned dependencies](docs/projects.md#sharing-source-packages). |
 | 9. Real-time and numerical software | Build simulation and audio software with verifiable hot-path contracts. |
 | 10. Accelerated compute | Run an explicit GPU workload with a checked CPU fallback. |
 | 11. Self-hosting | Build Thorn with a Thorn-built compiler and verify parity. |

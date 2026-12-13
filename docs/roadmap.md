@@ -24,6 +24,8 @@ The sequence below is proposed, not a release schedule. Later milestones can mov
 
 **Unlock:** Build and share apps with an actual UI, with documented dependency and deployment workflows.
 
+**Implementation:** [Pitwall lap viewer](../examples/lap_viewer), [package transfers and browser builds](projects.md#sharing-source-packages), [measured results and limits](decisions/phase-8.md). Independent review and CI pending.
+
 - Start with a native desktop app through a supported GUI toolkit. Then add a browser target, for example WebAssembly plus a narrow browser API bridge, without assuming desktop and browser share all APIs.
 - Support fetching versioned source packages with integrity checking, explicit lock updates, and an offline/vendor path. A hosted public registry is a separate service decision, not a condition for the compiler to build a shareable app. Keep native dependency execution outside the default path.
 - **Flagship and done when:** Build and distribute a lap viewer with shared Thorn logic in the supported desktop and browser targets. A second person can install pinned dependencies, build both targets, and run them from clean instructions. Report artifact size, startup latency, portability, and what the toolkit still handles.

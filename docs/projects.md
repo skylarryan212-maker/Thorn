@@ -15,7 +15,7 @@ thorn fmt --check
 
 The result is `Hello, Vega!`. Run `target/race_day` (`target\race_day.exe` on Windows)
 without Thorn installed. The compiler embeds the standard library. There is
-no global package installation step, C compiler at runtime or remote dependency fetch.
+no global package installation step, C compiler at runtime or automatic dependency fetch.
 
 **Project or file?** With no file argument, commands look in the current
 directory and its parents for `thorn.toml`. A project opts into v1. From a
@@ -29,6 +29,7 @@ Run these from the checkout after installing the tool:
 
 | Directory | Try | What to inspect |
 |---|---|---|
+| [lap_viewer](../examples/lap_viewer) | `thorn deps`, `python tools/package.py` | Tk desktop app and static WebAssembly browser app sharing one Thorn engine |
 | [laps](../examples/laps) | `thorn test`, `thorn run -- fixtures/laps.csv` | Validated synthetic records, stable JSON summaries, recoverable errors |
 | [pitwall](../examples/pitwall) | `thorn test`, `thorn run -- 0 2` | The actual port printed first, then two HTTP requests on loopback |
 | [pitwall_pool](../examples/pitwall_pool) | `thorn test`, `thorn run -- 0 3 4 32 2000` | Concurrent requests, lap summaries, overload and drain counters |
@@ -106,7 +107,7 @@ together. Neither builds nor checks rewrite pins. When there are dependencies, m
 - Dependency paths are slash-separated local directory names using letters,
   numbers, dashes and underscores. They are relative to the declaring manifest.
   A nested package can refer to a sibling via `../sibling` within the top
-  project's directory. No absolute paths, links, remote URLs or install hooks.
+  project's directory. No absolute paths, links, remote URLs or install hooks in the manifest.
   A nested `thorn.toml` marks a separate project even inside `src/` or `tests/`:
   its modules and formatting are not part of the parent project.
 - Each application sees a single version/location for each package name.
@@ -121,6 +122,44 @@ together. Neither builds nor checks rewrite pins. When there are dependencies, m
   binaries, native headers and the C toolchain are not dependency pins. The
   manager has no remote registry, global resolver, native dependency hooks or
   published binary format.
+
+## Sharing source packages
+
+`thorn pack` and `thorn fetch` are **explicit** transfers. Ordinary `build`, `check`, `test` and `deps` never go to the network, discover newer versions, or run an installer. No central registry is required.
+
+1. In a standalone v1 library, run `thorn check` and `thorn test`, then `thorn pack`. This writes `target/NAME-VERSION.thpkg` and prints its exact identity and SHA-256. Publish the archive separately from a trusted copy of the digest. Verify you have permission to share all included sources; keep license and attribution material alongside the archive.
+2. In an application, use `thorn fetch NAME@MAJOR.MINOR.PATCH FILE_OR_HTTPS SHA256`. Use either a local regular file or a direct public `https://` URL. Obtain the 64 hex digits (optionally prefixed `sha256:`) from an independent trusted source or an already-reviewed lock. This is an integrity check, **not** proof that the source or publisher can be trusted.
+3. Fetch checks the digest and declared identity before creating `vendor/NAME-MAJOR-MINOR-PATCH`. It refuses to replace an existing directory and changes neither manifest nor lock. Review the files. For a **new** dependency, use `thorn add vendor/NAME-MAJOR-MINOR-PATCH`. For an **upgrade**, fetch a distinct version, review it, change the existing path in `thorn.toml`, and run `thorn lock` explicitly. Review all changed pins. For a **restore** at the same path, do not refresh anything; run `thorn deps`. Commit the vendor tree, manifest and lock together.
+4. Distribute that project for offline builds. The remote origin and curl are not needed after vendoring.
+
+For example, from the [lap viewer](../examples/lap_viewer) directory, pack the included pace library, then try a new app. This demo uses a local archive rather than a server:
+
+```sh
+cd vendor/pace-1-0-0
+thorn pack
+cd ../..
+thorn new demo
+cd demo
+thorn fetch pace@1.0.0 ../vendor/pace-1-0-0/target/pace-1.0.0.thpkg sha256:722fcdc8be29b65edfc45b8a843aaaea225aef8be755302f905dd886bdd8d285
+thorn add vendor/pace-1-0-0
+thorn deps
+```
+
+To test it, replace `demo/src/main.th` with `use pkg.pace` and `print(pace.clock(71425))` on separate lines. `thorn run` should print `1:11.425`.
+
+**Format and limits.** The transferred bytes are exactly what the v1 dependency lock hashes: normalized UTF-8 `thorn.toml`, then ordered pairs of dotted module name and normalized UTF-8 source, sorted by module name. Every field starts with its byte count as an unsigned big-endian 64-bit integer. CRLF becomes LF. There are no arbitrary file paths, permissions or executable hooks. Only standalone libraries with `src/lib.th`, no `src/main.th`, no native declaration and no dependencies can be packed. Local projects can still use dependency graphs as before. Non-source files are omitted. Limit 8 MiB per archive, 1,024 modules, up to 16 components per dotted key, 128 bytes per key, portable lowercase identifiers up to 64 bytes each (no keywords or conventional Windows device names). For HTTPS, use curl with TLS support on PATH. The explicit fetch disables URL expansion, redirects and curl configuration files, times out after 60 seconds and bounds the bytes read.
+
+## Browser commands
+
+Run `thorn build --web` in a v1 application with the optional Zig 0.14.1 SDK available (`python -m pip install ziglang==0.14.1` in a virtual environment, or `zig` on PATH). This writes `target/NAME.wasm` and `target/thorn.mjs`. Copy them alongside your web page. In a browser ES module:
+
+```js
+import {run} from "./thorn.mjs";
+const module = await WebAssembly.compile(await (await fetch("./demo.wasm")).arrayBuffer());
+const {status, stdout, stderr} = await run(module, "input text", ["argument"]);
+```
+
+Reuse the compiled module. Each call creates a fresh instance with independent stdin, arguments and output. A nonzero program exit returns a nonzero status; load failures, resource-limit traps or unsupported imports throw. The bridge accepts a string or `Uint8Array` and returns UTF-8 text; it is not a binary protocol. Execute expensive work in a worker rather than on the UI thread. The browser profile has no filesystem, OS/native bridge, clocks, tasks or HTTP. The web host decides which data to pass; it does not expose a DOM, network or process API to Thorn. The [lap viewer](../examples/lap_viewer) and [target limits](decisions/phase-8.md) demonstrate both paths.
 
 ## Standard modules
 
