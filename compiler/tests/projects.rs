@@ -8,6 +8,7 @@ use std::{
 };
 
 mod browser;
+mod distribution;
 mod tasks;
 
 pub struct Scratch(pub PathBuf);

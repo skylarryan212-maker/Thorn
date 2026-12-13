@@ -157,6 +157,13 @@ struct Manifest {
     deps: BTreeMap<String, String>,
 }
 
+fn valid_version(version: &str) -> bool {
+    version.split('.').count() == 3
+        && version
+            .split('.')
+            .all(|x| x.parse::<u32>().is_ok_and(|n| n.to_string() == x))
+}
+
 impl Manifest {
     fn parse(s: &str) -> Result<Self, String> {
         let mut package = BTreeMap::new();
@@ -218,11 +225,7 @@ impl Manifest {
             return Err("set package.edition = \"v1\"".into());
         }
         let version = field("version")?;
-        if version.split('.').count() != 3
-            || !version
-                .split('.')
-                .all(|x| x.parse::<u32>().is_ok_and(|n| n.to_string() == x))
-        {
+        if !valid_version(version) {
             return Err("package.version must be MAJOR.MINOR.PATCH".into());
         }
         Ok(Self {

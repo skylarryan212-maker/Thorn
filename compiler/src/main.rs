@@ -19,6 +19,8 @@ usage:
   thorn new [--lib] NAME                   create a new v1 application or library
   thorn lsp [--v1]                         editor server on stdin/stdout
   thorn fmt [--v1] [--check] [FILE.th ...] compact sources or report pending edits
+  thorn pack                              bundle a standalone source library
+  thorn fetch NAME@VERSION FILE|HTTPS SHA256  vendor a pinned source library
   thorn add vendor/NAME                    add a local source dependency
   thorn deps | lock                        list pins or explicitly update them
   thorn build --web                        build a project for the browser with Zig
@@ -230,6 +232,14 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         "new" if args.len() == 3 && args[1] == "--lib" => {
             project::new(std::path::Path::new(&args[2]), true)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "pack" if args.len() == 1 => {
+            project::packages::pack()?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "fetch" if args.len() == 4 => {
+            project::packages::fetch(&args[1], &args[2], &args[3])?;
             Ok(ExitCode::SUCCESS)
         }
         "add" if args.len() == 2 => {
