@@ -1,0 +1,17 @@
+use stats
+check(got:int,want:int)=if got!=want:panic("got {got}, want {want}")
+check(stats.median([5]),5)
+check(stats.median([9,1,5]),5)
+check(stats.median([4,1]),2)
+check(stats.median([1,2]),1)
+check(stats.median([3,1,2,10]),2)
+check(stats.median([70001,70000]),70000)
+check(stats.median([100,1,50,7,3]),7)
+# tyres
+use parse
+ls=parse.laps(read("fixtures/tyres.csv")?)?
+ts=stats.tyres(ls)
+if ts.len!=5||ts[0].driver!="Vega"||ts[0].tyre!="S"||ts[0].laps!=2||ts[0].best!=71425||ts[0].mean!=71662:panic("tyre stats wrong")
+if ts.map{_.tyre}!=["S","M","H","S","M"]:panic("tyre order wrong")
+if stats.standings(ls,1).map{_.tyres}!=[["S","M","H"],["S","M"]]:panic("used tyres wrong")
+if stats.tyres(parse.laps("driver,lap,ms\nVega,1,70000\n")?).len!=0:panic("no tyres expected")

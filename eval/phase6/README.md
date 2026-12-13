@@ -109,8 +109,8 @@ starters pass 2 of the 14 milestone-1 cases.
 
 ## Measurements
 
-Each subagent transcript records, for every API call, the input (uncached, cache writes, cache reads),
-the output and its thinking subset, as reported by the API.
+Each session's transcript records, for every API call, the input (uncached, cache writes, cache
+reads), the output and its thinking subset, as reported by the API.
 
 - **Primary:** cumulative native tokens per accepted milestone: the sum over every call of the
   session of input plus output tokens, divided by the accepted milestones. For a cell, the totals of
@@ -130,10 +130,12 @@ the output and its thinking subset, as reported by the API.
 
 ## Integrity
 
-- `trial.py audit` flags tool calls that name paths outside the run directory, searches without a
-  path, shell commands that do not start in the directory, and advisor use. A run that read another
-  run's directory, the Thorn repository or the hidden tests is excluded and repeated; other flags are
-  reported with the run.
+- `trial.py audit` flags tool calls that name a path outside the run directory (file tools, searches
+  given a path, and absolute paths in shell commands), shell commands that name the home directory or
+  use `..`, and advisor use. A run that read another run's directory, the Thorn repository or the
+  hidden tests is excluded and repeated; other flags are reported with the run.
+- `tmp_audit.py` lists the `/tmp` names each run used, with the time of first and last use, and any
+  two runs that used the same name at overlapping times.
 - A run that ends early because of an API or harness failure is reported and repeated under a new
   run number.
 - Raw transcripts contain the local Claude Code configuration and are not published. Per-call usage,
@@ -159,3 +161,37 @@ with Zig 0.17.1 as Thorn's C compiler.
   then included this repository's AGENTS.md: 57,645 characters about Thorn, sent to every agent in
   every language. That cache cannot be cleared from inside the session. Trials therefore run as
   separate headless sessions, as described above. No trial had started.
+- **2026-12-13, during the laps runs: a run-specific `TEMP` for r10 and r11.** Agents write helper
+  files to `/tmp`, which Git Bash shares among all sessions, so concurrent runs could in principle use
+  each other's files. Setting `TEMP` per run was tried and dropped within minutes because Git Bash
+  maps `/tmp` once for every process; r10 and r11 started in that window. Nothing the agent saw
+  changed. Instead, `tmp_audit.py` checks every transcript for two runs using the same `/tmp` name at
+  overlapping times; it found none.
+- **2026-12-13, during the pilot, before its results were read: the audit's search rule.** The first
+  version flagged every Glob or Grep call without a path and promised to flag shell commands that do
+  not start in the run directory. Glob and Grep without a path search the session's directory, which
+  is the run's, so they are no longer flagged. The shell rule was never written into the audit;
+  `tmp_audit.py` checks it on every transcript instead. One of the 1,251 shell commands in all runs
+  did not begin with `cd` into the run directory (r22, a process listing).
+- **2026-12-13, during the budget runs: stopping hung shell commands.** On this machine `python` is
+  the Microsoft Store alias, and `python -` with an empty heredoc does not return. Some agents
+  began a shell command with one, apparently as a probe. Claude Code moves a command to the
+  background after two minutes and the agent carries on. The rest of that command (usually `sed` or
+  `perl` edits) waits for it, though, and the session does not end a milestone while it runs. In
+  laps, one such probe (r22) ended by itself after 13 minutes.
+  - Two probes (r31 and r34, after the agents had replied `DONE` to milestone 1) were stopped by
+    hand.
+  - From then on, `watch_probe.ps1` stopped any `python -` that had run for three minutes inside a
+    trial session.
+  - In r38 a shell waited on a `cat` reading an input that never closed; it was stopped by hand,
+    after the agent's last reply. From then on, the watcher also stopped any shell a session had
+    kept for eight minutes.
+
+  Every stop is in `runs/watch.log`. The agent sees a failed background command, as it would if the
+  command had failed by itself.
+- **2026-12-13, during the budget runs: the grader builds a copy.** `grade.py` now copies a snapshot
+  before building it, so the published snapshots stay free of build output. Every snapshot of every
+  run was graded again with the final version, with the same result as when it was taken.
+- **Not a change, but recorded:** some agents also wrote scratch files beside their run directory or
+  listed the parent directory, against the session rules. The audit lists each case with its run;
+  none read another run's files, the repository or the hidden tests, so no run was excluded.

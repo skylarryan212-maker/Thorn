@@ -57,7 +57,10 @@ def run_summary(run: str) -> dict | None:
     path = transcript_of(meta)
     if path is None:
         return None
-    analysis = Analyzer(meta["dir"], HARNESS[meta["model"]]).run(path)
+    reference = None
+    if meta["language"] == "thorn":
+        reference = (HERE / "refdocs" / f"THORN.{meta['reference']}.md").read_text(encoding="utf-8")
+    analysis = Analyzer(meta["dir"], HARNESS[meta["model"]], reference).run(path)
     milestones = {}
     previous_cost = 0.0
     for k in (1, 2, 3, 4):
@@ -86,7 +89,7 @@ def run_summary(run: str) -> dict | None:
             "source_tokens": source_tokens(trial.RUNS / run / f"m{k}"),
         }
     problems = trial.audit(run, path)
-    return {"run": run, "cell": cell_of(meta), "language": meta["language"], "model": meta["model"],
+    return {"run": run, "project": meta["project"], "cell": cell_of(meta), "language": meta["language"], "model": meta["model"],
             "reference": meta.get("reference"), "milestones": milestones,
             "compactions": analysis["compactions"], "anomalies": analysis["anomalies"],
             "audit": problems, "per_call": analysis["per_call"]}

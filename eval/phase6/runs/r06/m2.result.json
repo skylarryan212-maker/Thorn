@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 8,
+ "duration_ms": 39589,
+ "duration_api_ms": 66180,
+ "result": "DONE\n\nBoth causes were in `laps/`. In `report.py`, `table` measured each gap from the previous row instead of the leader. In `timefmt.py`, `clock` didn't pad seconds to two digits. I fixed both and added tests, and all 17 tests pass.\n\nOne slip: I briefly wrote a scratch script to `/tmp/fix.py`, outside the project directory. I deleted it, and it didn't change anything inside the project.",
+ "total_cost_usd": 0.21108129999999997,
+ "usage": {
+  "input_tokens": 18,
+  "cache_creation_input_tokens": 7720,
+  "cache_read_input_tokens": 183141,
+  "output_tokens": 4942,
+  "output_tokens_details": {
+   "thinking_tokens": 1372
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 7720,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 335,
+    "cache_read_input_tokens": 26606,
+    "cache_creation_input_tokens": 541,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 541
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-sonnet-5-5": {
+   "inputTokens": 30,
+   "outputTokens": 10319,
+   "thinkingTokens": 1723,
+   "cacheReadInputTokens": 252473,
+   "cacheCreationInputTokens": 20646,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 20646,
+   "webSearchRequests": 0,
+   "costUSD": 0.21108129999999997,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "canonicalModel": "claude-sonnet-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 40.1
+}

@@ -1,0 +1,31 @@
+use std.files
+use std.path
+use model
+use parse
+use stats
+use report
+usage="usage: laps summary [--min-laps N] FILE | laps table [--min-laps N] FILE | laps driver FILE DRIVER | laps tyres FILE"
+# Runs one command and returns its output.
+run(a:[str]):str!str=
+ match a:
+  ["summary",p]:report.summary(path.name(p),_standings(p,"1")?)
+  ["summary","--min-laps",n,p]:report.summary(path.name(p),_standings(p,n)?)
+  ["table",p]:report.table(_standings(p,"1")?)
+  ["table","--min-laps",n,p]:report.table(_standings(p,n)?)
+  ["tyres",p]:report.tyres(stats.tyre_stats(_load(p)?))
+  ["driver",p,c]:report.driver_report(_load(p)?,c)?
+  ["car",p,c]:report.driver_report(_load(p)?,c)?
+  _:Err(usage)
+# Each driver's results, leaving out drivers with fewer laps than the --min-laps text n.
+_standings(p:str,n:str):[model.DriverStats]!str=
+ m=_count(n)??return Err(usage)
+ stats.qualified(stats.standings(_load(p)?),m)
+# A whole number from 1, written with 1 to 9 digits.
+_count(s:str):int!str=
+ ok=s.len>=1&&s.len<=9&&s.chars.all{"0"<=_&&_<="9"}
+ if !ok:return Err("bad count")
+ m=int(s)?
+ m<1?Err("bad count"):m
+_load(p:str):[model.Lap]!str=
+ t=files.text(p)??return Err("cannot read {p}")
+ parse.laps(t)

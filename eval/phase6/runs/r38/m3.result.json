@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 1,
+ "duration_ms": 1394,
+ "duration_api_ms": 199385,
+ "result": "That notification is for the other stuck background command, the one with the stray `cat`. It failed, but it had already stopped mattering. The tests passed afterward (57 OK), so milestone 3 is still DONE.",
+ "total_cost_usd": 0.7077302999999998,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 829,
+  "cache_read_input_tokens": 61486,
+  "output_tokens": 68,
+  "output_tokens_details": {
+   "thinking_tokens": 0
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 829,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 4,
+    "output_tokens": 68,
+    "cache_read_input_tokens": 61486,
+    "cache_creation_input_tokens": 829,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 829
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-sonnet-5-5": {
+   "inputTokens": 96,
+   "outputTokens": 32975,
+   "thinkingTokens": 3405,
+   "cacheReadInputTokens": 1545323,
+   "cacheCreationInputTokens": 55814,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 55814,
+   "webSearchRequests": 0,
+   "costUSD": 0.7077302999999998,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "canonicalModel": "claude-sonnet-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 548.6
+}

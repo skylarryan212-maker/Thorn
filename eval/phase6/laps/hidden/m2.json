@@ -1,0 +1,139 @@
+[
+ {
+  "id": "m2-gap-3-cars",
+  "args": [
+   "table",
+   "t3.csv"
+  ],
+  "files": {
+   "t3.csv": "car,lap,ms\nVega,1,71425\nOrion,1,71900\nAtlas,1,72100\nVega,2,72000\nOrion,2,72300\nAtlas,2,72400\n"
+  },
+  "stdout": "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            2 1:11.425 1:11.712 1:11.712        -\n  2 Orion           2 1:11.900 1:12.100 1:12.100   +0.475\n  3 Atlas           2 1:12.100 1:12.250 1:12.250   +0.675\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m2-pad-table",
+  "args": [
+   "table",
+   "slow.csv"
+  ],
+  "files": {
+   "slow.csv": "car,lap,ms\nKite,1,65123\nBolt,1,66500\nKite,2,64010\nBolt,2,61009\n"
+  },
+  "stdout": "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Bolt            2 1:01.009 1:03.754 1:03.754        -\n  2 Kite            2 1:04.010 1:04.566 1:04.566   +3.001\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m2-pad-car",
+  "args": [
+   "car",
+   "slow.csv",
+   "Kite"
+  ],
+  "files": {
+   "slow.csv": "car,lap,ms\nKite,1,65123\nBolt,1,66500\nKite,2,64010\nBolt,2,61009\n"
+  },
+  "stdout": "Kite: 2 laps, best 1:04.010 on lap 2\n  1 1:05.123 +1.113\n  2 1:04.010 best\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m2-edge-table",
+  "args": [
+   "table",
+   "edge.csv"
+  ],
+  "files": {
+   "edge.csv": "car,lap,ms\nZip,1,125004\nNeo,1,59999\nZip,2,599999\n"
+  },
+  "stdout": "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Neo             1 0:59.999 0:59.999 0:59.999        -\n  2 Zip             2 2:05.004 6:02.501 6:02.501  +65.005\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m2-edge-car",
+  "args": [
+   "car",
+   "edge.csv",
+   "Zip"
+  ],
+  "files": {
+   "edge.csv": "car,lap,ms\nZip,1,125004\nNeo,1,59999\nZip,2,599999\n"
+  },
+  "stdout": "Zip: 2 laps, best 2:05.004 on lap 1\n  1 2:05.004 best\n  2 9:59.999 +474.995\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m2-summary-slow",
+  "args": [
+   "summary",
+   "slow.csv"
+  ],
+  "files": {
+   "slow.csv": "car,lap,ms\nKite,1,65123\nBolt,1,66500\nKite,2,64010\nBolt,2,61009\n"
+  },
+  "stdout": "{\"file\":\"slow.csv\",\"results\":[{\"car\":\"Bolt\",\"laps\":2,\"best_ms\":61009,\"mean_ms\":63754,\"median_ms\":63754},{\"car\":\"Kite\",\"laps\":2,\"best_ms\":64010,\"mean_ms\":64566,\"median_ms\":64566}]}\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m2-gap-min-2",
+  "args": [
+   "table",
+   "--min-laps",
+   "2",
+   "t3.csv"
+  ],
+  "files": {
+   "t3.csv": "car,lap,ms\nVega,1,71425\nOrion,1,71900\nAtlas,1,72100\nVega,2,72000\nOrion,2,72300\nAtlas,2,72400\n"
+  },
+  "stdout": "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            2 1:11.425 1:11.712 1:11.712        -\n  2 Orion           2 1:11.900 1:12.100 1:12.100   +0.475\n  3 Atlas           2 1:12.100 1:12.250 1:12.250   +0.675\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m2-table",
+  "args": [
+   "table",
+   "laps.csv"
+  ],
+  "files": {
+   "laps.csv": "car,lap,ms\nComet,1,73010\nVega,1,73200\nComet,2,72460\nVega,2,71425\nComet,3,72190\nVega,3,72120\n"
+  },
+  "stdout": "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            3 1:11.425 1:12.248 1:12.120        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m2-summary-min-2",
+  "args": [
+   "summary",
+   "--min-laps",
+   "2",
+   "min.csv"
+  ],
+  "files": {
+   "min.csv": "car,lap,ms\nAce,1,70500\nAce,2,70101\nBee,1,69900\nCat,1,71200\nCat,2,70800\nCat,3,70950\n"
+  },
+  "stdout": "{\"file\":\"min.csv\",\"results\":[{\"car\":\"Ace\",\"laps\":2,\"best_ms\":70101,\"mean_ms\":70300,\"median_ms\":70300},{\"car\":\"Cat\",\"laps\":3,\"best_ms\":70800,\"mean_ms\":70983,\"median_ms\":70950}]}\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m2-car",
+  "args": [
+   "car",
+   "laps.csv",
+   "Comet"
+  ],
+  "files": {
+   "laps.csv": "car,lap,ms\nComet,1,73010\nVega,1,73200\nComet,2,72460\nVega,2,71425\nComet,3,72190\nVega,3,72120\n"
+  },
+  "stdout": "Comet: 3 laps, best 1:12.190 on lap 3\n  1 1:13.010 +0.820\n  2 1:12.460 +0.270\n  3 1:12.190 best\n",
+  "exit": 0,
+  "stderr_contains": null
+ }
+]

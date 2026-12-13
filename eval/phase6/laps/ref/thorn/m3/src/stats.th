@@ -1,0 +1,24 @@
+use model
+# Each car's results, quickest best lap first, ties broken by car name.
+standings(laps:[model.Lap],least:int):[model.CarStats]=
+ by:{str:[model.Lap]}={}
+ for l in laps:by[l.car].push(l)
+ rs:[model.CarStats]=[]
+ for car,own in by.items:
+  if own.len<least:continue
+  ms=own.map{_.ms}
+  used=model.tyres.filter{t->own.any{_.tyre==t}}
+  rs.push(model.CarStats(car,ms.len,ms.min,ms.sum//ms.len,median(ms),used))
+ rs.sort{(_.best,_.car)}
+# Each car's results per tyre: cars in standings order, tyres in S, M, H order.
+tyre_standings(laps:[model.Lap]):[model.TyreStats]=
+ out:[model.TyreStats]=[]
+ for c in standings(laps,1):
+  for t in c.tyres:
+   ms=laps.filter{_.car==c.car&&_.tyre==t}.map{_.ms}
+   out.push(model.TyreStats(c.car,t,ms.len,ms.min,ms.sum//ms.len))
+ out
+median(ts:[int])=
+ s=ts.sort
+ n=s.len
+ n%2==1?s[n//2]:(s[n//2-1]+s[n//2])//2

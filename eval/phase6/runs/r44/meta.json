@@ -1,0 +1,42 @@
+{
+ "run": "r44",
+ "project": "budget",
+ "language": "python",
+ "model": "haiku",
+ "reference": null,
+ "dir": "%TEMP%/p6/r44",
+ "sessions": [
+  "4c202e04-2111-4fa8-b71a-eae3df135a42",
+  "4c202e04-2111-4fa8-b71a-eae3df135a42",
+  "4c202e04-2111-4fa8-b71a-eae3df135a42"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 97.7,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 18,
+   "reply": "DONE",
+   "session": "4c202e04-2111-4fa8-b71a-eae3df135a42"
+  },
+  "2": {
+   "seconds": 72.7,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 31,
+   "reply": " `tests/test_report.py` and `tests/test_cli.py`.\n\nChoices I made that you may want to change:\n- A limits file is read as UTF-8 and ignores a byte order mark, as the budget file does.\n- A limits line with a note, such as `food 200.00 weekly`, is `expected CATEGORY AMOUNT` because it has three fields.",
+   "session": "4c202e04-2111-4fa8-b71a-eae3df135a42"
+  },
+  "3": {
+   "seconds": 71.7,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 13,
+   "reply": "o check:\n- I read \"`PATH limits line N`\" as the limits file's error with the path prefixed, the same as budget files. If you wanted the bare `limits line N: ...` text, that is a one-line change.\n- A file given twice is read twice, so its entries count twice. The spec did not say, so I left it alone.",
+   "session": "4c202e04-2111-4fa8-b71a-eae3df135a42"
+  }
+ }
+}

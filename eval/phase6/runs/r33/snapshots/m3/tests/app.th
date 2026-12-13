@@ -1,0 +1,66 @@
+use app
+use std.files
+
+eq(got,want,name)=if got!=want:panic("{name}: got {got} want {want}")
+
+res(a)=match app.run(a):
+ Ok(ls):ls
+ Err(e):["ERR "+e]
+
+usage="ERR usage: budget summary FILE... | budget month YYYY-MM FILE... | budget check LIMITS YYYY-MM FILE..."
+b="fixtures/budget.txt"
+x="fixtures/extra.txt"
+l="fixtures/limits.txt"
+
+# one file, as before
+eq(res(["summary",b]),["entries 9","income 5000.00","spending 2189.70","balance 2810.30"],"summary one")
+eq(res(["month","2026-03",b])[4],"TOTAL                   1272.80","month one")
+eq(res(["check",l,"2026-03",b]),["food over by 54.20 (spent 254.20 of 200.00)"],"check one")
+
+# several files
+eq(res(["summary",b,x]),["entries 12","income 5000.00","spending 2334.80","balance 2665.20"],"summary two")
+eq(res(["summary",x,b]),res(["summary",b,x]),"summary order")
+eq(res(["summary",b,b]),["entries 18","income 10000.00","spending 4379.40","balance 5620.60"],"same file twice")
+eq(res(["month","2026-03",b,x]),["rent                    -950.00","food                    -279.30","fun                      -40.00","transport                -23.00","salary                  2500.00","TOTAL                   1207.70"],"month two")
+eq(res(["month","2026-03",x,b]),res(["month","2026-03",b,x]),"month order")
+eq(res(["month","2026-04",b,x]),["rent                    -950.00","fun                      -80.00","transport                -12.50","salary                  2500.00","TOTAL                   1457.50"],"april two")
+eq(res(["month","2026-05",b,x]),["TOTAL                      0.00"],"empty month")
+eq(res(["check",l,"2026-03",b,x]),["food over by 79.30 (spent 279.30 of 200.00)"],"check two")
+eq(res(["check",l,"2026-04",x,b]),["fun over by 30.00 (spent 80.00 of 50.00)"],"check april")
+
+# files that interleave in date order
+files.save("target/ia.txt","2026-01-01 -5.00 a\n2026-01-10 -5.00 a\n")?
+files.save("target/ib.txt","2026-01-05 -5.00 a\n2026-01-06 +9.00 c\n")?
+eq(res(["summary","target/ia.txt","target/ib.txt"]),["entries 4","income 9.00","spending 15.00","balance -6.00"],"interleaved")
+files.save("target/lim.txt","a 14.99\n")?
+eq(res(["check","target/lim.txt","2026-01","target/ia.txt","target/ib.txt"]),["a over by 0.01 (spent 15.00 of 14.99)"],"interleaved check")
+files.save("target/lim2.txt","a 15.00\n")?
+eq(res(["check","target/lim2.txt","2026-01","target/ia.txt","target/ib.txt"]),["within limits"],"at the limit")
+
+# file errors name the file as given
+files.save("target/e1.txt","2026-03-01 +1.00 a\n2026-02-01 +1.00 a\n")?
+files.save("target/e2.txt","2026-03-01 +1.00 A\n")?
+files.save("target/el.txt","# l\nfood 1.00\nfood 2.00\n")?
+eq(res(["summary","target/e1.txt"]),["ERR target/e1.txt line 2: out of date order"],"error one file")
+eq(res(["summary",b,"target/e2.txt"]),["ERR target/e2.txt line 1: bad category"],"error second file")
+eq(res(["summary","target/e2.txt","target/e1.txt"]),["ERR target/e2.txt line 1: bad category"],"first error wins")
+eq(res(["month","2026-03",b,"target/e1.txt","target/e2.txt"]),["ERR target/e1.txt line 2: out of date order"],"month error")
+eq(res(["check","target/el.txt","2026-03",b]),["ERR target/el.txt line 3: duplicate category"],"limits error")
+eq(res(["check","target/el.txt","2026-03","target/e1.txt"]),["ERR target/el.txt line 3: duplicate category"],"limits before files")
+eq(res(["check",l,"2026-03","target/e1.txt"]),["ERR target/e1.txt line 2: out of date order"],"check file error")
+# dates are only compared inside a file: the second file starts earlier than the first ends
+eq(res(["summary",b,x])[0],"entries 12","no order across files")
+
+# unreadable files
+eq(res(["summary","nope.txt"]),["ERR cannot read nope.txt"],"unreadable")
+eq(res(["summary",b,"nope.txt","target/e1.txt"]),["ERR cannot read nope.txt"],"unreadable before error")
+eq(res(["summary","target/e1.txt","nope.txt"]),["ERR target/e1.txt line 2: out of date order"],"error before unreadable")
+eq(res(["check","nope.txt","2026-03",b]),["ERR cannot read nope.txt"],"unreadable limits")
+eq(res(["check",l,"2026-03","nope.txt"]),["ERR cannot read nope.txt"],"check unreadable")
+eq(res(["check","nope.txt","2026-03","target/e1.txt"]),["ERR cannot read nope.txt"],"limits first")
+
+# arguments are checked before any file is read
+for a in [[],["summary"],["bogus",b],["month"],["month","2026-03"],["month",b,"2026-03"],["month","2026-3",b],["month","2026-13",b],["month","1999-12",b],["month","2100-01",b],["check"],["check",l],["check",l,"2026-03"],["check","2026-03",l,b],["check",l,"2026-13",b],["summary"]]:eq(res(a),[usage],"usage {a}")
+eq(res(["month","2026-13","nope.txt"]),[usage],"bad month before unreadable")
+eq(res(["check","nope.txt","2026-13","nope.txt"]),[usage],"bad month before unreadable limits")
+eq(res(["check","nope.txt","2026-03"]),[usage],"check without files")

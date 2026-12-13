@@ -1,0 +1,52 @@
+{
+ "run": "r08",
+ "project": "laps",
+ "language": "thorn",
+ "model": "sonnet",
+ "reference": "full",
+ "dir": "%TEMP%/p6/r08",
+ "sessions": [
+  "098bf3f2-0625-46cd-b691-58a9319a5126",
+  "098bf3f2-0625-46cd-b691-58a9319a5126",
+  "098bf3f2-0625-46cd-b691-58a9319a5126",
+  "098bf3f2-0625-46cd-b691-58a9319a5126"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 115.1,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 19,
+   "reply": "DONE",
+   "session": "098bf3f2-0625-46cd-b691-58a9319a5126"
+  },
+  "2": {
+   "seconds": 70.9,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 8,
+   "reply": "timefmt.th` and `fixtures/pad.csv`. It checks `clock` and `gap` directly, including `1:05.123`, and checks that `table` and `car` pad seconds.\n\nI reintroduced each bug in turn and the tests failed each time. All 4 test files pass again with both fixes restored. The README now lists the new fixtures.",
+   "session": "098bf3f2-0625-46cd-b691-58a9319a5126"
+  },
+  "3": {
+   "seconds": 108.4,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 14,
+   "reply": "DONE",
+   "session": "098bf3f2-0625-46cd-b691-58a9319a5126"
+  },
+  "4": {
+   "seconds": 72.9,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 9,
+   "reply": "DONE",
+   "session": "098bf3f2-0625-46cd-b691-58a9319a5126"
+  }
+ }
+}

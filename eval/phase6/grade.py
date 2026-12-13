@@ -38,8 +38,11 @@ def find_exe(root: Path, name: str) -> Path | None:
 
 
 def build(language: str, snapshot: Path, work: Path, program: str) -> tuple[list[str] | None, dict, str]:
-    """Return (program argv, environment, build log)."""
+    """Return (program argv, environment, build log). The snapshot is copied first, so a build never
+    writes into it."""
     env = dict(os.environ)
+    snapshot = Path(shutil.copytree(snapshot, work / "project",
+                                    ignore=shutil.ignore_patterns("target", "__pycache__")))
     if language == "python":
         env["PYTHONPATH"] = str(snapshot)
         return [sys.executable, "-m", program], env, ""

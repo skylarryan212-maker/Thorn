@@ -1,0 +1,12 @@
+14:30:43 m1 start (resume None)
+14:32:38 m1 done in 115.1 s, exit 0, success, turns 19, reply: 'DONE'
+14:32:41 m1 graded 14/14
+14:32:41 m2 start (resume 098bf3f2-0625-46cd-b691-58a9319a5126)
+14:33:52 m2 done in 70.9 s, exit 0, success, turns 8, reply: 'the tests failed each time. All 4 test files pass again with both fixes restored. The README now lists the new fixtures.'
+14:33:54 m2 graded 10/10
+14:33:54 m3 start (resume 098bf3f2-0625-46cd-b691-58a9319a5126)
+14:35:42 m3 done in 108.4 s, exit 0, success, turns 14, reply: 'DONE'
+14:35:44 m3 graded 17/17
+14:35:44 m4 start (resume 098bf3f2-0625-46cd-b691-58a9319a5126)
+14:36:57 m4 done in 72.9 s, exit 0, success, turns 9, reply: 'DONE'
+14:37:00 m4 graded 18/18

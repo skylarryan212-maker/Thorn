@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 4,
+ "duration_ms": 32031,
+ "duration_api_ms": 84277,
+ "result": "DONE\n\nBoth bugs were already fixed in milestone 1, when my new fixture exposed them. This milestone adds the regression tests.\n\n- **GAP bug:** in `table` (`src/report.rs`), each row's gap was taken from the previous row's best lap. It now uses the leader's best lap. The new test uses your numbers, 1:11.425, 1:11.900 and 1:12.100, and expects `-`, `+0.475` and `+0.675`.\n- **Seconds bug:** `clock` in `src/timefmt.rs` formatted seconds without padding. It now uses `{:02}`. This affected `table` and `car`, which are the commands that print `m:ss.mmm` times. `summary` prints raw milliseconds, so it was never affected.\n- **Tests:** `clock` has unit tests (65,123 ms gives `1:05.123`, plus edge cases). There are also tests for the `car` and `table` output, and the new fixtures `gaps.csv` and `slow.csv` support them.\n\nI put both bugs back temporarily, and 5 of the new and existing tests failed. I then restored the fix. All 18 tests pass and the README is updated.",
+ "total_cost_usd": 0.26787180000000005,
+ "usage": {
+  "input_tokens": 10,
+  "cache_creation_input_tokens": 4581,
+  "cache_read_input_tokens": 122656,
+  "output_tokens": 3243,
+  "output_tokens_details": {
+   "thinking_tokens": 669
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 4581,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 386,
+    "cache_read_input_tokens": 32874,
+    "cache_creation_input_tokens": 557,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 557
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-sonnet-5-5": {
+   "inputTokens": 30,
+   "outputTokens": 13024,
+   "thinkingTokens": 1948,
+   "cacheReadInputTokens": 298518,
+   "cacheCreationInputTokens": 26930,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 26930,
+   "webSearchRequests": 0,
+   "costUSD": 0.26787180000000005,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "canonicalModel": "claude-sonnet-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 32.6
+}

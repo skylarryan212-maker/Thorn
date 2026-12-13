@@ -1,0 +1,52 @@
+{
+ "run": "r07",
+ "project": "laps",
+ "language": "thorn",
+ "model": "sonnet",
+ "reference": "quick",
+ "dir": "%TEMP%/p6/r07",
+ "sessions": [
+  "59012ff9-e912-45bf-801b-d3d23c795369",
+  "59012ff9-e912-45bf-801b-d3d23c795369",
+  "59012ff9-e912-45bf-801b-d3d23c795369",
+  "59012ff9-e912-45bf-801b-d3d23c795369"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 96.3,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 16,
+   "reply": "DONE",
+   "session": "59012ff9-e912-45bf-801b-d3d23c795369"
+  },
+  "2": {
+   "seconds": 60.1,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 7,
+   "reply": "DONE",
+   "session": "59012ff9-e912-45bf-801b-d3d23c795369"
+  },
+  "3": {
+   "seconds": 100.1,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 17,
+   "reply": "DONE",
+   "session": "59012ff9-e912-45bf-801b-d3d23c795369"
+  },
+  "4": {
+   "seconds": 66.6,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 10,
+   "reply": "DONE",
+   "session": "59012ff9-e912-45bf-801b-d3d23c795369"
+  }
+ }
+}

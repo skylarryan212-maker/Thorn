@@ -1,0 +1,38 @@
+use cli
+use stats
+use std.path
+f=path.join("fixtures","laps.csv")
+m=path.join("fixtures","mixed.csv")
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+check(cli.run(["summary",f])?,"{\"file\":\"laps.csv\",\"results\":[{\"car\":\"Vega\",\"laps\":3,\"best_ms\":71425,\"mean_ms\":72248,\"median_ms\":72120},{\"car\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460}]}")
+check(cli.run(["table",f])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            3 1:11.425 1:12.248 1:12.120        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765")
+check(cli.run(["table","--min-laps","3",f])?,cli.run(["table",f])?)
+check(cli.run(["car",f,"Vega"])?,"Vega: 3 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775\n  2 1:11.425 best\n  3 1:12.120 +0.695")
+fails(a:[str],want:str)=
+ match cli.run(a):
+  Ok(_):panic("accepted {a}")
+  Err(e):check(e,want)
+fails(["car",f,"Zed"],"no such car: Zed")
+fails(["summary","missing.csv"],"cannot read missing.csv")
+bad=[[],["summary"],["table","a","b"],["lap",f],["car","--min-laps","1",f,"Vega"],["table",f,"--min-laps","1"],["table","--min-laps",f],["table","--min-laps","1","--min-laps","1",f]]
+for n in ["0","00","","-1","+1","1.5","x","1 ","1234567890"]:
+ bad.push(["summary","--min-laps",n,f])
+ bad.push(["table","--min-laps",n,f])
+for a in bad:fails(a,cli.usage)
+# mixed.csv: Cat 1 lap, Bob 4 laps, Ann 2 laps
+hd="POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP"
+# median: odd count is the middle time; even count is the mean of the middle two, rounded down
+check(cli.run(["summary",m])?,"{\"file\":\"mixed.csv\",\"results\":[{\"car\":\"Cat\",\"laps\":1,\"best_ms\":68000,\"mean_ms\":68000,\"median_ms\":68000},{\"car\":\"Bob\",\"laps\":4,\"best_ms\":69000,\"mean_ms\":73750,\"median_ms\":73000},{\"car\":\"Ann\",\"laps\":2,\"best_ms\":70001,\"mean_ms\":70001,\"median_ms\":70001}]}")
+check(cli.run(["table",m])?,hd+"\n  1 Cat             1 1:08.000 1:08.000 1:08.000        -\n  2 Bob             4 1:09.000 1:13.750 1:13.000   +1.000\n  3 Ann             2 1:10.001 1:10.001 1:10.001   +2.001")
+# --min-laps drops short cars; the leader is the quickest car that remains
+check(cli.run(["table","--min-laps","2",m])?,hd+"\n  1 Bob             4 1:09.000 1:13.750 1:13.000        -\n  2 Ann             2 1:10.001 1:10.001 1:10.001   +1.001")
+check(cli.run(["summary","--min-laps","3",m])?,"{\"file\":\"mixed.csv\",\"results\":[{\"car\":\"Bob\",\"laps\":4,\"best_ms\":69000,\"mean_ms\":73750,\"median_ms\":73000}]}")
+check(cli.run(["table","--min-laps","5",m])?,hd)
+check(cli.run(["summary","--min-laps","5",m])?,"{\"file\":\"mixed.csv\",\"results\":[]}")
+check(cli.run(["table","--min-laps","000000001",m])?,cli.run(["table",m])?)
+check(cli.run(["table","--min-laps","999999999",m])?,hd)
+# a bad count is a usage error before the file is read
+fails(["table","--min-laps","0","missing.csv"],cli.usage)
+fails(["table","--min-laps","2","missing.csv"],"cannot read missing.csv")
+for ts,want in [([5],5),([9,1],5),([3,1,2],2),([1,2],1),([4,1,3,2],2),([71000,69000,75000,80000],73000)]:
+ if stats.median(ts)!=want:panic("median {ts}: got {stats.median(ts)}, want {want}")

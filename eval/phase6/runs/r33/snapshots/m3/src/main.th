@@ -1,0 +1,4 @@
+use app
+
+out=app.run(args)?
+for l in out:print(l)

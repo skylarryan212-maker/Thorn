@@ -1,0 +1,22 @@
+from .model import CarStats, Lap
+
+
+def standings(laps: list[Lap], min_laps: int = 1) -> list[CarStats]:
+    """Each car's results, quickest best lap first, ties broken by car name."""
+    times: dict[str, list[int]] = {}
+    for lap in laps:
+        times.setdefault(lap.car, []).append(lap.ms)
+    results = [
+        CarStats(car, len(ms), min(ms), sum(ms) // len(ms), median(ms))
+        for car, ms in times.items()
+        if len(ms) >= min_laps
+    ]
+    return sorted(results, key=lambda r: (r.best_ms, r.car))
+
+
+def median(times: list[int]) -> int:
+    ordered = sorted(times)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle]) // 2

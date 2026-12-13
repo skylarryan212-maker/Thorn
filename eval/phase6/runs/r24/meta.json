@@ -1,0 +1,52 @@
+{
+ "run": "r24",
+ "project": "laps",
+ "language": "thorn",
+ "model": "haiku",
+ "reference": "full",
+ "dir": "%TEMP%/p6/r24",
+ "sessions": [
+  "4b07c5b1-8b41-44a7-9f89-8a9b55ac24ef",
+  "4b07c5b1-8b41-44a7-9f89-8a9b55ac24ef",
+  "4b07c5b1-8b41-44a7-9f89-8a9b55ac24ef",
+  "4b07c5b1-8b41-44a7-9f89-8a9b55ac24ef"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 223.8,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 32,
+   "reply": "DONE",
+   "session": "4b07c5b1-8b41-44a7-9f89-8a9b55ac24ef"
+  },
+  "2": {
+   "seconds": 74.4,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 12,
+   "reply": "DONE",
+   "session": "4b07c5b1-8b41-44a7-9f89-8a9b55ac24ef"
+  },
+  "3": {
+   "seconds": 141.8,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 28,
+   "reply": "DONE",
+   "session": "4b07c5b1-8b41-44a7-9f89-8a9b55ac24ef"
+  },
+  "4": {
+   "seconds": 141.2,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 25,
+   "reply": "DONE",
+   "session": "4b07c5b1-8b41-44a7-9f89-8a9b55ac24ef"
+  }
+ }
+}

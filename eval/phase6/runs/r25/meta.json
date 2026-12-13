@@ -1,0 +1,52 @@
+{
+ "run": "r25",
+ "project": "laps",
+ "language": "rust",
+ "model": "haiku",
+ "reference": null,
+ "dir": "%TEMP%/p6/r25",
+ "sessions": [
+  "9cb8df10-8aa2-41ad-bd51-42d22bca87e9",
+  "9cb8df10-8aa2-41ad-bd51-42d22bca87e9",
+  "9cb8df10-8aa2-41ad-bd51-42d22bca87e9",
+  "9cb8df10-8aa2-41ad-bd51-42d22bca87e9"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 137.4,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 33,
+   "reply": "ices I made**\n- N accepts leading zeros (`03` means 3), matching how `lap` and `ms` are parsed. The rule is 1 to 9 ASCII digits with a value of at least 1; `0`, signs, decimals, spaces and 10-digit values are usage errors.\n- `--min-laps` is an option only for `summary` and `table`. `car` rejects it.",
+   "session": "9cb8df10-8aa2-41ad-bd51-42d22bca87e9"
+  },
+  "2": {
+   "seconds": 30.8,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 6,
+   "reply": "row` (your three-car example) and `times_under_ten_seconds_keep_their_leading_zero` (the 65,123 ms case, through `table` and `car`). To check them, I put both bugs back temporarily: four tests failed, and with the fixes restored all 23 pass. Clippy reports no warnings and `cargo fmt --check` passes.",
+   "session": "9cb8df10-8aa2-41ad-bd51-42d22bca87e9"
+  },
+  "3": {
+   "seconds": 99.0,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 22,
+   "reply": "yre.\n\n**My choices**\n- In a tyre file, a record with a bad tyre reports `bad tyre` only after the car, lap, time and range checks pass, so a record with several problems reports the first one from the left.\n- `tyres` output is separated by single spaces, as in your example, not aligned into columns.",
+   "session": "9cb8df10-8aa2-41ad-bd51-42d22bca87e9"
+  },
+  "4": {
+   "seconds": 89.9,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 20,
+   "reply": "ect directory. I deleted it right away. I didn't change anything else outside the project.\n\n**Pre-existing quirk, not changed:** `laps summary --bogus` reports `cannot read --bogus`, because a single argument after `summary` is treated as a file name. Tell me if you want a usage error for that case.",
+   "session": "9cb8df10-8aa2-41ad-bd51-42d22bca87e9"
+  }
+ }
+}

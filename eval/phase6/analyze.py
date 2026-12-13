@@ -114,10 +114,27 @@ def parse_time(value: str | None) -> datetime | None:
 
 
 class Analyzer:
-    def __init__(self, project_dir: str, harness: int | None):
+    def __init__(self, project_dir: str, harness: int | None, reference: str | None = None):
         self.project = project_dir.replace("\\", "/").lower().rstrip("/")
         self.harness_first = harness
         self.tool_inputs: dict[str, tuple[str, dict]] = {}
+        # Lines of the language reference, to find its text inside any tool output
+        self.reference_lines = {
+            line.strip() for line in (reference or "").splitlines() if len(line.strip()) >= 12
+        }
+
+    def reference_share(self, text: str) -> float:
+        """The share of the characters of TEXT in lines copied from the reference."""
+        if not self.reference_lines or not text:
+            return 0.0
+        total = copied = 0
+        for line in text.splitlines():
+            bare = re.sub(r"^\s*\d+\t", "", line).strip()   # the Read tool numbers lines
+            bare = re.sub(r"^(THORN\.md|\./THORN\.md)[:-]\d*[:-]?", "", bare).strip()  # grep prefixes
+            total += len(line) + 1
+            if bare in self.reference_lines:
+                copied += len(line) + 1
+        return copied / total if total else 0.0
 
     # ----- classification -------------------------------------------------------------
     def classify_tool_use(self, name: str, inp: dict) -> list[Piece]:
@@ -200,6 +217,10 @@ class Analyzer:
                     if r.get("isMeta") or text.startswith("<system-reminder>") or r.get("isCompactSummary"):
                         pending.append(Piece("harness", proxy(text)))
                         continue
+                    if text.lstrip().startswith("<task-notification>"):
+                        # a background command the agent started has ended: tool output
+                        pending.append(Piece("tool_other", proxy(text)))
+                        continue
                     if prompt_seen:
                         found = re.search(r"Milestone (\d+) of", text)
                         if found:
@@ -213,7 +234,16 @@ class Analyzer:
                         category = self.classify_result(
                             block.get("tool_use_id"), block.get("content"), bool(block.get("is_error"))
                         )
-                        pending.append(Piece(category, proxy(text_of(block.get("content")))))
+                        text = text_of(block.get("content"))
+                        tokens = proxy(text)
+                        share = self.reference_share(text) if self.reference_lines else (
+                            1.0 if category == "reference" else 0.0)
+                        rest = "source_read" if category == "reference" else category
+                        copied = round(tokens * share)
+                        if copied:
+                            pending.append(Piece("reference", copied))
+                        if tokens - copied:
+                            pending.append(Piece(rest, tokens - copied))
                     elif block.get("type") == "text":
                         pending.append(Piece("harness", proxy(block.get("text", ""))))
             elif kind == "attachment":

@@ -1,0 +1,11 @@
+use model
+# The median of a non-empty list: the middle value, or the mean of the two middle values rounded down.
+median(ts:[int]):int=
+ s=ts.sort
+ (s[(s.len-1)//2]+s[s.len//2])//2
+# Each car's results for cars with at least min_laps laps, quickest best lap first, ties broken by car name.
+standings(laps:[model.Lap],min_laps:int):[model.CarStats]=
+ times:{str:[int]}={}
+ for l in laps:times[l.car].push(l.ms)
+ rs=times.items.filter{_[1].len>=min_laps}.map{model.CarStats(_[0],_[1].len,_[1].min,_[1].sum//_[1].len,median(_[1]))}
+ rs.sort{(_.best,_.car)}

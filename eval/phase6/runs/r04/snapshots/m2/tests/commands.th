@@ -1,0 +1,29 @@
+use cli
+use std.path
+f=path.join("fixtures","laps.csv")
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+check(cli.run(["summary",f])?,"{\"file\":\"laps.csv\",\"results\":[{\"car\":\"Vega\",\"laps\":3,\"best_ms\":71425,\"mean_ms\":72248,\"median_ms\":72120},{\"car\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460}]}")
+check(cli.run(["table",f])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            3 1:11.425 1:12.248 1:12.120        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765")
+check(cli.run(["car",f,"Vega"])?,"Vega: 3 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775\n  2 1:11.425 best\n  3 1:12.120 +0.695")
+fails(a:[str],want:str)=
+ match cli.run(a):
+  Ok(_):panic("accepted {a}")
+  Err(e):check(e,want)
+fails(["car",f,"Zed"],"no such car: Zed")
+fails(["summary","missing.csv"],"cannot read missing.csv")
+for a in [[],["summary"],["table","a","b"],["lap",f]]:fails(a,cli.usage)
+# --min-laps
+check(cli.run(["table","--min-laps","3",f])?,cli.run(["table",f])?)
+check(cli.run(["summary","--min-laps","1",f])?,cli.run(["summary",f])?)
+check(cli.run(["summary","--min-laps","4",f])?,"{\"file\":\"laps.csv\",\"results\":[]}")
+check(cli.run(["table","--min-laps","004",f])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP")
+check(cli.run(["table","--min-laps","999999999",f])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP")
+for a in [["summary","--min-laps","0",f],["table","--min-laps","",f],["table","--min-laps","-1",f],["table","--min-laps","+1",f],["table","--min-laps","1.5",f],["table","--min-laps","x",f],["table","--min-laps","1000000000",f],["table","--min-laps","1"],["table","--min-laps",f],["car","--min-laps","1",f],["table",f,"--min-laps","1"],["table","--min-laps","0","missing.csv"]]:fails(a,cli.usage)
+fails(["table","--min-laps","1","missing.csv"],"cannot read missing.csv")
+# gaps are measured from the leader, and seconds below ten keep their leading zero
+h="POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP"
+g=path.join("fixtures","gaps.csv")
+check(cli.run(["table",g])?,h+"\n  1 D               2 1:05.123 1:12.561 1:12.561        -\n  2 A               1 1:11.425 1:11.425 1:11.425   +6.302\n  3 B               1 1:11.900 1:11.900 1:11.900   +6.777\n  4 C               1 1:12.100 1:12.100 1:12.100   +6.977")
+check(cli.run(["car",g,"D"])?,"D: 2 laps, best 1:05.123 on lap 1\n  1 1:05.123 best\n  2 1:20.000 +14.877")
+check(cli.run(["summary",g])?,"{\"file\":\"gaps.csv\",\"results\":[{\"car\":\"D\",\"laps\":2,\"best_ms\":65123,\"mean_ms\":72561,\"median_ms\":72561},{\"car\":\"A\",\"laps\":1,\"best_ms\":71425,\"mean_ms\":71425,\"median_ms\":71425},{\"car\":\"B\",\"laps\":1,\"best_ms\":71900,\"mean_ms\":71900,\"median_ms\":71900},{\"car\":\"C\",\"laps\":1,\"best_ms\":72100,\"mean_ms\":72100,\"median_ms\":72100}]}")
+check(cli.run(["table",path.join("fixtures","gaps3.csv")])?,h+"\n  1 A               1 1:11.425 1:11.425 1:11.425        -\n  2 B               1 1:11.900 1:11.900 1:11.900   +0.475\n  3 C               1 1:12.100 1:12.100 1:12.100   +0.675")

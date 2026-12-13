@@ -1,0 +1,14 @@
+use cli
+use std.path
+f=path.join("fixtures","laps.csv")
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+check(cli.run(["summary",f])?,"{\"file\":\"laps.csv\",\"results\":[{\"car\":\"Vega\",\"laps\":3,\"best_ms\":71425,\"mean_ms\":72248},{\"car\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553}]}")
+check(cli.run(["table",f])?,"POS CAR          LAPS     BEST     MEAN      GAP\n  1 Vega            3 1:11.425 1:12.248        -\n  2 Comet           3 1:12.190 1:12.553   +0.765")
+check(cli.run(["car",f,"Vega"])?,"Vega: 3 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775\n  2 1:11.425 best\n  3 1:12.120 +0.695")
+fails(a:[str],want:str)=
+ match cli.run(a):
+  Ok(_):panic("accepted {a}")
+  Err(e):check(e,want)
+fails(["car",f,"Zed"],"no such car: Zed")
+fails(["summary","missing.csv"],"cannot read missing.csv")
+for a in [[],["summary"],["table","a","b"],["lap",f]]:fails(a,cli.usage)

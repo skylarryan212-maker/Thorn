@@ -1,0 +1,13 @@
+{
+ "suite": "m3.json",
+ "language": "python",
+ "built": true,
+ "build_seconds": 0.0,
+ "build_log": "",
+ "cases": 21,
+ "passed": 19,
+ "failures": {
+  "m3-limits-error-path": "stderr lacks the message; stderr: error: lim_e5.txt limits line 3: duplicate category",
+  "m3-limits-error-first": "stderr lacks the message; stderr: error: lim_e1.txt limits line 1: expected CATEGORY AMOUNT"
+ }
+}

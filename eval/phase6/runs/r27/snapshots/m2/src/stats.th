@@ -1,0 +1,14 @@
+use model
+# Each car's results, quickest best lap first, ties broken by car name. Cars with
+# fewer than minlaps laps are left out; minlaps 0 keeps every car.
+standings(laps:[model.Lap],minlaps:int):[model.CarStats]=
+ times:{str:[int]}={}
+ for l in laps:times[l.car].push(l.ms)
+ rs=times.items.map{_median(_[0],_[1])}
+ rs.filter{_.laps>=minlaps}.sort{(_.best,_.car)}
+# A car's stats from its lap times (at least one).
+_median(car:str,ms:[int]):model.CarStats=
+ s=ms.sort
+ n=s.len
+ mid=n%2==1?s[n//2]:(s[n//2-1]+s[n//2])//2
+ model.CarStats(car,n,s[0],s.sum//n,mid)

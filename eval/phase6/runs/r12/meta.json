@@ -1,0 +1,52 @@
+{
+ "run": "r12",
+ "project": "laps",
+ "language": "thorn",
+ "model": "sonnet",
+ "reference": "full",
+ "dir": "%TEMP%/p6/r12",
+ "sessions": [
+  "d07b3f39-a610-4bdd-b3d6-e22dd9913f7b",
+  "d07b3f39-a610-4bdd-b3d6-e22dd9913f7b",
+  "d07b3f39-a610-4bdd-b3d6-e22dd9913f7b",
+  "d07b3f39-a610-4bdd-b3d6-e22dd9913f7b"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 119.8,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 17,
+   "reply": "DONE",
+   "session": "d07b3f39-a610-4bdd-b3d6-e22dd9913f7b"
+  },
+  "2": {
+   "seconds": 82.0,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 9,
+   "reply": "nds below ten.\n- **Fixtures:** `fixtures/gaps.csv` and `fixtures/times.csv` hold that data.\n- **Check against the bugs:** I put each bug back briefly. Both made `regress.th` and `commands.th` fail. I restored the fix afterwards, and all 3 test files pass.\n- **README:** it now lists the new fixtures.",
+   "session": "d07b3f39-a610-4bdd-b3d6-e22dd9913f7b"
+  },
+  "3": {
+   "seconds": 154.3,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 18,
+   "reply": "DONE",
+   "session": "d07b3f39-a610-4bdd-b3d6-e22dd9913f7b"
+  },
+  "4": {
+   "seconds": 89.1,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 9,
+   "reply": "DONE",
+   "session": "d07b3f39-a610-4bdd-b3d6-e22dd9913f7b"
+  }
+ }
+}

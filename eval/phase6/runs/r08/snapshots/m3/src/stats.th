@@ -1,0 +1,23 @@
+use model
+# The median of a non-empty list: the middle time, or the mean of the two middle times rounded down.
+median(xs:[int]):int=
+ s=xs.sort
+ n=s.len
+ n%2==1?s[n//2]:(s[n//2-1]+s[n//2])//2
+# Each car's results, quickest best lap first, ties broken by car name. Cars with fewer than
+# min_laps laps are left out.
+standings(laps:[model.Lap],min_laps:int):[model.CarStats]=
+ times:{str:[int]}={}
+ for l in laps:times[l.car].push(l.ms)
+ rs=times.items.filter{_[1].len>=min_laps}.map{model.CarStats(_[0],_[1].len,_[1].min,_[1].sum//_[1].len,median(_[1]),_used(laps,_[0]))}
+ rs.sort{(_.best,_.car)}
+# The tyres a car used, in the order S, M, H.
+_used(laps:[model.Lap],car:str):[str]=model.tyre_order.filter{t->laps.any{_.car==car&&_.tyre==t}}
+# Each car's results on each tyre it used: cars in standings order, tyres in the order S, M, H.
+tyres(laps:[model.Lap]):[model.TyreStats]=
+ out:[model.TyreStats]=[]
+ for c in standings(laps,1):
+  for t in c.tyres:
+   ms=laps.filter{_.car==c.car&&_.tyre==t}.map{_.ms}
+   out.push(model.TyreStats(c.car,t,ms.len,ms.min,ms.sum//ms.len))
+ out

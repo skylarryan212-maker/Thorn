@@ -1,0 +1,15 @@
+use timefmt
+check(got:str,want:str)=if got!=want:panic("got {got}, want {want}")
+# seconds are always two digits in a lap time
+check(timefmt.clock(0),"0:00.000")
+check(timefmt.clock(5000),"0:05.000")
+check(timefmt.clock(9999),"0:09.999")
+check(timefmt.clock(65123),"1:05.123")
+check(timefmt.clock(59999),"0:59.999")
+check(timefmt.clock(60000),"1:00.000")
+check(timefmt.clock(600000),"10:00.000")
+check(timefmt.clock(3599999),"59:59.999")
+# gaps are not padded
+check(timefmt.gap(475),"+0.475")
+check(timefmt.gap(5000),"+5.000")
+check(timefmt.gap(12345),"+12.345")

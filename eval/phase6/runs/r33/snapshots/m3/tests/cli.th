@@ -1,0 +1,31 @@
+use std.process as proc
+use std.files
+
+# runs the built program (thorn test builds it first): target/budget.exe on Windows, target/budget elsewhere
+status(argv)=proc.status("./target/budget.exe",argv)??proc.status("./target/budget",argv)??-1
+eq(got,want,name)=if got!=want:panic("{name}: got {got} want {want}")
+
+eq(status(["summary","fixtures/budget.txt"]),0,"summary")
+eq(status(["month","2026-03","fixtures/budget.txt","fixtures/extra.txt"]),0,"month")
+eq(status(["month","2030-01","fixtures/budget.txt"]),0,"empty month")
+eq(status(["summary","fixtures/nope.txt"]),1,"unreadable")
+eq(status(["summary"]),1,"no file")
+eq(status(["summary","fixtures/budget.txt","fixtures/extra.txt"]),0,"two files")
+eq(status(["month","fixtures/budget.txt"]),1,"no month")
+eq(status(["month","2026-3","fixtures/budget.txt"]),1,"short month")
+eq(status(["month","2026-13","fixtures/budget.txt"]),1,"month 13")
+eq(status(["month","1999-12","fixtures/budget.txt"]),1,"year 1999")
+eq(status(["bogus","fixtures/budget.txt"]),1,"unknown command")
+eq(status([]),1,"no arguments")
+eq(status(["check","fixtures/limits.txt","2026-03","fixtures/budget.txt","fixtures/extra.txt"]),0,"check")
+eq(status(["check","fixtures/limits.txt","2026-04","fixtures/budget.txt"]),0,"check within")
+eq(status(["check","fixtures/limits.txt","2026-03"]),1,"check no files")
+eq(status(["check","fixtures/limits.txt"]),1,"check no month")
+eq(status(["check","fixtures/limits.txt","2026-13","fixtures/budget.txt"]),1,"check bad month")
+eq(status(["check","fixtures/budget.txt","2026-03","fixtures/nope.txt"]),1,"check unreadable file")
+eq(status(["check","fixtures/nope.txt","2026-03","fixtures/budget.txt"]),1,"check unreadable limits")
+files.save("target/badlimits.txt","food 1.00\nfood 2.00\n")?
+eq(status(["check","target/badlimits.txt","2026-03","fixtures/budget.txt"]),1,"check bad limits")
+files.save("target/bad.txt","2026-03-01 +1.00 a\n2026-03-01 +1.00 A\n")?
+eq(status(["summary","target/bad.txt"]),1,"bad file")
+eq(status(["summary","fixtures/budget.txt","target/bad.txt"]),1,"bad second file")

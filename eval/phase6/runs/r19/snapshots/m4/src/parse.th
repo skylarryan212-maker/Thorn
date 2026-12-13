@@ -1,0 +1,35 @@
+use model
+header="driver,lap,ms"
+tyre_header="driver,lap,ms,tyre"
+# The older spellings of the headers, still accepted.
+_old_header="car,lap,ms"
+_old_tyre_header="car,lap,ms,tyre"
+_max=86400000
+# Parses and validates the contents of a lap file.
+laps(text:str):[model.Lap]!str=
+ rows=text.split("\n")
+ if rows[-1]=="":rows.pop
+ if !rows||rows[0] !in [header,tyre_header,_old_header,_old_tyre_header]:return Err("line 1: expected {header}")
+ tyres=rows[0]==tyre_header||rows[0]==_old_tyre_header
+ out:[model.Lap]=[]
+ last:{str:int}={}
+ for i in range(1,rows.len):
+  l=_record(rows[i],i+1,tyres)?
+  if l.number<=last.get(l.driver,0):return Err("line {i+1}: lap out of order")
+  last[l.driver]=l.number
+  out.push(l)
+ out
+_record(row:str,n:int,tyres:bool):model.Lap!str=
+ f=row.split(",")
+ h=tyres?tyre_header:header
+ if f.len!=(tyres?4:3):return Err("line {n}: expected {h}")
+ driver,lap,ms=f[0],f[1],f[2]
+ tyre=tyres?f[3]:""
+ if !_driver(driver):return Err("line {n}: bad driver")
+ l=_number(lap)??return Err("line {n}: bad lap")
+ t=_number(ms)??return Err("line {n}: bad time")
+ if l<1||t<1||t>_max:return Err("line {n}: lap or time out of range")
+ if tyres&&tyre!="S"&&tyre!="M"&&tyre!="H":return Err("line {n}: bad tyre")
+ model.Lap(driver,l,t,tyre)
+_driver(d:str)=d.len>=1&&d.len<=20&&d.chars.all{_.isalnum&&ord(_)<128||_=="-"||_=="_"}
+_number(s:str):int!str=s.len>=1&&s.len<=9&&s.chars.all{"0"<=_&&_<="9"}?int(s):Err("bad number")

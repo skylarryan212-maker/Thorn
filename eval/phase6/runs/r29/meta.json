@@ -1,0 +1,52 @@
+{
+ "run": "r29",
+ "project": "laps",
+ "language": "python",
+ "model": "haiku",
+ "reference": null,
+ "dir": "%TEMP%/p6/r29",
+ "sessions": [
+  "18b84686-4bce-409b-bd17-d1c98fb655bc",
+  "18b84686-4bce-409b-bd17-d1c98fb655bc",
+  "18b84686-4bce-409b-bd17-d1c98fb655bc",
+  "18b84686-4bce-409b-bd17-d1c98fb655bc"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 95.7,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 31,
+   "reply": "DONE",
+   "session": "18b84686-4bce-409b-bd17-d1c98fb655bc"
+  },
+  "2": {
+   "seconds": 25.9,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 9,
+   "reply": " a bug fix at the time. Your copy may predate that change. The current code prints `1:05.123` for 65,123 ms. Added `test_times_under_ten_seconds_keep_two_digits`, which checks `table`, `car` and `summary` against a file containing a 65,123 ms lap, plus a direct `clock()` test from milestone 1.\n\nDONE",
+   "session": "18b84686-4bce-409b-bd17-d1c98fb655bc"
+  },
+  "3": {
+   "seconds": 82.5,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 28,
+   "reply": "DONE",
+   "session": "18b84686-4bce-409b-bd17-d1c98fb655bc"
+  },
+  "4": {
+   "seconds": 88.2,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 22,
+   "reply": "DONE",
+   "session": "18b84686-4bce-409b-bd17-d1c98fb655bc"
+  }
+ }
+}
