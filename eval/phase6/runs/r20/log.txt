@@ -1,0 +1,12 @@
+14:45:14 m1 start (resume None)
+14:47:31 m1 done in 137.8 s, exit 0, success, turns 25, reply: 'DONE'
+14:47:35 m1 graded 14/14
+14:47:35 m2 start (resume e5661dd9-2d84-4d1a-a271-945c93916362)
+14:48:08 m2 done in 33.0 s, exit 0, success, turns 4, reply: 's` on that file, and `laps car` with times such as `2:05.007`.\n- **README:** it now lists the new fixture and test file.'
+14:48:09 m2 graded 10/10
+14:48:09 m3 start (resume e5661dd9-2d84-4d1a-a271-945c93916362)
+14:49:28 m3 done in 78.3 s, exit 0, success, turns 8, reply: 'DONE'
+14:49:30 m3 graded 17/17
+14:49:30 m4 start (resume e5661dd9-2d84-4d1a-a271-945c93916362)
+14:50:31 m4 done in 61.1 s, exit 0, success, turns 9, reply: 'DONE'
+14:50:33 m4 graded 18/18

@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 20,
+ "duration_ms": 120384,
+ "duration_api_ms": 112581,
+ "result": "DONE\n\nNotes on what changed beyond the spec:\n\n- **GAP bug fixed:** the table measured each car's gap from the row above it, not from the leader. With three or more cars the numbers were wrong. It now measures from the leader, as the README already said. The new `gap_is_measured_from_leader` test covers it.\n- **Clock format fixed:** seconds were not zero-padded, so 60,000 ms printed as `1:0.000`. It now prints `1:00.000`, matching the `m:ss.mmm` format in the README. The fixture never hit this, since all its times are over 10 seconds. The `clock_format` test covers it.\n- **`--min-laps` values:** N is 1 to 9 digits with value at least 1, and leading zeros are accepted, so `03` means 3. This follows the same digit rule the file uses for lap numbers. The option is checked before the file is read, so a bad N gives the usage error even if the file is missing. `car` does not accept the option.\n- **Median:** computed in `stats.rs`. Even counts use the two middle times, summed in `u64` and then halved, which rounds down.\n\nVerification: `cargo test` passes all 14 tests. `cargo clippy --all-targets` is clean, and `cargo fmt --check` passes after I ran `cargo fmt`, which rewrote some lines in `cli.rs`, `parse.rs` and `tests/laps.rs`. The two spec examples match byte for byte. The README covers the new JSON field, the MEDIAN column, the `--min-laps` section, the usage line and the error list.",
+ "total_cost_usd": 0.027356130000000003,
+ "usage": {
+  "input_tokens": 30,
+  "cache_creation_input_tokens": 41618,
+  "cache_read_input_tokens": 486303,
+  "output_tokens": 28333,
+  "output_tokens_details": {
+   "thinking_tokens": 16171
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 41618,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 1579,
+    "cache_read_input_tokens": 47075,
+    "cache_creation_input_tokens": 1847,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 1847
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 30,
+   "outputTokens": 28333,
+   "cacheReadInputTokens": 486303,
+   "cacheCreationInputTokens": 41618,
+   "webSearchRequests": 0,
+   "costUSD": 0.027356130000000003,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "thinkingTokens": 16171,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 41618,
+   "canonicalModel": "claude-haiku-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 120.9
+}

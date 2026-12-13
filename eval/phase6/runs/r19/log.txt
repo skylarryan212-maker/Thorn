@@ -1,0 +1,12 @@
+14:43:08 m1 start (resume None)
+14:44:25 m1 done in 76.3 s, exit 0, success, turns 10, reply: 'DONE'
+14:44:27 m1 graded 14/14
+14:44:27 m2 start (resume ab3d64fd-6077-4fe7-a776-4b072184a94e)
+14:46:09 m2 done in 101.9 s, exit 0, success, turns 12, reply: '9.py`, which is outside the project. I deleted it straight away, and nothing else outside the project was touched.\n\nDONE'
+14:46:11 m2 graded 10/10
+14:46:11 m3 start (resume ab3d64fd-6077-4fe7-a776-4b072184a94e)
+14:48:42 m3 done in 151.1 s, exit 0, success, turns 23, reply: 'of them with CRLF line endings, which broke a string in `src/report.th`. I converted all project files back to LF.\n\nDONE'
+14:48:44 m3 graded 17/17
+14:48:44 m4 start (resume ab3d64fd-6077-4fe7-a776-4b072184a94e)
+14:50:07 m4 done in 82.3 s, exit 0, success, turns 12, reply: "again by mistake and discarded the output. It read the parent folder's names and nothing else outside the project.\n\nDONE"
+14:50:10 m4 graded 18/18

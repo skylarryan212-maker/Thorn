@@ -1,0 +1,22 @@
+use model
+# The median of a non-empty list; an even count gives the mean of the middle two, rounded down.
+median(xs:[int])=
+ s=xs.sort
+ n=s.len
+ n%2==1?s[n//2]:(s[n//2-1]+s[n//2])//2
+# Each car's results for cars with at least `least` laps, quickest best lap first, ties broken by car name.
+standings(laps:[model.Lap],least:int):[model.CarStats]=
+ times:{str:[int]}={}
+ for l in laps:times[l.car].push(l.ms)
+ rs=times.items.filter{_[1].len>=least}.map{model.CarStats(_[0],_[1].len,_[1].min,_[1].sum//_[1].len,median(_[1]),_tyres(laps,_[0]))}
+ rs.sort{(_.best,_.car)}
+# The tyres a car used, in the order S, M, H.
+_tyres(laps:[model.Lap],car:str):[str]=["S","M","H"].filter{t->laps.any{l->l.car==car&&l.tyre==t}}
+# One entry for each car (in standings order) and each tyre it used (in the order S, M, H).
+tyre_stats(laps:[model.Lap]):[model.TyreStats]=
+ out:[model.TyreStats]=[]
+ for r in standings(laps,1):
+  for t in r.tyres:
+   ms=laps.filter{_.car==r.car&&_.tyre==t}.map{_.ms}
+   out.push(model.TyreStats(r.car,t,ms.len,ms.min,ms.sum//ms.len))
+ out

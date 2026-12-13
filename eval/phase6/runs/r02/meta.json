@@ -1,0 +1,52 @@
+{
+ "run": "r02",
+ "project": "laps",
+ "language": "rust",
+ "model": "sonnet",
+ "reference": null,
+ "dir": "%TEMP%/p6/r02",
+ "sessions": [
+  "eba13657-f0f2-407b-b2b0-8086696cced3",
+  "eba13657-f0f2-407b-b2b0-8086696cced3",
+  "eba13657-f0f2-407b-b2b0-8086696cced3",
+  "eba13657-f0f2-407b-b2b0-8086696cced3"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 50.2,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 7,
+   "reply": "DONE",
+   "session": "eba13657-f0f2-407b-b2b0-8086696cced3"
+  },
+  "2": {
+   "seconds": 47.8,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 8,
+   "reply": "dded_everywhere` covers 65,123 ms in both `table` and `car`.\n- `clock_and_gap_formats` checks the formatting functions directly.\n\nI reintroduced both bugs temporarily and five tests failed, including the three new ones. I then restored the fixes. The README's code section now lists the new fixtures.",
+   "session": "eba13657-f0f2-407b-b2b0-8086696cced3"
+  },
+  "3": {
+   "seconds": 51.9,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 5,
+   "reply": "DONE",
+   "session": "eba13657-f0f2-407b-b2b0-8086696cced3"
+  },
+  "4": {
+   "seconds": 38.4,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 5,
+   "reply": "DONE",
+   "session": "eba13657-f0f2-407b-b2b0-8086696cced3"
+  }
+ }
+}

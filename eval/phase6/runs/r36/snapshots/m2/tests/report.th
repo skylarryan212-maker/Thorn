@@ -1,0 +1,40 @@
+use budget
+chk(name:str,got,want)=if got!=want:panic("{name}: got {got}, want {want}")
+ok(argv:[str]):str=
+ match budget.run(argv):
+  Ok(s):s
+  Err(e):panic("unexpected error {e}")
+err(argv:[str]):str=
+ match budget.run(argv):
+  Ok(s):panic("accepted: {s}")
+  Err(e):e
+fx="fixtures/budget.txt"
+u=budget.usage
+
+chk("usage text",u,"usage: budget summary FILE | budget month FILE YYYY-MM | budget check FILE LIMITS YYYY-MM")
+chk("money","{budget.money(0)} {budget.money(5)} {budget.money(-5)} {budget.money(123456)} {budget.money(-99999999)}","0.00 0.05 -0.05 1234.56 -999999.99")
+chk("summary",ok(["summary",fx]),"entries 9\nincome 5000.00\nspending 2189.70\nbalance 2810.30")
+chk("month march",ok(["month",fx,"2026-03"]),"rent                    -950.00\nfood                    -254.20\ntransport                -23.00\nsalary                  2500.00\nTOTAL                   1272.80")
+chk("month april",ok(["month",fx,"2026-04"]),"rent                    -950.00\ntransport                -12.50\nsalary                  2500.00\nTOTAL                   1537.50")
+chk("month empty",ok(["month",fx,"2026-05"]),"TOTAL                      0.00")
+chk("month other year",ok(["month",fx,"2025-03"]),"TOTAL                      0.00")
+
+es=budget.parse("2026-01-01 +1.00 b\n2026-01-02 -1.00 a\n2026-01-03 +1.00 a\n2026-01-04 +1.00 c\n2026-02-01 5.00 z\n")??[]
+chk("no entries",budget.summary([]),"entries 0\nincome 0.00\nspending 0.00\nbalance 0.00")
+chk("ties by name",budget.month(es,"2026-01"),"a                          0.00\nb                          1.00\nc                          1.00\nTOTAL                      2.00")
+chk("negative balance",budget.summary(budget.parse("2026-01-01 -1.05 a\n2026-01-02 +0.05 b")??[]),"entries 2\nincome 0.05\nspending 1.05\nbalance -1.00")
+big=budget.parse("2026-01-01 -9999999.99 averyveryverylongnam\n")??[]
+chk("long name",budget.month(big,"2026-01"),"averyveryverylongnam -9999999.99\nTOTAL                -9999999.99")
+
+chk("no args",err([]),u)
+chk("unknown",err(["foo"]),u)
+chk("summary no file",err(["summary"]),u)
+chk("summary extra",err(["summary",fx,"x"]),u)
+chk("month few",err(["month",fx]),u)
+chk("month extra",err(["month",fx,"2026-03","x"]),u)
+for m in ["2026-3","2026-13","2026-00","1999-12","2100-01","2026-03-01","2026/03","abcd-ef","","+026-03","2026-0a"]:
+ chk("month "+m,err(["month",fx,m]),u)
+chk("usage before read",err(["month","nonexistent.txt","bad"]),u)
+chk("cannot read",err(["summary","nonexistent.txt"]),"cannot read nonexistent.txt")
+chk("cannot read month",err(["month","dir/none.txt","2026-03"]),"cannot read dir/none.txt")
+chk("directory",err(["summary","fixtures"]),"cannot read fixtures")

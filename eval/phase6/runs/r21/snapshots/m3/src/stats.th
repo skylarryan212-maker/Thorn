@@ -1,0 +1,24 @@
+use model
+# Each car's results, quickest best lap first, ties broken by car name.
+# Cars with fewer than minlaps laps are left out.
+standings(laps:[model.Lap],minlaps:int):[model.CarStats]=
+ times:{str:[int]}={}
+ for l in laps:times[l.car].push(l.ms)
+ rs=times.items.map{_stat(_[0],_[1],_tyres(laps,_[0]))}.filter{_.laps>=minlaps}
+ rs.sort{(_.best,_.car)}
+# One car's stats from its lap times (at least one) and the tyres it used.
+_stat(car:str,ts:[int],tyres:[str]):model.CarStats=
+ s=ts.sort
+ n=s.len
+ mid=n%2==1?s[n//2]:(s[n//2-1]+s[n//2])//2
+ model.CarStats(car,n,s[0],ts.sum//n,mid,tyres)
+# The tyres a car used, in the order S, M, H.
+_tyres(laps:[model.Lap],car:str):[str]=model.tyre_codes.filter{t->laps.any{_.car==car&&_.tyre==t}}
+# Each car's laps on each tyre it used: cars in standings order, each car's tyres in the order S, M, H.
+tyre_stats(laps:[model.Lap]):[model.TyreStats]=standings(laps,1).map{_tyre_rows(laps,_.car)}.flat
+_tyre_rows(laps:[model.Lap],car:str):[model.TyreStats]=
+ out:[model.TyreStats]=[]
+ for t in model.tyre_codes:
+  ts=laps.filter{_.car==car&&_.tyre==t}.map{_.ms}
+  if ts:out.push(model.TyreStats(car,t,ts.len,ts.min,ts.sum//ts.len))
+ out

@@ -1,0 +1,12 @@
+14:55:19 m1 start (resume None)
+14:56:39 m1 done in 80.6 s, exit 0, success, turns 22, reply: "aps/report.py`, `laps/cli.py`, `tests/test_laps.py` and `README.md`. The project isn't a git repo, so there's no commit."
+14:56:41 m1 graded 14/14
+14:56:41 m2 start (resume 798d3193-eb20-4500-8b31-eaae531e9656)
+14:57:15 m2 done in 34.1 s, exit 0, success, turns 10, reply: 'tone. I read it and kept the current content. The only fault was a broken string literal in one new test, which I fixed.'
+14:57:16 m2 graded 10/10
+14:57:16 m3 start (resume 798d3193-eb20-4500-8b31-eaae531e9656)
+14:59:05 m3 done in 109.3 s, exit 0, success, turns 24, reply: 'e, and `python -m laps` end to end. I also checked that the tyre-ordering tests fail on a copy with the ordering broken.'
+14:59:08 m3 graded 17/17
+14:59:08 m4 start (resume 798d3193-eb20-4500-8b31-eaae531e9656)
+15:00:38 m4 done in 90.7 s, exit 0, success, turns 14, reply: 'named.\n- **Messages:** as the spec says, record-level errors quote the new headers, even for files with the old headers.'
+15:00:40 m4 graded 18/18

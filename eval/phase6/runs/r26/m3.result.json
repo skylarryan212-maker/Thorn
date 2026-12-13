@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 24,
+ "duration_ms": 108751,
+ "duration_api_ms": 208859,
+ "result": "DONE\n\nTyre compounds are in, and all 46 tests pass. Every output in the spec's example matches byte for byte, and I checked the Vega and Comet means and medians by hand.\n\nChoices I made where the spec left room:\n- **Empty output:** `laps tyres` on a file without tyres prints nothing and exits 0. To allow this, `__main__.py` now prints only when there is output. No other command produces empty output.\n- **Error order:** a bad tyre is reported after the car, lap and time checks, and before the range check.\n- **Tyre order in `summary`:** tyres are always listed S, M, H, whatever order the file uses. Each car's tyres are grouped in that order, so `tyres` and `summary` agree.\n- **Fixture:** I added `fixtures/tyres.csv` with the spec's example file. The tests and README use it.\n\nThe README is updated for the new header, the `tyres` field, the `tyres` command, the `car` tyre suffix, the new errors and the usage message. The tests cover parsing errors, each command on the example, ordering on a temp file, and `python -m laps` end to end. I also checked that the tyre-ordering tests fail on a copy with the ordering broken.",
+ "total_cost_usd": 0.056528409999999994,
+ "usage": {
+  "input_tokens": 26,
+  "cache_creation_input_tokens": 35946,
+  "cache_read_input_tokens": 873768,
+  "output_tokens": 26974,
+  "output_tokens_details": {
+   "thinking_tokens": 11953
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 35946,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 585,
+    "cache_read_input_tokens": 82883,
+    "cache_creation_input_tokens": 665,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 665
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 66,
+   "outputTokens": 53414,
+   "thinkingTokens": 23314,
+   "cacheReadInputTokens": 1456601,
+   "cacheCreationInputTokens": 76244,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 76244,
+   "webSearchRequests": 0,
+   "costUSD": 0.056528409999999994,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "canonicalModel": "claude-haiku-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 109.3
+}

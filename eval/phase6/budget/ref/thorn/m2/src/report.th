@@ -1,0 +1,21 @@
+use entries
+use money
+summary(es:[entries.Entry])=
+ inc=es.filter{_.cents>0}.sum{_.cents}
+ sp=-es.filter{_.cents<0}.sum{_.cents}
+ "entries {es.len}\nincome {money.show(inc)}\nspending {money.show(sp)}\nbalance {money.show(inc-sp)}"
+month(es:[entries.Entry],m:str)=
+ t:{str:int}={}
+ for e in es:
+  if e.date[0:7]==m:t[e.category]+=e.cents
+ out=t.items.sort{(_[1],_[0])}.map{"{_[0]:<20} {money.show(_[1]):>10}"}
+ total="TOTAL"
+ out.push("{total:<20} {money.show(t.values.sum):>10}")
+ out.join("\n")
+check(es:[entries.Entry],lim:{str:int},m:str)=
+ sp:{str:int}={}
+ for e in es:
+  if e.date[0:7]==m&&e.cents<0:sp[e.category]+=-e.cents
+ over=lim.items.filter{sp.get(_[0],0)>_[1]}.map{(sp.get(_[0],0)-_[1],_[0],_[1])}
+ if !over:return "within limits"
+ over.sort{(-_[0],_[1])}.map{"{_[1]} over by {money.show(_[0])} (spent {money.show(_[0]+_[2])} of {money.show(_[2])})"}.join("\n")

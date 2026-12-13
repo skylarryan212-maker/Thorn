@@ -1,0 +1,52 @@
+{
+ "run": "r23",
+ "project": "laps",
+ "language": "python",
+ "model": "haiku",
+ "reference": null,
+ "dir": "%TEMP%/p6/r23",
+ "sessions": [
+  "6df91495-11d5-4fe3-835a-80c9daa606de",
+  "6df91495-11d5-4fe3-835a-80c9daa606de",
+  "6df91495-11d5-4fe3-835a-80c9daa606de",
+  "6df91495-11d5-4fe3-835a-80c9daa606de"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 87.5,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 21,
+   "reply": "ut the README says GAP is measured against the leader. The two agree for two cars, but differ for three or more. The new tests avoid pinning this. It needs a decision on which behavior is intended.\n\nTests: 21 pass (`python -m unittest`), up from 8. The spec's examples produce the exact output shown.",
+   "session": "6df91495-11d5-4fe3-835a-80c9daa606de"
+  },
+  "2": {
+   "seconds": 48.8,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 10,
+   "reply": "maximum.\n\nTo confirm the tests catch the bugs, I ran them against a temporary copy with the exact old `table()` and `clock()` restored. Those four new tests failed and the existing ones passed. I then deleted the copy.\n\nThe README already described the correct behavior, so it needed no change.\n\nDONE",
+   "session": "6df91495-11d5-4fe3-835a-80c9daa606de"
+  },
+  "3": {
+   "seconds": 77.0,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 13,
+   "reply": "xture:** `fixtures/tyres.csv` is the example file from the spec. The README and tests use it.\n\nThe outputs match the spec exactly: the `tyres` command, `car` with tyre suffixes, and `summary` with `\"tyres\":[\"S\",\"M\",\"H\"]` for Vega and `[\"S\",\"M\"]` for Comet. The suite passes with 36 tests, up from 25.",
+   "session": "6df91495-11d5-4fe3-835a-80c9daa606de"
+  },
+  "4": {
+   "seconds": 76.2,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 7,
+   "reply": "text:** the only uses left are the legacy headers, the alias, and tests for them. The word also appears inside \"carry\" in one test name, which is unrelated.\n\nThe suite passes with 39 tests, up from 36. The spot checks show the new `DRIVER` header, the `driver` summary key, and `no such driver: Zed`.",
+   "session": "6df91495-11d5-4fe3-835a-80c9daa606de"
+  }
+ }
+}

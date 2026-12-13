@@ -1,0 +1,129 @@
+# budget ledger: parsing a budget file, the summary and month reports, and the arguments.
+# Amounts are kept as whole cents (int), so totals are exact.
+
+type Entry(date,cents,cat)
+
+usage="usage: budget summary FILE | budget month FILE YYYY-MM | budget check FILE LIMITS YYYY-MM"
+
+# true when s is not empty and every character is an ASCII digit
+digits(s)=s.len>0&&s.chars.all{ord(_)>=48&&ord(_)<=57}
+
+# the decimal value of a string of ASCII digits
+num(s)=s.chars.fold(0){a,c->a*10+ord(c)-48}
+
+# true for YYYY-MM with a year from 2000 to 2099 and a month from 01 to 12
+ym_ok(s)=s.len==7&&s[4]=="-"&&digits(s[0:4])&&digits(s[5:7])&&num(s[0:4])>=2000&&num(s[0:4])<=2099&&num(s[5:7])>=1&&num(s[5:7])<=12
+
+leap(y)=y%4==0
+days(y,m)=m==2?(leap(y)?29:28):(m==4||m==6||m==9||m==11?30:31)
+
+# true for YYYY-MM-DD: a real date with a year from 2000 to 2099
+date_ok(s)=s.len==10&&s[7]=="-"&&ym_ok(s[0:7])&&digits(s[8:10])&&num(s[8:10])>=1&&num(s[8:10])<=days(num(s[0:4]),num(s[5:7]))
+
+# the amount without its optional sign: 1 to 7 digits, a point and exactly two digits
+body(s)=s.starts("-")||s.starts("+")?s[1:]:s
+
+# true for an amount that is not zero
+amt_ok(s)=
+ b=body(s)
+ n=b.len
+ n>=4&&n<=10&&b[n-3]=="."&&digits(b[0:n-3])&&digits(b[n-2:n])&&num(b[0:n-3])*100+num(b[n-2:n])!=0
+
+# the cents of an amount that amt_ok accepts
+to_cents(s)=
+ b=body(s)
+ n=b.len
+ v=num(b[0:n-3])*100+num(b[n-2:n])
+ s.starts("-")?-v:v
+
+# true for a category: 1 to 20 characters, each a lowercase letter, a digit or -
+ok_char(c)=(ord(c)>=97&&ord(c)<=122)||(ord(c)>=48&&ord(c)<=57)||ord(c)==45
+cat_ok(s)=s.len>=1&&s.len<=20&&s.chars.all{ok_char(_)}
+
+# the entries of a budget file; the first bad line is the error
+parse(text)=
+ es:[Entry]=[]
+ for i,l in text.lines.enumerate:
+  n=i+1
+  f=l.split(" ").filter{_!=""}
+  if f.len==0||f[0].starts("#"):continue
+  if f.len<3:return Err("line {n}: expected DATE AMOUNT CATEGORY")
+  if !date_ok(f[0]):return Err("line {n}: bad date")
+  if !amt_ok(f[1]):return Err("line {n}: bad amount")
+  if !cat_ok(f[2]):return Err("line {n}: bad category")
+  if es.len>0&&f[0]<es[-1].date:return Err("line {n}: out of date order")
+  es.push(Entry(f[0],to_cents(f[1]),f[2]))
+ Ok(es)
+
+# an amount in cents as text: -950.00, 2500.00, 0.05
+money(c)=
+ sg=c<0?"-":""
+ a=abs(c)
+ "{sg}{a//100}.{a%100:02}"
+
+summary(es:[Entry])=
+ inc=es.fold(0){a,e->e.cents>0?a+e.cents:a}
+ sp=es.fold(0){a,e->e.cents<0?a-e.cents:a}
+ "entries {es.len}\nincome {money(inc)}\nspending {money(sp)}\nbalance {money(inc-sp)}"
+
+line(name,c)="{name:<20} {money(c):>10}"
+
+# the category totals of one month (ym is YYYY-MM), lowest first, then TOTAL
+month(es:[Entry],ym:str)=
+ ms=es.filter{_.date.starts(ym+"-")}
+ cs=ms.map{_.cat}.uniq
+ rows=cs.map{c->(c,ms.fold(0){a,e->e.cat==c?a+e.cents:a})}
+ out=rows.sort{(_[1],_[0])}.map{line(_[0],_[1])}
+ out.push(line("TOTAL",ms.fold(0){a,e->a+e.cents}))
+ out.join("\n")
+
+# the text of a file; a file that cannot be read gives an error naming it as given
+text_of(path:str):str!str=
+ read(path)??return Err("cannot read {path}")
+
+# reads and parses a budget file
+load(path:str)=parse(text_of(path)?)
+
+# a limit: a category and its most spending in a month, in cents
+type Limit(cat:str,cents:int)
+
+# a limit amount has no sign, otherwise it follows the rules of an amount
+limit_amt_ok(s)=!s.starts("-")&&!s.starts("+")&&amt_ok(s)
+
+# the limits of a limits file; the first bad line is the error
+parse_limits(text)=
+ ls:[Limit]=[]
+ for i,l in text.lines.enumerate:
+  n=i+1
+  f=l.split(" ").filter{_!=""}
+  if f.len==0||f[0].starts("#"):continue
+  if f.len!=2:return Err("limits line {n}: expected CATEGORY AMOUNT")
+  if !cat_ok(f[0]):return Err("limits line {n}: bad category")
+  if !limit_amt_ok(f[1]):return Err("limits line {n}: bad amount")
+  if ls.any{_.cat==f[0]}:return Err("limits line {n}: duplicate category")
+  ls.push(Limit(f[0],to_cents(f[1])))
+ Ok(ls)
+
+# reads and parses a limits file
+load_limits(path:str)=parse_limits(text_of(path)?)
+
+# the spending of one category in a month (ym is YYYY-MM): its negative amounts, without the sign
+spent(es:[Entry],cat:str,ym:str)=es.fold(0){a,e->e.cat==cat&&e.cents<0&&e.date.starts(ym+"-")?a-e.cents:a}
+
+over_line(sp,lim,cat)="{cat} over by {money(sp-lim)} (spent {money(sp)} of {money(lim)})"
+
+# a line for each category over its limit, the largest excess first and then by name
+check(es:[Entry],ls:[Limit],ym:str)=
+ rows=ls.map{l->(spent(es,l.cat,ym),l.cents,l.cat)}.filter{_[0]>_[1]}
+ out=rows.sort{(_[1]-_[0],_[2])}.map{over_line(_[0],_[1],_[2])}
+ out.len==0?"within limits":out.join("\n")
+
+# the report for the arguments (without the program name), or the usage error
+run(args:[str]):str!str=
+ if args.len==2&&args[0]=="summary":return summary(load(args[1])?)
+ if args.len==3&&args[0]=="month"&&ym_ok(args[2]):return month(load(args[1])?,args[2])
+ if args.len==4&&args[0]=="check"&&ym_ok(args[3]):
+  es=load(args[1])?
+  ls=load_limits(args[2])?
+  return check(es,ls,args[3])
+ Err(usage)

@@ -1,0 +1,12 @@
+use model
+use stats
+# "car:laps:best:mean:median" for each result, in order
+show(rs:[model.CarStats])=rs.map{"{_.car}:{_.laps}:{_.best}:{_.mean}:{_.median}"}.join(" ")
+check(got:str,want:str)=if got!=want:panic("got {got}, want {want}")
+# A: four laps, median (2+3)/2 rounded down. B: one lap. C: three laps, median is the middle time.
+ls=[model.Lap("A",1,1),model.Lap("A",2,2),model.Lap("A",3,3),model.Lap("A",4,10),model.Lap("B",1,7),model.Lap("C",1,10),model.Lap("C",2,40),model.Lap("C",3,20)]
+check(show(stats.standings(ls,1)),"A:4:1:4:2 B:1:7:7:7 C:3:10:23:20")
+check(show(stats.standings(ls,2)),"A:4:1:4:2 C:3:10:23:20")
+check(show(stats.standings(ls,3)),"A:4:1:4:2 C:3:10:23:20")
+check(show(stats.standings(ls,4)),"A:4:1:4:2")
+check(show(stats.standings(ls,5)),"")

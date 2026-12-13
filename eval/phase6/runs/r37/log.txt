@@ -1,0 +1,9 @@
+15:18:18 m1 start (resume None)
+15:19:18 m1 done in 60.3 s, exit 0, success, turns 6, reply: "Milestone 1 is finished, so I'm sending the completion line.\n\nDONE"
+15:19:20 m1 graded 34/34
+15:19:20 m2 start (resume e268fd37-c434-4522-ba6b-ea59b109f1c7)
+15:19:56 m2 done in 35.3 s, exit 0, success, turns 2, reply: 'DONE'
+15:19:57 m2 graded 18/18
+15:19:57 m3 start (resume e268fd37-c434-4522-ba6b-ea59b109f1c7)
+15:20:32 m3 done in 35.2 s, exit 0, success, turns 3, reply: 'DONE'
+15:20:33 m3 graded 21/21

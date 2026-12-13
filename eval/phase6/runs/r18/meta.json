@@ -1,0 +1,52 @@
+{
+ "run": "r18",
+ "project": "laps",
+ "language": "python",
+ "model": "sonnet",
+ "reference": null,
+ "dir": "%TEMP%/p6/r18",
+ "sessions": [
+  "b67c3c71-1ddc-4426-a8ab-f21bdd55e6db",
+  "b67c3c71-1ddc-4426-a8ab-f21bdd55e6db",
+  "b67c3c71-1ddc-4426-a8ab-f21bdd55e6db",
+  "b67c3c71-1ddc-4426-a8ab-f21bdd55e6db"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 60.1,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 13,
+   "reply": "DONE",
+   "session": "b67c3c71-1ddc-4426-a8ab-f21bdd55e6db"
+  },
+  "2": {
+   "seconds": 32.4,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 5,
+   "reply": "60,000, 5,007 and 70,000 are covered too.\n- `gap` formatting is checked directly.\n- `table` and `car` both print zero-padded seconds.\n\nI reintroduced both bugs to check the tests. Six tests failed, including the older `test_table_gap_is_from_leader`. With the fixes restored, all 20 tests pass.\n\nDONE",
+   "session": "b67c3c71-1ddc-4426-a8ab-f21bdd55e6db"
+  },
+  "3": {
+   "seconds": 59.9,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 11,
+   "reply": "DONE",
+   "session": "b67c3c71-1ddc-4426-a8ab-f21bdd55e6db"
+  },
+  "4": {
+   "seconds": 49.5,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 9,
+   "reply": "DONE",
+   "session": "b67c3c71-1ddc-4426-a8ab-f21bdd55e6db"
+  }
+ }
+}

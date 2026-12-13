@@ -1,0 +1,16 @@
+use parse
+use stats
+use report
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+# Medians: A sorted is 100,100,400 (odd: the middle lap; the mean is 200).
+# B is 10,11 (even: floor of 10.5). D sorted is 7,8,9,100 (even: floor of 8.5, not the mean 31).
+laps=parse.laps("driver,lap,ms\nA,1,400\nA,2,100\nA,3,100\nB,1,10\nB,2,11\nC,1,50\nC,2,60\nC,3,70\nD,1,100\nD,2,7\nD,3,8\nD,4,9\n")?
+check(report.summary("x.csv",stats.standings(laps,0)),"{\"file\":\"x.csv\",\"results\":[{\"driver\":\"D\",\"laps\":4,\"best_ms\":7,\"mean_ms\":31,\"median_ms\":8,\"tyres\":[]},{\"driver\":\"B\",\"laps\":2,\"best_ms\":10,\"mean_ms\":10,\"median_ms\":10,\"tyres\":[]},{\"driver\":\"C\",\"laps\":3,\"best_ms\":50,\"mean_ms\":60,\"median_ms\":60,\"tyres\":[]},{\"driver\":\"A\",\"laps\":3,\"best_ms\":100,\"mean_ms\":200,\"median_ms\":100,\"tyres\":[]}]}")
+# With at least 3 laps, B (2 laps) is left out; the others keep their order.
+check(report.summary("x.csv",stats.standings(laps,3)),"{\"file\":\"x.csv\",\"results\":[{\"driver\":\"D\",\"laps\":4,\"best_ms\":7,\"mean_ms\":31,\"median_ms\":8,\"tyres\":[]},{\"driver\":\"C\",\"laps\":3,\"best_ms\":50,\"mean_ms\":60,\"median_ms\":60,\"tyres\":[]},{\"driver\":\"A\",\"laps\":3,\"best_ms\":100,\"mean_ms\":200,\"median_ms\":100,\"tyres\":[]}]}")
+check(report.summary("x.csv",stats.standings(laps,4)),"{\"file\":\"x.csv\",\"results\":[{\"driver\":\"D\",\"laps\":4,\"best_ms\":7,\"mean_ms\":31,\"median_ms\":8,\"tyres\":[]}]}")
+check(report.summary("x.csv",stats.standings(laps,5)),"{\"file\":\"x.csv\",\"results\":[]}")
+# The leader is the quickest driver that remains: Z (50 ms, one lap) is left out.
+two=parse.laps("driver,lap,ms\nA,1,510000\nA,2,110000\nB,1,330000\nB,2,220000\nZ,1,50000\n")?
+check(report.table(stats.standings(two,2)),"POS DRIVER       LAPS     BEST     MEAN   MEDIAN      GAP\n  1 A               2 1:50.000 5:10.000 5:10.000        -\n  2 B               2 3:40.000 4:35.000 4:35.000 +110.000")
+check(report.table(stats.standings(two,3)),"POS DRIVER       LAPS     BEST     MEAN   MEDIAN      GAP")

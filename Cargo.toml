@@ -2,6 +2,8 @@
 resolver = "2"
 members = ["compiler", "bench/scorecard", "bench/guardfuzz"]
 default-members = ["compiler"]
+# Phase 6 trial projects are standalone packages, built as their own READMEs say.
+exclude = ["eval/phase6"]
 
 [profile.release]
 opt-level = 3

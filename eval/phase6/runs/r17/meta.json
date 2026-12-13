@@ -1,0 +1,52 @@
+{
+ "run": "r17",
+ "project": "laps",
+ "language": "rust",
+ "model": "sonnet",
+ "reference": null,
+ "dir": "%TEMP%/p6/r17",
+ "sessions": [
+  "1e7cf05a-a74e-496e-a93e-d165dd38f4a3",
+  "1e7cf05a-a74e-496e-a93e-d165dd38f4a3",
+  "1e7cf05a-a74e-496e-a93e-d165dd38f4a3",
+  "1e7cf05a-a74e-496e-a93e-d165dd38f4a3"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 47.3,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 6,
+   "reply": "DONE",
+   "session": "1e7cf05a-a74e-496e-a93e-d165dd38f4a3"
+  },
+  "2": {
+   "seconds": 12.8,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 3,
+   "reply": "DONE",
+   "session": "1e7cf05a-a74e-496e-a93e-d165dd38f4a3"
+  },
+  "3": {
+   "seconds": 48.6,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 6,
+   "reply": "DONE",
+   "session": "1e7cf05a-a74e-496e-a93e-d165dd38f4a3"
+  },
+  "4": {
+   "seconds": 38.9,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 8,
+   "reply": "DONE",
+   "session": "1e7cf05a-a74e-496e-a93e-d165dd38f4a3"
+  }
+ }
+}

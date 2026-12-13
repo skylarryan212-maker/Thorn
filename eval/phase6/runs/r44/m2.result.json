@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 31,
+ "duration_ms": 72096,
+ "duration_api_ms": 163017,
+ "result": "DONE\n\nMilestone 2 is finished: `budget check FILE LIMITS YYYY-MM` is implemented, documented in the README, and covered by tests. All 85 tests pass (`python -m unittest`), and the spec's example prints exactly `food over by 54.20 (spent 254.20 of 200.00)`.\n\nWhat changed:\n- **`budget/limits.py`** (new): parses the limits file, with the `limits line N: PROBLEM` errors in the order you specified. Signed amounts such as `+5.00` and `-5.00` are rejected as `bad amount`.\n- **`budget/report.py`**: `check` sums each category's negative amounts for the month, lists only categories over their limit, sorts by excess then name, and prints `within limits` when none are over.\n- **`budget/cli.py`**: adds the `check` command and the new usage line. Arguments are checked first, then FILE is read, then LIMITS, and the first error is reported.\n- **`budget/ledger.py`**: the category rule and file reading are now shared helpers, so budget and limits files follow the same rules.\n- **`fixtures/limits.txt`** (new): the example limits from your spec.\n- **Tests**: new `tests/test_limits.py`, plus `check` cases in `tests/test_report.py` and `tests/test_cli.py`.\n\nChoices I made that you may want to change:\n- A limits file is read as UTF-8 and ignores a byte order mark, as the budget file does.\n- A limits line with a note, such as `food 200.00 weekly`, is `expected CATEGORY AMOUNT` because it has three fields.",
+ "total_cost_usd": 0.04039942,
+ "usage": {
+  "input_tokens": 18,
+  "cache_creation_input_tokens": 27334,
+  "cache_read_input_tokens": 456645,
+  "output_tokens": 19473,
+  "output_tokens_details": {
+   "thinking_tokens": 4575
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 27334,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 534,
+    "cache_read_input_tokens": 62005,
+    "cache_creation_input_tokens": 3184,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 3184
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 36,
+   "outputTokens": 44396,
+   "thinkingTokens": 15709,
+   "cacheReadInputTokens": 662082,
+   "cacheCreationInputTokens": 57885,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 57885,
+   "webSearchRequests": 0,
+   "costUSD": 0.04039942,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "canonicalModel": "claude-haiku-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 72.7
+}

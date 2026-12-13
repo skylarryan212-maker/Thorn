@@ -1,0 +1,12 @@
+14:19:51 m1 start (resume None)
+14:20:41 m1 done in 50.2 s, exit 0, success, turns 7, reply: 'DONE'
+14:20:42 m1 graded 14/14
+14:20:42 m2 start (resume eba13657-f0f2-407b-b2b0-8086696cced3)
+14:21:30 m2 done in 47.8 s, exit 0, success, turns 8, reply: "s failed, including the three new ones. I then restored the fixes. The README's code section now lists the new fixtures."
+14:21:31 m2 graded 10/10
+14:21:31 m3 start (resume eba13657-f0f2-407b-b2b0-8086696cced3)
+14:22:23 m3 done in 51.9 s, exit 0, success, turns 5, reply: 'DONE'
+14:22:26 m3 graded 17/17
+14:22:26 m4 start (resume eba13657-f0f2-407b-b2b0-8086696cced3)
+14:23:05 m4 done in 38.4 s, exit 0, success, turns 5, reply: 'DONE'
+14:23:06 m4 graded 18/18

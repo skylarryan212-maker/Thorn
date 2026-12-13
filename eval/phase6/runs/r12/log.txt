@@ -1,0 +1,12 @@
+14:35:28 m1 start (resume None)
+14:37:28 m1 done in 119.8 s, exit 0, success, turns 17, reply: 'DONE'
+14:37:30 m1 graded 14/14
+14:37:30 m2 start (resume d07b3f39-a610-4bdd-b3d6-e22dd9913f7b)
+14:38:52 m2 done in 82.0 s, exit 0, success, turns 9, reply: 'ommands.th` fail. I restored the fix afterwards, and all 3 test files pass.\n- **README:** it now lists the new fixtures.'
+14:38:54 m2 graded 10/10
+14:38:54 m3 start (resume d07b3f39-a610-4bdd-b3d6-e22dd9913f7b)
+14:41:28 m3 done in 154.3 s, exit 0, success, turns 18, reply: 'DONE'
+14:41:31 m3 graded 17/17
+14:41:31 m4 start (resume d07b3f39-a610-4bdd-b3d6-e22dd9913f7b)
+14:43:00 m4 done in 89.1 s, exit 0, success, turns 9, reply: 'DONE'
+14:43:02 m4 graded 18/18

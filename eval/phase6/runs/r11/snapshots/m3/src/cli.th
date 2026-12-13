@@ -1,0 +1,29 @@
+use std.files
+use std.path
+use model
+use parse
+use stats
+use report
+usage="usage: laps summary [--min-laps N] FILE | laps table [--min-laps N] FILE | laps car FILE CAR | laps tyres FILE"
+# Runs one command and returns its output.
+run(a:[str]):str!str=
+ match a:
+  ["summary",p]:report.summary(path.name(p),stats.standings(_load(p)?,1))
+  ["summary","--min-laps",n,p]:
+   m=_min_laps(n)?
+   report.summary(path.name(p),stats.standings(_load(p)?,m))
+  ["table",p]:report.table(stats.standings(_load(p)?,1))
+  ["table","--min-laps",n,p]:
+   m=_min_laps(n)?
+   report.table(stats.standings(_load(p)?,m))
+  ["car",p,c]:report.car_report(_load(p)?,c)?
+  ["tyres",p]:report.tyres(stats.tyre_stats(_load(p)?))
+  _:Err(usage)
+_load(p:str):[model.Lap]!str=
+ t=files.text(p)??return Err("cannot read {p}")
+ parse.laps(t)
+# The N of --min-laps: a whole number from 1, or the usage error.
+_min_laps(n:str):int!str=
+ v=parse.whole(n)??return Err(usage)
+ if v<1:return Err(usage)
+ v

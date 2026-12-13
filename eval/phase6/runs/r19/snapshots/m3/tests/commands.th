@@ -1,0 +1,45 @@
+use cli
+use std.path
+f=path.join("fixtures","laps.csv")
+m=path.join("fixtures","many.csv")
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+check(cli.run(["summary",f])?,"{\"file\":\"laps.csv\",\"results\":[{\"car\":\"Vega\",\"laps\":3,\"best_ms\":71425,\"mean_ms\":72248,\"median_ms\":72120,\"tyres\":[]},{\"car\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460,\"tyres\":[]}]}")
+check(cli.run(["table",f])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            3 1:11.425 1:12.248 1:12.120        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765")
+check(cli.run(["table","--min-laps","3",f])?,cli.run(["table",f])?)
+check(cli.run(["car",f,"Vega"])?,"Vega: 3 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775\n  2 1:11.425 best\n  3 1:12.120 +0.695")
+H="POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP"
+check(cli.run(["table",m])?,H+"\n  1 Beta            2 1:09.000 1:19.500 1:19.500        -\n  2 Alpha           4 1:10.000 1:11.500 1:11.500   +1.000\n  3 Gamma           3 1:11.000 1:12.500 1:11.500   +2.000")
+check(cli.run(["table","--min-laps","3",m])?,H+"\n  1 Alpha           4 1:10.000 1:11.500 1:11.500        -\n  2 Gamma           3 1:11.000 1:12.500 1:11.500   +1.000")
+check(cli.run(["table","--min-laps","5",m])?,H)
+check(cli.run(["summary","--min-laps","4",m])?,"{\"file\":\"many.csv\",\"results\":[{\"car\":\"Alpha\",\"laps\":4,\"best_ms\":70000,\"mean_ms\":71500,\"median_ms\":71500,\"tyres\":[]}]}")
+check(cli.run(["summary","--min-laps","1",m])?,cli.run(["summary",m])?)
+check(cli.run(["summary","--min-laps","000000002",m])?,cli.run(["summary","--min-laps","2",m])?)
+check(cli.run(["summary","--min-laps","999999999",m])?,"{\"file\":\"many.csv\",\"results\":[]}")
+fails(a:[str],want:str)=
+ match cli.run(a):
+  Ok(_):panic("accepted {a}")
+  Err(e):check(e,want)
+fails(["car",f,"Zed"],"no such car: Zed")
+fails(["summary","missing.csv"],"cannot read missing.csv")
+fails(["table","--min-laps","3","missing.csv"],"cannot read missing.csv")
+for a in [[],["tyres"],["tyres",f,"x"],["tyres","--min-laps","2",f],["summary"],["table","a","b"],["lap",f],["summary","--min-laps",m],["table","--min-laps","3"],["table",m,"--min-laps","3"],["car","--min-laps","3",m,"Alpha"]]:fails(a,cli.usage)
+for n in ["0","00","","-1","+1","1.5","x","1000000000","٣"," 3","3 "]:
+ fails(["summary","--min-laps",n,m],cli.usage)
+ fails(["table","--min-laps",n,m],cli.usage)
+# Regression: GAP is measured from the leader, and seconds below ten keep their leading zero.
+g=path.join("fixtures","gaps.csv")
+check(cli.run(["table",g])?,H+"\n  1 D               1 1:05.123 1:05.123 1:05.123        -\n  2 A               1 1:11.425 1:11.425 1:11.425   +6.302\n  3 B               1 1:11.900 1:11.900 1:11.900   +6.777\n  4 C               1 1:12.100 1:12.100 1:12.100   +6.977")
+check(cli.run(["table","--min-laps","1",path.join("fixtures","gaps3.csv")])?,H+"\n  1 A               1 1:11.425 1:11.425 1:11.425        -\n  2 B               1 1:11.900 1:11.900 1:11.900   +0.475\n  3 C               1 1:12.100 1:12.100 1:12.100   +0.675")
+check(cli.run(["car",g,"D"])?,"D: 1 laps, best 1:05.123 on lap 1\n  1 1:05.123 best")
+if !cli.run(["summary",g])?.starts("{\"file\":\"gaps.csv\",\"results\":[{\"car\":\"D\",\"laps\":1,\"best_ms\":65123"):panic("summary")
+# Tyres.
+t=path.join("fixtures","tyres.csv")
+check(cli.run(["tyres",t])?,"Vega S 2 1:11.425 1:11.662\nVega M 1 1:13.200 1:13.200\nVega H 1 1:12.120 1:12.120\nComet S 2 1:12.460 1:12.735\nComet M 1 1:12.190 1:12.190")
+check(cli.run(["tyres",f])?,"")
+check(cli.run(["tyres",path.join("fixtures","tyres_only_header.csv")])?,"")
+check(cli.run(["car",t,"Vega"])?,"Vega: 4 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775 M\n  2 1:11.425 best S\n  3 1:12.120 +0.695 H\n  4 1:11.900 +0.475 S")
+check(cli.run(["car",t,"Comet"])?,"Comet: 3 laps, best 1:12.190 on lap 3\n  1 1:13.010 +0.820 S\n  2 1:12.460 +0.270 S\n  3 1:12.190 best M")
+check(cli.run(["summary",t])?,"{\"file\":\"tyres.csv\",\"results\":[{\"car\":\"Vega\",\"laps\":4,\"best_ms\":71425,\"mean_ms\":72161,\"median_ms\":72010,\"tyres\":[\"S\",\"M\",\"H\"]},{\"car\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460,\"tyres\":[\"S\",\"M\"]}]}")
+check(cli.run(["table",t])?,H+"\n  1 Vega            4 1:11.425 1:12.161 1:12.010        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765")
+check(cli.run(["table","--min-laps","4",t])?,H+"\n  1 Vega            4 1:11.425 1:12.161 1:12.010        -")
+fails(["tyres","missing.csv"],"cannot read missing.csv")

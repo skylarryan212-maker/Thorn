@@ -1,0 +1,29 @@
+use cli
+use parse
+use std.path
+t=path.join("fixtures","tyres.csv")
+f=path.join("fixtures","laps.csv")
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+check(cli.run(["summary",t])?,"{\"file\":\"tyres.csv\",\"results\":[{\"car\":\"Vega\",\"laps\":4,\"best_ms\":71425,\"mean_ms\":72161,\"median_ms\":72010,\"tyres\":[\"S\",\"M\",\"H\"]},{\"car\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460,\"tyres\":[\"S\",\"M\"]}]}")
+check(cli.run(["tyres",t])?,"Vega S 2 1:11.425 1:11.662\nVega M 1 1:13.200 1:13.200\nVega H 1 1:12.120 1:12.120\nComet S 2 1:12.460 1:12.735\nComet M 1 1:12.190 1:12.190")
+check(cli.run(["car",t,"Vega"])?,"Vega: 4 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775 M\n  2 1:11.425 best S\n  3 1:12.120 +0.695 H\n  4 1:11.900 +0.475 S")
+check(cli.run(["car",t,"Comet"])?,"Comet: 3 laps, best 1:12.190 on lap 3\n  1 1:13.010 +0.820 S\n  2 1:12.460 +0.270 S\n  3 1:12.190 best M")
+# --min-laps does not apply to tyres; table is unchanged by tyres
+check(cli.run(["table","--min-laps","4",t])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            4 1:11.425 1:12.161 1:12.010        -")
+# a file without tyres: no output, no tyre on car lines
+check(cli.run(["tyres",f])?,"")
+check(cli.run(["car",f,"Vega"])?,"Vega: 3 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775\n  2 1:11.425 best\n  3 1:12.120 +0.695")
+check(cli.run(["tyres",path.join("fixtures","many.csv")])?,"")
+# parsing
+h="car,lap,ms,tyre\n"
+if parse.laps(h)?.len!=0:panic("a tyre file with only the header has no laps")
+ls=parse.laps(h+"Vega,1,70000,H\n")?
+if ls[0].tyre!="H"||ls[0].ms!=70000:panic("tyre not read")
+ns=parse.laps("car,lap,ms\nVega,1,70000\n")?
+if ns[0].tyre!="":panic("tyre in a file without tyres")
+cases=[("car,lap,ms,tyre\nVega,1,70000\n","line 2: expected car,lap,ms,tyre"),("car,lap,ms,tyre\nVega,1,70000,S,x\n","line 2: expected car,lap,ms,tyre"),("car,lap,ms,tyre\nVega,1,70000,S\nVega,2,70000\n","line 3: expected car,lap,ms,tyre"),("car,lap,ms\nVega,1,70000,S\n","line 2: expected car,lap,ms"),("car,lap,ms,tyre\nVega,1,70000,X\n","line 2: bad tyre"),("car,lap,ms,tyre\nVega,1,70000,s\n","line 2: bad tyre"),("car,lap,ms,tyre\nVega,1,70000,\n","line 2: bad tyre"),("car,lap,ms,tyre\nVega,1,70000,SM\n","line 2: bad tyre"),("car,lap,ms,tyre\nVega,x,70000,Q\n","line 2: bad lap"),("car,lap,ms,tyre\nVega,1,70000,S\nVega,1,70000,Z\n","line 3: bad tyre"),("car,lap,ms,tyre,x\nVega,1,70000,S\n","line 1: expected car,lap,ms"),("car,lap,tyre\n","line 1: expected car,lap,ms"),("car,lap,ms,tyre\nVega,1,70000,S\nVega,1,70001,S\n","line 3: lap out of order")]
+for text,want in cases:
+ match parse.laps(text):
+  Ok(_):panic("accepted {text}")
+  Err(e):
+   if e!=want:panic("{text}: got {e}, want {want}")

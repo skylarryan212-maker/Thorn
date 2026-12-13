@@ -1,0 +1,9 @@
+15:20:43 m1 start (resume None)
+15:25:14 m1 done in 271.1 s, exit 0, success, turns 38, reply: 'sage, not "cannot read".\n- **Zero totals:** a category whose entries cancel to `0.00` still appears in the month report.'
+15:25:16 m1 graded 34/34
+15:25:16 m2 start (resume 09134a1f-b09d-437c-b13a-f03c89aa03df)
+15:27:10 m2 done in 113.4 s, exit 0, success, turns 22, reply: 'essage comes after the source location of the top-level `?`, because Thorn v1 has no stderr function. This is unchanged.'
+15:27:11 m2 graded 18/18
+15:27:11 m3 start (resume 09134a1f-b09d-437c-b13a-f03c89aa03df)
+15:28:39 m3 done in 87.2 s, exit 0, success, turns 11, reply: '** as before, the message comes after the source location of the top-level `?`, because Thorn v1 has no stderr function.'
+15:28:41 m3 graded 21/21

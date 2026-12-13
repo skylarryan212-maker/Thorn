@@ -1,0 +1,21 @@
+use parse
+if parse.laps("car,lap,ms\n")?.len!=0:panic("a file with only the header has no laps")
+cases=[("","line 1: expected car,lap,ms"),("car,lap\nVega,1,2\n","line 1: expected car,lap,ms"),("car,lap,ms\nVega,1\n","line 2: expected car,lap,ms"),("car,lap,ms\nVega,1,70000\n\n","line 3: expected car,lap,ms"),("car,lap,ms\nVe ga,1,70000\n","line 2: bad car"),("car,lap,ms\nVega,one,70000\n","line 2: bad lap"),("car,lap,ms\nVega,1,-5\n","line 2: bad time"),("car,lap,ms\nVega,0,70000\n","line 2: lap or time out of range"),("car,lap,ms\nVega,1,86400001\n","line 2: lap or time out of range"),("car,lap,ms\nVega,2,70000\nVega,2,71000\n","line 3: lap out of order")]
+for text,want in cases:
+ match parse.laps(text):
+  Ok(_):panic("accepted {text}")
+  Err(e):
+   if e!=want:panic("{text}: got {e}, want {want}")
+h="car,lap,ms,tyre\n"
+tl=parse.laps("{h}Vega,1,70000,S\nVega,2,71000,H\n")?
+if tl.len!=2||tl[0].tyre!="S"||tl[1].tyre!="H"||tl[1].ms!=71000:panic("tyre file parsed wrongly")
+if parse.laps("{h}")?.len!=0:panic("a tyre file with only the header has no laps")
+pl=parse.laps("car,lap,ms\nVega,1,70000\n")?
+if pl[0].tyre!="":panic("no tyre without a tyre column")
+if parse.laps("{h}Vega,1,70000,M")?.len!=1:panic("no final newline")
+tcases=[("{h}Vega,1,70000\n","line 2: expected car,lap,ms,tyre"),("{h}Vega,1,70000,S,x\n","line 2: expected car,lap,ms,tyre"),("{h}Vega,1,70000,S\nVega,2,7\n","line 3: expected car,lap,ms,tyre"),("{h}Vega,1,70000,X\n","line 2: bad tyre"),("{h}Vega,1,70000,s\n","line 2: bad tyre"),("{h}Vega,1,70000,\n","line 2: bad tyre"),("{h}Vega,1,70000,SM\n","line 2: bad tyre"),("{h}Vega,1,70000,S\nVega,2,71000,Q\n","line 3: bad tyre"),("{h}Vega,1,70000,S\nVega,1,71000,S\n","line 3: lap out of order"),("{h}Ve ga,1,70000,S\n","line 2: bad car"),("{h}Vega,x,70000,S\n","line 2: bad lap"),("{h}Vega,1,x,S\n","line 2: bad time"),("{h}Vega,0,70000,S\n","line 2: lap or time out of range"),("{h}Vega,1,70000,S\n\n","line 3: expected car,lap,ms,tyre"),("car,lap,ms\nVega,1,70000,S\n","line 2: expected car,lap,ms"),("car,lap,ms,tyres\nVega,1,70000,S\n","line 1: expected car,lap,ms"),("car,lap,ms,\n","line 1: expected car,lap,ms"),("car,lap,ms,tyre,x\n","line 1: expected car,lap,ms")]
+for text,want in tcases:
+ match parse.laps(text):
+  Ok(_):panic("accepted {text}")
+  Err(e):
+   if e!=want:panic("{text}: got {e}, want {want}")

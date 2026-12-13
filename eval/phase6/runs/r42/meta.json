@@ -1,0 +1,42 @@
+{
+ "run": "r42",
+ "project": "budget",
+ "language": "thorn",
+ "model": "haiku",
+ "reference": "full",
+ "dir": "%TEMP%/p6/r42",
+ "sessions": [
+  "8bbbc227-7f3b-4bad-b6ea-6a90aced56b9",
+  "8bbbc227-7f3b-4bad-b6ea-6a90aced56b9",
+  "8bbbc227-7f3b-4bad-b6ea-6a90aced56b9"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 355.5,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 44,
+   "reply": "DONE",
+   "session": "8bbbc227-7f3b-4bad-b6ea-6a90aced56b9"
+  },
+  "2": {
+   "seconds": 126.7,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 21,
+   "reply": "DONE",
+   "session": "8bbbc227-7f3b-4bad-b6ea-6a90aced56b9"
+  },
+  "3": {
+   "seconds": 109.2,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 27,
+   "reply": "DONE",
+   "session": "8bbbc227-7f3b-4bad-b6ea-6a90aced56b9"
+  }
+ }
+}
