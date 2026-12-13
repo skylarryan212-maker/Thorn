@@ -1,7 +1,7 @@
 //! The project ABI has no raw Thorn pointer type. Only generated wrappers call
 //! the private primitives, and native code is type-checked in a second C unit.
 use crate::diag::{ModuleFile, ProjectSources};
-use crate::types::Ty;
+use crate::types::{Num, Ty, TyKind, TypeTable};
 use std::fmt::Write;
 use std::path::PathBuf;
 
@@ -11,25 +11,37 @@ pub enum Abi {
     Float,
     Bool,
     Text,
+    F32View,
     /// The C producer owns the storage until Thorn copies and releases it.
     TextResult,
+    F32Result,
 }
 
 impl Abi {
-    pub fn scalar(self) -> Ty {
+    pub fn thorn_type(self, types: &mut TypeTable) -> Ty {
         match self {
             Self::Int => Ty::INT,
             Self::Float => Ty::FLOAT,
             Self::Bool => Ty::BOOL,
             Self::Text => Ty::STR,
-            Self::TextResult => unreachable!("result only"),
+            Self::TextResult => types.result(Ty::STR, Ty::STR),
+            Self::F32View | Self::F32Result => {
+                let element = types.mk(TyKind::Num(Num::F32));
+                let buffer = types.list(element);
+                if self == Self::F32View {
+                    buffer
+                } else {
+                    types.result(buffer, Ty::STR)
+                }
+            }
         }
     }
     fn parse(t: &str, output: bool) -> Result<Self, String> {
         match (t,output){
             ("int",_)=>Ok(Self::Int),("float",_)=>Ok(Self::Float),("bool",_)=>Ok(Self::Bool),
             ("str",false)=>Ok(Self::Text),("str!str",true)=>Ok(Self::TextResult),
-            _=>Err(format!("unsupported C binding type {t:?}; use int, float, bool, str input or str!str result")),
+            ("[f32]",false)=>Ok(Self::F32View),("[f32]!str",true)=>Ok(Self::F32Result),
+            _=>Err(format!("unsupported C binding type {t:?}; use int, float, bool, str or [f32] input, str!str or [f32]!str result")),
         }
     }
     fn c(self) -> &'static str {
@@ -39,6 +51,8 @@ impl Abi {
             Self::Bool => "bool",
             Self::Text => "ThornView",
             Self::TextResult => "ThornResult",
+            Self::F32View => "ThornF32View",
+            Self::F32Result => "ThornF32Result",
         }
     }
 }

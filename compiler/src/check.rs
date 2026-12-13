@@ -3601,13 +3601,10 @@ impl<'p> Checker<'p> {
             let mut typed = Vec::new();
             for (a, abi) in args.iter().zip(&b.args) {
                 let v = self.expr(cx, a)?;
-                typed.push(self.coerce_to(cx, abi.scalar(), v, "native argument")?);
+                let ty = abi.thorn_type(&mut self.t);
+                typed.push(self.coerce_to(cx, ty, v, "native argument")?);
             }
-            let ret = if b.output == crate::native::Abi::TextResult {
-                self.t.result(Ty::STR, Ty::STR)
-            } else {
-                b.output.scalar()
-            };
+            let ret = b.output.thorn_type(&mut self.t);
             return Ok(self.mk(
                 ret,
                 span,

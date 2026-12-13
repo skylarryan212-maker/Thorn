@@ -1,0 +1,4 @@
+open():str!str
+dispatch([f32],int,int):[f32]!str
+close():bool
+now():int
