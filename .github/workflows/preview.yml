@@ -1,0 +1,49 @@
+name: Preview candidate rehearsal
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/preview.yml"
+      - "preview/**"
+      - "compiler/**"
+      - "examples/laps/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            cc: gcc
+          - os: windows-2022
+            cc: python -m ziglang cc
+          - os: macos-15
+            cc: clang
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+      THORN_CC: ${{ matrix.cc }}
+      RUSTUP_TOOLCHAIN: "1.92.0"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: "3.13"
+      - name: Install build tools for this runner only
+        run: rustup toolchain install 1.92.0 --profile minimal
+      - name: Install native Windows C compiler
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install --only-binary=:all: --no-deps ziglang==0.17.1
+      - name: Build two disposable preview identifiers and rehearse a clean install
+        run: python -u preview/verify.py

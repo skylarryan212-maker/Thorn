@@ -2,7 +2,7 @@
 
 [Tracker #85](https://github.com/skylarryan212-maker/Thorn/issues/85) ·
 [Outside operator instructions](../../preview/README.md) ·
-[Native rehearsal](../../.github/workflows/ci.yml)
+[Native rehearsal](../../.github/workflows/preview.yml)
 
 **Release candidate, not a published release or a completed outside trial.**
 The goal is for someone who did not build Thorn to get from a trusted
@@ -114,10 +114,11 @@ outside operator trial. It found and corrected these problems:
 - The installer classified any 64-bit x86 Linux as the glibc target. Check
   the libc family as well. Reject malformed manifest field types, wrong
   targets and mismatched inner file digests independently of the outer digest.
-- The original PR checks did not show a separate preview run. Rehearse in
-  a dedicated matrix in the existing read-only CI workflow, checking out
-  the exact candidate commit with no persisted credentials. Its job does
-  not replace, relax or skip the merged-tree checks.
+- The native rehearsal did not start: YAML interpreted the colon in the
+  Windows wheel-install command as a mapping separator. Use a literal
+  block for that command. Keep the path-filtered, read-only rehearsal
+  separate from ordinary CI, with checkout pinned to the candidate head
+  and no persisted credentials.
 
 On the corrected Linux code, all four focused CLI tests passed with GCC,
 the debug allocator and ASan/UBSan separately. The two-package rehearsal

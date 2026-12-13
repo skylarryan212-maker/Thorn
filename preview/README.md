@@ -22,7 +22,7 @@ privileges or global PATH edits are needed for the trial.
 | Windows x64 | `x86_64-pc-windows-msvc` | Zig's C driver (`python -m ziglang cc`) |
 | macOS Apple silicon | `aarch64-apple-darwin` | Apple Clang with command line tools (`clang`) |
 
-These are the [native test jobs](../.github/workflows/ci.yml), not a
+These are the [native test jobs](../.github/workflows/preview.yml), not a
 promise of compatibility with every OS version. Use the test runner's
 toolchain or a separately trusted equivalent. For Windows the job uses
 `python -m pip install --only-binary=:all: --no-deps ziglang==0.17.1` inside
