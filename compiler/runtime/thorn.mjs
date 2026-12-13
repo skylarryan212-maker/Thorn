@@ -6,8 +6,16 @@ const BADF = 8;
 const SPIPE = 70;
 
 export async function run(module, input = "", args = []) {
-  const stdin = typeof input === "string" ? utf8.encode(input) : input;
-  if (!(stdin instanceof Uint8Array)) throw new TypeError("Expected text or Uint8Array");
+  // Take a snapshot before instantiation yields. A caller may reuse its buffer
+  // immediately, and Buffer.slice() would only make another view of that data.
+  let stdin;
+  if (typeof input === "string") {
+    stdin = utf8.encode(input);
+  } else {
+    if (!(input instanceof Uint8Array)) throw new TypeError("Expected text or Uint8Array");
+    stdin = new Uint8Array(input);
+    new TextDecoder("utf-8", {fatal: true}).decode(stdin);
+  }
   const argv = ["thorn", ...args].map(value => {
     if (typeof value !== "string" || value.includes("\0")) throw new TypeError("Invalid argument");
     return utf8.encode(value + "\0");

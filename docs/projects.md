@@ -159,7 +159,7 @@ const module = await WebAssembly.compile(await (await fetch("./demo.wasm")).arra
 const {status, stdout, stderr} = await run(module, "input text", ["argument"]);
 ```
 
-Reuse the compiled module. Each call creates a fresh instance with independent stdin, arguments and output. A nonzero program exit returns a nonzero status; load failures, resource-limit traps or unsupported imports throw. The bridge accepts a string or `Uint8Array` and returns UTF-8 text; it is not a binary protocol. Execute expensive work in a worker rather than on the UI thread. The browser profile has no filesystem, OS/native bridge, clocks, tasks or HTTP. The web host decides which data to pass; it does not expose a DOM, network or process API to Thorn. The [lap viewer](../examples/lap_viewer) and [target limits](decisions/phase-8.md) demonstrate both paths.
+Reuse the compiled module. Each call creates a fresh instance with independent stdin, arguments and output. A nonzero program exit returns a nonzero status; load failures, resource-limit traps or unsupported imports throw. The bridge accepts a string or a UTF-8 `Uint8Array` and returns UTF-8 text; it is not a binary protocol. Byte inputs are copied at the call boundary and invalid UTF-8 is rejected. Execute expensive work in a worker rather than on the UI thread. The browser profile has no filesystem, OS/native bridge, clocks, tasks or HTTP. The web host decides which data to pass; it does not expose a DOM, network or process API to Thorn. The [lap viewer](../examples/lap_viewer) and [target limits](decisions/phase-8.md) demonstrate both paths.
 
 ## Standard modules
 

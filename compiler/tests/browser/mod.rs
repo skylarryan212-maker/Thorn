@@ -7,6 +7,11 @@ fn refuses_files_and_host_imports_before_linking() {
         ("print(read(\"data.csv\")?)\n", "no filesystem"),
         ("write(\"report\",stdin)?\n", "no filesystem"),
         ("use std.time\nprint(time.unix_ms()?)\n", "OS services"),
+        ("use std.tasks\nprint(tasks.worker())\n", "OS services"),
+        (
+            "use std.files\nprint(files.text(\"data.csv\")?)\n",
+            "no filesystem",
+        ),
     ] {
         d.write("src/main.th", program);
         d.ok(&["check"]);
@@ -43,6 +48,14 @@ for (const s of ["", "Δ".repeat(160000), "A\u0000B"]) {
   const result = await run(module, s, ["Véga"]);
   assert.deepEqual(result, {status: 0, stdout: "Véga\n" + s + "\n", stderr: ""});
 }
+// Snapshot input before the first await, including Buffer views which alias on slice().
+const bytes = Buffer.from("α");
+const earlier = run(module, bytes, ["first"]);
+bytes.set(Buffer.from("β"));
+const later = run(module, bytes, ["second"]);
+assert.equal((await earlier).stdout, "first\nα\n");
+assert.equal((await later).stdout, "second\nβ\n");
+await assert.rejects(run(module, new Uint8Array([255]), ["test"]), TypeError);
 const panic = await run(module);
 assert.equal(panic.status, 101);
 assert.match(panic.stderr, /src\/main\.th:1.*missing name/s);
