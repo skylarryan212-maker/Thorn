@@ -19,6 +19,12 @@ usage:
   thorn new [--lib] NAME                   create a new v1 application or library
   thorn lsp [--v1]                         editor server on stdin/stdout
   thorn fmt [--v1] [--check] [FILE.th ...] compact sources or report pending edits
+  thorn workspace publish DIR KEY          stage signed release files locally
+  thorn workspace search NAME | update     find or resolve signed releases
+  thorn workspace restore | rollback HASH  restore pins or switch saved lock
+  thorn workspace inspect NAME DIR         extract a locked release for review
+  thorn workspace deps | build | test      use locked members offline
+      [--allow-native NAME]                build/test a reviewed native release
   thorn pack                              bundle a standalone source library
   thorn fetch NAME@VERSION FILE|HTTPS SHA256  vendor a pinned source library
   thorn add vendor/NAME                    add a local source dependency
@@ -252,6 +258,10 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         "new" if args.len() == 3 && args[1] == "--lib" => {
             project::new(std::path::Path::new(&args[2]), true)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "workspace" => {
+            project::packages::workspace::run(&args[1..])?;
             Ok(ExitCode::SUCCESS)
         }
         "pack" if args.len() == 1 => {

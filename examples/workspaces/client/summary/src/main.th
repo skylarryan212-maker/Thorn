@@ -1,0 +1,2 @@
+use pkg.telemetry
+print(telemetry.report(args[0]??"L1:011701011CC3011170")??"invalid")

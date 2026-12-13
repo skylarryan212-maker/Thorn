@@ -1,0 +1,2 @@
+use pkg.telemetry
+if telemetry.fastest("L1:011701")?!=71425:panic("timing")

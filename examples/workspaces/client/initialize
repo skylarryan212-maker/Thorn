@@ -1,0 +1,5 @@
+thorn-workspace-v1
+member display
+member relay
+member summary
+publisher telemetry REPLACE_WITH_PUBLISHER_PUBLIC_KEY ../releases

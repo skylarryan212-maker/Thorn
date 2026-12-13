@@ -6,8 +6,8 @@ use super::*;
 use std::io::{Read, Write};
 use std::process::Stdio;
 
-const LIMIT: usize = 8 * 1024 * 1024;
-const MAX_MODULES: usize = 1024;
+pub(super) const LIMIT: usize = 8 * 1024 * 1024;
+pub(super) const MAX_MODULES: usize = 1024;
 const INVALID: &str = "invalid Thorn source package";
 const TOO_BIG: &str = "source package exceeds 8 MiB";
 
@@ -21,7 +21,7 @@ fn versioned(id: &str) -> Result<(&str, &str), String> {
     Ok((name, version))
 }
 
-fn portable(name: &str) -> bool {
+pub(super) fn portable(name: &str) -> bool {
     // Only lowercase identifiers: one spelling on all supported filesystems.
     name.len() <= 64
         && plain_name(name)
@@ -32,7 +32,7 @@ fn portable(name: &str) -> bool {
         )
 }
 
-fn next_text<'a>(bytes: &mut &'a [u8]) -> Result<&'a str, String> {
+pub(super) fn next_text<'a>(bytes: &mut &'a [u8]) -> Result<&'a str, String> {
     let (n, data) = bytes.split_first_chunk::<8>().ok_or(INVALID)?;
     let len = usize::try_from(u64::from_be_bytes(*n)).map_err(|_| INVALID)?;
     let (s, rest) = data.split_at_checked(len).ok_or(INVALID)?;
@@ -115,7 +115,7 @@ pub fn pack() -> Result<(), String> {
     Ok(())
 }
 
-fn bounded(input: impl Read) -> Result<Vec<u8>, String> {
+pub(super) fn bounded(input: impl Read) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     input
         .take((LIMIT + 1) as u64)
@@ -127,7 +127,7 @@ fn bounded(input: impl Read) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn obtain(source: &str) -> Result<Vec<u8>, String> {
+pub(super) fn obtain(source: &str) -> Result<Vec<u8>, String> {
     if let Some(rest) = source.strip_prefix("https://") {
         let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
         if authority.is_empty() || authority.contains('@') || source.contains(char::is_whitespace) {
