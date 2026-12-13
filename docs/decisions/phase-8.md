@@ -1,6 +1,6 @@
 # Phase 8: applications and distribution
 
-**Decision:** Keep one Thorn program for the [lap viewer](../../examples/lap_viewer). Ship it as a native command for a Tk desktop shell and as a WebAssembly command for a static web shell. Make dependency transfer explicit and reuse the existing v1 lock format. Implemented and measured on code revision `7287fc7`, based on `bcfcb20`. These are the implementation author's checks (GPT-6.3 Astra, Max), not an independent review or CI approval.
+**Decision:** Keep one Thorn program for the [lap viewer](../../examples/lap_viewer). Ship it as a native command for a Tk desktop shell and as a WebAssembly command for a static web shell. Make dependency transfer explicit and reuse the existing v1 lock format. Original measurements on local code revision `7287fc7`, based on `bcfcb20`. These are the implementation author's checks (GPT-6.3 Astra, Max), not an independent review or CI approval.
 
 ## What runs where
 
@@ -32,4 +32,18 @@ Desktop ZIPs include the host, sample, instructions and license, not a Python in
 2. Exercised extracted desktop packages and the extracted browser ZIP. Sample winner Vega 1:11.425, Comet selection, a BOM/CRLF Unicode file, invalid values, invalid UTF-8, oversize input, last good result preserved, sample restored. Automated real controls; desktop supplied chosen paths directly rather than automating the system file dialog. No visible interactive Windows user test.
 3. Linux loopback HTTPS with a temporary test certificate: rejected a wrong digest, restored the correct source, stopped the server, then verified pins and rebuilt both targets offline with the original lock. Local tutorial produced `1:11.425`. No public upload, live registry or external server test.
 4. Linux `cargo test --locked --workspace`: 143 passed, the optional Zig/Node test skipped by default and passed separately via `cargo test --locked --test projects browser:: -- --include-ignored`. Formatting and workspace Clippy with warnings denied passed. Viewer tests passed separately with the debug allocator and ASan/UBSan including float-cast-overflow (leak detection off). Windows: both browser tests and all three distribution integration tests passed; not the full Windows suite.
-5. Pending: independent review of the target boundary, package workflow and instructions, and repository CI. No native macOS, Safari, Firefox or physical mobile run. No new assertions about the separate study, worker review or performance milestones.
+5. No native macOS GUI, Safari, Firefox or physical mobile run. No new assertions about the separate study, worker review or performance milestones.
+
+## Independent review
+
+A separate GPT-6.3 Astra (Max) review started from the author's clean tree, checked the compiler and host boundaries, package and lock behavior, both UI paths and their setup instructions, and made two corrections. Both regression tests failed before the fixes and passed afterward:
+
+- A caller could reuse a byte buffer while WebAssembly was starting, changing a pending call's input. The bridge now snapshots the bytes before yielding and rejects invalid UTF-8. The test starts two calls with one reused Node Buffer and checks both results.
+- The viewer could treat a car name followed by a non-breaking space as a separate car. It now rejects Unicode whitespace at either edge, preserving internal spaces.
+
+Rechecked on Debian x86-64 with the Linux tools above:
+
+- Formatting, Clippy with warnings denied, 143 workspace tests and the separate Zig/Node browser test passed. The browser-target checks now include indirect file access and task imports. Debug-allocator and ASan/UBSan viewer runs also passed (leak detection off for ASan).
+- All 81 native/Wasm output pairs agreed. Each target also matched 86 independently computed cases covering lap arithmetic and input validation. As a separate compatibility check, compiled the 38 benchmark sources as v1 browser commands and matched both smaller reference outputs for each (76/76, ignoring trailing whitespace). This did not measure speed.
+- Checked the tutorial, digest against a separately encoded package, wrong-pin rejection, HTTPS restore, offline rebuild and rejection of changed vendor sources without refreshing the lock. Tested the packaged desktop under Xvfb and the static site in Chromium.
+- With the fixes, the Linux executable was 66,496 bytes (desktop ZIP 38,289); the browser module was 69,967 bytes (bridge 3,681; web ZIP 50,856). Using the same seven-start methods, median desktop readiness was 136.6 ms and browser readiness 76 ms. The Windows measurements above predate the fixes. See the pull request checks for platform CI; those jobs do not exercise the full graphical interfaces.

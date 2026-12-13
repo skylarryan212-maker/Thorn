@@ -24,7 +24,7 @@ The sequence below is proposed, not a release schedule. Later milestones can mov
 
 **Unlock:** Build and share apps with an actual UI, with documented dependency and deployment workflows.
 
-**Implementation:** [Pitwall lap viewer](../examples/lap_viewer), [package transfers and browser builds](projects.md#sharing-source-packages), [measured results and limits](decisions/phase-8.md). Independent review and CI pending.
+**Implementation:** [Pitwall lap viewer](../examples/lap_viewer), [package transfers and browser builds](projects.md#sharing-source-packages), [measured results and limits](decisions/phase-8.md). [Independent review and follow-up checks](decisions/phase-8.md#independent-review).
 
 - Start with a native desktop app through a supported GUI toolkit. Then add a browser target, for example WebAssembly plus a narrow browser API bridge, without assuming desktop and browser share all APIs.
 - Support fetching versioned source packages with integrity checking, explicit lock updates, and an offline/vendor path. A hosted public registry is a separate service decision, not a condition for the compiler to build a shareable app. Keep native dependency execution outside the default path.
