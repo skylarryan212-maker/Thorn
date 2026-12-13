@@ -90,16 +90,18 @@ ASAN_OPTIONS=detect_leaks=0 THORN_CC='gcc -fsanitize=address,undefined,float-cas
 
 ## Independent review
 
-A separate GPT-6.3 Astra (Max) review started from `cf205b8`. Two valid
-programs failed with exit 101 before the corrections:
+A separate GPT-6.3 Astra (Max) review started from `cf205b8`. Valid
+programs hit two incorrect exit-101 paths before the corrections:
 
 - A scalar index helper in `xs[0]=xs[next(&i)]` temporarily retained the
-  buffer until after the write, causing an unnecessary copy. Checked
-  index expressions can change scalar locals but cannot change the buffer.
-  The generated read now borrows it. Ordinary, unmarked reads are unchanged.
+  buffer until after the write, causing an unnecessary copy.
 - A temporary owner from a scalar argument such as `add(&xs,xs[:].len)`
-  was still live at the uniqueness check. The caller now saves that scalar
-  and releases its setup temporaries first. Genuine aliases still fail.
+  was still live at the uniqueness check. A slice used in the index of a
+  different reference argument could do the same.
+
+Marked programs now save the scalar result and release any temporary
+owners created to evaluate it, before the following write or call.
+Snapshots needed by other operands remain live: genuine aliases still fail.
 
 [Golden coverage](../../tests/v1/run/no_alloc.th) exercises both fixes and
 early exits during argument setup. The [integration test](../../compiler/tests/no_alloc.rs)
@@ -113,6 +115,9 @@ Rechecked the corrected code on Linux x86-64, Rust 1.92.0, GCC 14.2:
   under normal, debug-allocator and sanitizer builds above. The 38
   unmarked benchmark sources emitted byte-identical C in v0 and v1 versus
   `cf205b8` (76 comparisons). This is not a speed comparison.
+- In a scratch copy, 42 existing v1 output fixtures kept their exact
+  results with a marked scalar function and call appended under the debug
+  allocator. Three additional live-alias controls correctly failed at entry.
 - A separate displacement-only simulation reference after 4,096 ticks
   agreed within 5.83e-14 across 516 values. An extra 8,192 PCM samples
   (silence, impulse, alternating input and seeded noise) agreed within
@@ -121,6 +126,7 @@ Rechecked the corrected code on Linux x86-64, Rust 1.92.0, GCC 14.2:
   filter state and the simulation never retried a step.
 - One shared-VM run of 1,000 paced calls per kernel reported zero hot
   requests, 308 outside requests each. Simulation: p50/p95/p99/max
-  1162/2103/2744/289213 ns, 784 KiB sampled peak, four schedule misses.
-  Audio: 571/1222/25488/262383 ns, 820 KiB, one schedule miss. These
-  are host observations, not sound-card measurements or a deadline guarantee.
+  1002/1572/2103/65077 ns, 784 KiB sampled peak. Audio:
+  421/1171/27832/105627 ns, 816 KiB. This run had no schedule misses;
+  an earlier revision recorded four for simulation and one for audio.
+  These are host observations, not device timings or a deadline guarantee.
