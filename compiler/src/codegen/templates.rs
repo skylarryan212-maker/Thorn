@@ -388,7 +388,40 @@ static void heappush_$K($L *p, $E v) {
     }
     a[i] = v;
 }
-static $E heappop_$K($L *p, int line) {
+";
+
+/// Storage, copy-on-write, panic, tie order and sift policy are shared.
+/// Only strict less-than differs. A direct pop of plain signed pairs can
+/// select the right child's index without a branch on the winning side.
+pub fn heap_pop(pairs: &[(&str, &str)], int_pair: bool) -> String {
+    let (entry, pick, stop) = if int_pair {
+        (
+            "pair_pop",
+            "if (c + 1 < n) c += pair_less_$K(a[c + 1], a[c]);",
+            "!pair_less_$K(a[c], last)",
+        )
+    } else {
+        (
+            "heappop",
+            "if (c + 1 < n && cmp_$EK(a[c + 1], a[c]) < 0) c++;",
+            "cmp_$EK(a[c], last) >= 0",
+        )
+    };
+    let body = fill(
+        HEAP_POP,
+        &[("$ENTRY", entry), ("$PICK", pick), ("$STOP", stop)],
+    );
+    fill(&body, pairs)
+}
+
+pub const PAIR_LESS: &str = "\
+static inline int pair_less_$K($E a, $E b) {
+    return a.f0 == b.f0 ? a.f1 < b.f1 : a.f0 < b.f0;
+}
+";
+
+const HEAP_POP: &str = "\
+static $E $ENTRY_$K($L *p, int line) {
     if (!len_$K(*p)) rt_panic(line, \"pop from an empty heap\");
     $L l = unique_$K(p, 0);
     $E *a = l->data, top = a[0], last = a[--l->len];
@@ -397,8 +430,8 @@ static $E heappop_$K($L *p, int line) {
     for (;;) {
         int64_t c = 2 * i + 1;
         if (c >= n) break;
-        if (c + 1 < n && cmp_$EK(a[c + 1], a[c]) < 0) c++;
-        if (cmp_$EK(a[c], last) >= 0) break;
+        $PICK
+        if ($STOP) break;
         a[i] = a[c];
         i = c;
     }
