@@ -42,7 +42,9 @@ def check(item: tuple[str, int, dict]) -> str:
                       program=project)
     before = (recorded["passed"], recorded["cases"])
     after = (now["passed"], now["cases"])
-    status = "same" if before == after else "DIFFERS"
+    same = (before == after and recorded["built"] == now["built"]
+            and set(recorded["failures"]) == set(now["failures"]))
+    status = "same" if same else "DIFFERS"
     return f"{run} m{k} {meta['language']}: recorded {before[0]}/{before[1]}, now {after[0]}/{after[1]} {status}"
 
 
@@ -53,6 +55,12 @@ def main() -> None:
     args = parser.parse_args()
     runs = args.runs or sorted(p.name for p in RUNS.iterdir() if (p / "meta.json").exists())
     items = snapshots(runs)
+    if not items:
+        raise SystemExit("no snapshots found")
+    for run in runs:
+        grades = {p.stem.removeprefix("grade-m") for p in (RUNS / run).glob("grade-m*.json")}
+        if not grades or grades != {str(k) for name, k, _ in items if name == run}:
+            raise SystemExit(f"{run}: incomplete set of snapshots or grades")
     with ThreadPoolExecutor(args.jobs) as pool:
         lines = list(pool.map(check, items))
     differ = [line for line in lines if line.endswith("DIFFERS")]
@@ -61,6 +69,8 @@ def main() -> None:
     for line in differ:
         print(line)
     print(summary)
+    if differ:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

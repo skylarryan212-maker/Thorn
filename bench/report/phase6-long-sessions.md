@@ -8,14 +8,14 @@ interpretation. The protocol, tools and data are in [eval/phase6](../../eval/pha
 
 ## Results in brief
 
-Measured:
+In this sample:
 
 - **160 of 161 milestones were accepted.** All 116 laps milestones and 44 of the 45 budget
   milestones passed every hidden case. The one miss was Haiku in Python, on budget's last
   milestone. That milestone said to name the file in limits-file
-  errors; the agent kept the word `limits` as well, and passed 19 of 21 cases. Agents that learned
-  Thorn only from `THORN.md` wrote, debugged and changed multi-file Thorn as reliably as Rust and
-  Python. The comparison is therefore about cost.
+  errors; the agent kept the word `limits` as well, and passed 19 of 21 cases. Across these
+  suites Thorn and Rust passed all milestones. That is not evidence of equivalent reliability
+  beyond these tests or of prior unfamiliarity with Thorn.
 - **Thorn cost more tokens per accepted milestone than Python with both models on both projects, and
   more than Rust in three of the four cases:**
 
@@ -25,31 +25,32 @@ Measured:
   | Python | 1.43× | 1.41× | 1.24× | 3.86× |
 
   Runs of the same cell differ by up to 3.6 times, and a cell has two to five runs. These ratios are
-  therefore uncertain, and no significance test is claimed.
-- **The reference re-sent with every call is part of the gap.** Every Thorn agent read the whole of
-  `THORN.md` in its first or second call; two of the five Haiku agents went back to it once. From
-  then on it was part of every call's input: 16–18% of Sonnet's Thorn tokens and 8–9% of Haiku's.
-  Without those tokens, Sonnet's Thorn would have cost 1.49× Rust and 1.19× Python on laps, and
-  1.87× and 1.02× on budget.
-- **Most of the rest is more calls, many of them checks.** Every call re-sends the whole context.
+  therefore uncertain, and no significance test is claimed. In particular, the 1.24× comparison
+  to Python reverses when one interrupted Thorn run is left out; see the
+  [sensitivity check](#independent-review-of-the-public-evidence).
+- **The reference is an estimated part of input.** Matching lines of `THORN.md` in tool output
+  were attributed 16–18% of Sonnet's full-reference Thorn tokens and 8–9% of Haiku's. Subtracting
+  only that allocation, with calls, output and acceptance held fixed, gives 1.49× Rust and 1.19×
+  Python for Sonnet on laps, and 1.87× and 1.02× on budget. There was no trial without a reference.
+- **Sonnet made more calls in Thorn.** Each additional call counted the context it received.
   - On laps, Sonnet's Thorn sessions took 42 API calls, against 28 in Rust and 36 in Python. On
     budget they took 39, against 23 and 35.
   - Per run, 23–24 of their shell commands built, tested or ran the program. Rust sessions ran 9–15
     such commands, Python sessions 16–17.
-- **Writing a program from scratch was where Thorn cost the most.** Budget starts from a
+- **Haiku used the most tokens on the first budget milestone in Thorn.** Budget starts from a
   hello-world project and a specification. Its first milestone cost Haiku 2.3M tokens in Thorn,
-  against 0.7M in Rust and 0.3M in Python, and reasoning was 45% of its Thorn input. On laps, where agents changed existing code,
-  Haiku's Thorn cost less than its Rust.
-- **The short reference was enough, but saved little.** On laps with Sonnet, a 1,528-token
+  against 0.7M in Rust and 0.3M in Python, and the estimate for reasoning was 45% of its full
+  budget session input. On laps, Haiku's Thorn cost less than its Rust.
+- **The short-reference group used 11% fewer tokens.** On laps with Sonnet, a 1,528-token
   reference replaced the 5,142-token one (o200k counts). Every milestone was still accepted, and the
-  reference's tokens fell from 299k to 94k per run. Tokens per accepted milestone fell only 11%, to
-  409k, because the extra calls remained.
+  reference's tokens fell from 299k to 94k per run. It averaged 409k rather than 458k tokens per accepted milestone.
+  Ranges overlap, so the size or even direction of a repeatable effect is uncertain.
 - **Thorn's source was the smallest; the code in its sessions was not.** The final source was 27–42%
-  smaller than Rust's and 5–32% smaller than Python's (o200k). The code agents read and wrote during
-  a session is re-sent with every later call. It holds rewrites, edit scripts and tests as well as
-  the final code, and in three of the four cases it was larger in Thorn than in Rust.
-- **In dollars the gap is smaller.** 93–98% of all input was read from the prompt cache, which is
-  billed at a tenth of the input price. By Claude Code's own estimate, Sonnet spent per accepted
+  smaller than Rust's and 5–32% smaller than Python's (o200k). The estimated input attributed
+  to code read and written includes rewrites, edit scripts and tests as well as final source.
+  This input was larger in Thorn than in Rust in three of four comparisons.
+- **List prices, not bills.** 93–98% of input across cells was read from the prompt cache.
+  By Claude Code's own list-price estimate, Sonnet spent per accepted
   milestone:
   - on laps, $0.18 in Thorn, against $0.14 in Rust and $0.15 in Python;
   - on budget, $0.22 in Thorn, against $0.16 in Rust and $0.22 in Python.
@@ -65,9 +66,10 @@ hidden file still matched those hashes when grading finished.
   the first version from a written specification, add a command with a second file format, and let
   every command take several files. The milestone texts are the same for every language.
 - **Agents.** Each run is one headless Claude Code session (2.1.335) in its own directory, with
-  only file, search and shell tools: no web, no MCP servers, skills, user settings or auto-memory.
-  The only instructions file it loads is the machine's global one, which says nothing about Thorn,
-  Rust or Python. The milestones arrive one at a time in the same session, which keeps its whole
+  only file, search and shell tools: no dedicated web tools, MCP servers, skills or auto-memory.
+  Shell access was not network-isolated.
+  According to the study author, the only instructions file loaded was global and did not
+  mention Thorn, Rust or Python. The milestones arrive one at a time in the same session, which keeps its whole
   context. Sonnet 5.5 and Haiku 5.5, both at high effort. A Thorn project also holds `THORN.md`:
   the full reference (the v1 spec with a project and standard-module appendix, 5,142 o200k tokens)
   or, in one cell, a 1,528-token short version.
@@ -75,14 +77,18 @@ hidden file still matched those hashes when grading finished.
   on hidden cases in fresh directories (suites of 14, 10, 17 and 18 cases for laps, and 34, 18 and
   21 for budget, regressions included). A milestone is accepted when every case passes. Python
   reference solutions produced the expected outputs; separate Thorn reference solutions pass every
-  case. The agents never see the hidden cases or their results.
-- **Accounting.** Claude Code records, for every API call, the input (uncached, written to the
-  cache, read from the cache) and the output with its thinking. Those totals are exact. Each call
-  re-sends the whole context, so the context grows from one call to the next by exactly the last
-  output plus what arrived since. That growth is split among the pieces that arrived together (a
-  tool result, a milestone message, a harness reminder) in proportion to their o200k counts, and
-  each piece gets a category. Text that is a verbatim line of `THORN.md` counts as `reference`
-  wherever it appears.
+  case. The harness did not provide hidden cases or results as feedback. The grader checks
+  observed behavior, not code quality, README changes, coverage or the completeness of a rename.
+- **Accounting.** The primary measure is the sum of native input plus output across all runs in
+  a cell divided by accepted milestones. Cache reads and writes are subsets of input and
+  thinking is a subset of output. Failed work stays in the numerator. The per-call usage totals
+  reconcile to the cumulative model counters; attributing them to categories is an estimate.
+  The attribution method assumes prior context and output persist. It apportions new input among concurrent
+  pieces by o200k counts and uses calibrated estimates for initial harness size. It identifies
+  reference text by matching trimmed tool-output lines of at least 12 characters to `THORN.md`
+  after removing supported line-number or grep prefixes, then prorates by character share. This
+  can miss short or reformatted lines and count coincidental matches. The raw transcripts needed
+  to reclassify them are private.
 
 ## Results: laps
 
@@ -107,10 +113,10 @@ The range is the lowest and highest run's tokens per accepted milestone. Minutes
 up to four sessions running at once, and include waits for commands that hung (see Integrity). Cost
 is Claude Code's estimate at list prices.
 
-**Without the reference.** These are the same sessions with every token of `THORN.md` removed from
-their input. This is the cost if the model had needed no reference and had worked the same way. It
-is an accounting estimate, not a measurement: a model that does not know Thorn would not work the
-same way without it.
+**Without the reference (arithmetic only).** Subtract the estimated `reference` input category
+from each observed total. This holds behavior, calls, retries, output and correctness fixed.
+It does not estimate what an agent lacking a reference would actually do, or its bill.
+The reference share in this table is of input **plus** output.
 
 | cell | per accepted milestone | without the reference | reference share | calls per run | vs Rust | vs Python |
 |---|---|---|---|---|---|---|
@@ -130,6 +136,20 @@ milestone includes reading the project and, in Thorn, the reference.
 | Haiku, Thorn | 769k (3/3) | 527k (3/3) | 1,173k (3/3) | 1,235k (3/3) |
 | Haiku, Rust | 666k (3/3) | 570k (3/3) | 1,690k (3/3) | 1,758k (3/3) |
 | Haiku, Python | 450k (3/3) | 365k (3/3) | 921k (3/3) | 884k (3/3) |
+
+**Cumulative tokens per accepted milestone.** Through each milestone, divide all tokens so
+far by all accepted milestones so far. Haiku's Thorn average first fell below Rust's at m3
+and stayed below it through m4. Neither Sonnet Thorn group crossed below Rust or Python.
+
+| cell | through m1 | through m2 | through m3 | through m4 |
+|---|---|---|---|---|
+| Sonnet, Thorn | 336k | 294k | 401k | 458k |
+| Sonnet, Thorn, short reference | 347k | 282k | 358k | 409k |
+| Sonnet, Rust | 157k | 142k | 197k | 257k |
+| Sonnet, Python | 144k | 150k | 248k | 321k |
+| Haiku, Thorn | 769k | 648k | 823k | 926k |
+| Haiku, Rust | 666k | 618k | 975k | 1,171k |
+| Haiku, Python | 450k | 407k | 579k | 655k |
 
 ## Results: budget
 
@@ -156,7 +176,7 @@ because of r36, which took 54 calls. Four of them repaired edits that a hung com
 (see Integrity). Several more went to `sed` edits of Thorn test lines that mangled their `\n`
 escapes. Haiku's two Thorn runs took 57 and 77 calls.
 
-**Without the reference:**
+**Without the reference (same fixed-behavior subtraction as above):**
 
 | cell | per accepted milestone | without the reference | reference share | calls per run | vs Rust | vs Python |
 |---|---|---|---|---|---|---|
@@ -174,7 +194,19 @@ escapes. Haiku's two Thorn runs took 57 and 77 calls.
 | Haiku, Rust | 662k (2/2) | 1,108k (2/2) | 1,256k (2/2) |
 | Haiku, Python | 324k (2/2) | 455k (2/2) | 448k (1/2) |
 
-**Input by category, per run** (share of all input):
+**Cumulative tokens per accepted milestone.** Neither model's Thorn group crossed below
+either comparison language at any milestone on budget.
+
+| cell | through m1 | through m2 | through m3 |
+|---|---|---|---|
+| Sonnet, Thorn | 519k | 480k | 521k |
+| Sonnet, Rust | 205k | 160k | 230k |
+| Sonnet, Python | 235k | 271k | 422k |
+| Haiku, Thorn | 2,273k | 1,940k | 1,897k |
+| Haiku, Rust | 662k | 885k | 1,009k |
+| Haiku, Python | 324k | 390k | 491k |
+
+**Input by category, per run** (estimated share of all input):
 
 | cell | harness | brief | reference | source_read | source_written | commands | build_test_ok | build_test_fail | tool_other | reasoning | text |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -198,9 +230,8 @@ escapes. Haiku's two Thorn runs took 57 and 77 calls.
 
 ## What fills the context
 
-Every call sends the whole conversation again: system prompt, tool definitions, every message, every
-tool result and every earlier reply, its reasoning included. So a piece of text costs its size once
-for each call that comes after it. The tables split each run's input by what the text was.
+The following estimates assume prior content stays available, including reasoning.
+They measure repeated input, not distinct files, newly generated tokens or dollars.
 
 **Input by category, laps, per run** (share of all input):
 
@@ -221,12 +252,13 @@ What the categories hold, with figures from both projects:
 - **Code written** (`source_written`): file writes and edits, which stay in the context as part of
   the agent's own replies. With the harness, it was the largest category for Sonnet.
 - **Code read** (`source_read`): files the agent printed or searched.
-- **Reference:** `THORN.md`, wherever its lines appear in tool output. It was 9–18% of input in the
+- **Reference:** matching lines of `THORN.md` in tool output, as estimated above. It was 9–18% of input in the
   Thorn cells, and 6% with the short reference.
-- **Reasoning:** thinking blocks stay in the context and are re-sent. For Haiku they were the largest
+- **Reasoning:** prior thinking is assumed to remain in context. For Haiku they were the largest
   category, 26–45% of all input.
-- **Failures** (`build_test_fail`): output of builds, tests and runs that failed. This includes the
-  runs in which agents checked that a new test fails without the fix.
+- **Failures** (`build_test_fail`): heuristic matches for build/test commands and failure text,
+  not an exact retry count. This can include deliberate failing tests or Rust's `0 failed`,
+  omit commands such as `python -m budget`, and conflate mixed shell commands.
 
 **The context at the end of the session**, laps, each piece counted once:
 
@@ -253,6 +285,9 @@ What the categories hold, with figures from both projects:
 | Haiku, Python | 34k (46%) | 29k (39%) | 8k (11%) | 3k (4%) | 74k |
 
 ## How the agents worked
+
+Tool-name counts below are public. Statements about the commands, replies and reference reads
+are the study author's observations from private transcripts, not independently reclassified.
 
 - **Sonnet worked almost entirely in the shell.** It read files with `cat`, edited them with `sed`,
   `perl` and small Python scripts written through heredocs, and rarely used the file tools. Haiku
@@ -285,8 +320,9 @@ files):
 - Every private file matched the SHA-256 committed before its project's first trial: 139 laps files
   and 86 budget files.
 - Every snapshot was graded again with the final grader, and all 161 grades matched.
-- No agent read another run's files, the Thorn repository or the hidden tests. The audit's other
-  flags were minor rule breaks or false alarms:
+- The study reports no detected reads of other submissions, the repository or hidden tests.
+  The audit is a text search over logged tool inputs, not a record of file access. It cannot
+  exclude indirect reads, script behavior or interference. Reported flags included:
   - four agents listed the parent directory, which shows the other runs' directory names (r10, r19,
     r28, r32);
   - four wrote scratch files beside their own directory (r10, r19, r28, r32);
@@ -295,8 +331,7 @@ files):
   - one listed `~/.cargo/bin`, where `thorn` is installed (r33);
   - four used `..` inside their own directory (r23, r26, r30, r36).
 - Agents also wrote helper files to `/tmp`, which every session shares through Git Bash. No two runs
-  used the same `/tmp` name at overlapping times, and every run wrote each such file before it used
-  it.
+  were flagged for overlapping use of the same `/tmp` name. This does not prove isolation.
 - 1,250 of the 1,251 shell commands began with `cd` into the run directory, as the rules asked. The
   exception listed the machine's processes (r22).
 - **Hung commands.**
@@ -319,12 +354,40 @@ files):
     Every one of those snapshots passed.
 - No session was compacted.
 - Runs r10 and r11 had a temporary directory of their own (`TEMP`). It came from an attempted fix,
-  dropped because Git Bash ignores `TEMP` for `/tmp`. Nothing the agent saw changed.
+  dropped because Git Bash ignores `TEMP` for `/tmp`. No effect was reported, but it was not independently measured.
+
+## Independent review of the public evidence
+
+The review of [#91](https://github.com/skylarryan212-maker/Thorn/pull/91) covered the published
+data and tools, not private transcripts or a repeat of the paid sessions. It is not a final
+Phase 6 or Fable review.
+
+- **Reproduction.** All 225 files matched the manifests in `56d0308` and `03cbb50`; all seven
+  regenerated suites were byte-identical. Regrading all 161 snapshots with Thorn `09adb7f`,
+  Rust 1.92.0 and Python 3.12 on Linux reproduced the recorded pass counts (2,804/2,806 cases).
+  Every published snapshot's o200k source size also reproduced. The original runs were on Windows.
+- **Accounting.** All 1,747 calls reconcile to 90,314,907 input and 2,055,400 output tokens
+  (92,370,307 total) and the per-milestone changes in Claude Code's cumulative `modelUsage`.
+  Do not sum the standalone `usage` entries instead: r22 m3, r31 m1, r34 m1 and r38 m3
+  report only part of those milestones. The list-price totals sum to $21.62, not an invoice.
+  Output thinking, input cache reads and cache writes were not counted twice.
+- **Pilot pooling.** The run-count amendment was committed after the pilot began and before
+  its last calls. The audit, temporary-directory and grader changes mean the pooled laps
+  comparison should be read alongside the protocol's separate-pilot rule. The first three
+  runs used 1,373,400 tokens on average, below the 1.5M expansion threshold. Excluding r01–r03,
+  Sonnet Thorn vs Rust and Python is 1.80× and 1.68×, versus 1.78× and 1.43× pooled.
+- **Interventions.** Neither the audit change nor the switch to headless sessions specifically
+  targeted a language. Stopping commands was not neutral by construction: pending edits could
+  take effect late. Keep all runs in the main tables. As a post-hoc sensitivity check, omitting
+  only r36 changes Sonnet's budget Thorn/Python ratio from 1.24× to 0.87×. Omitting **all**
+  affected budget runs (r31, r34, r36, r38) gives 1.02× Python and 4.30× Rust; that leaves
+  just two sessions each for Thorn and Python and one for Rust. The direction against Python is fragile.
+  None of these exclusions estimates a causal effect.
 
 ## Limits of this evidence
 
 - **Two small projects, two models, one harness.** The projects are a few hundred lines; larger
-  codebases put more of the context into source code, where Thorn is smaller. Claude Sonnet 5.5
+  codebases might change what dominates the context. Claude Sonnet 5.5
   and Haiku 5.5 in Claude Code 2.1.335 are the only agents. Other models, other harnesses and
   prompt-caching policies are unmeasured.
 - **Few runs.** Five runs per Sonnet cell, three per Haiku cell (laps); three and two (budget).
@@ -334,18 +397,22 @@ files):
   together uses o200k counts, and the categories come from what each tool call did.
 - **Concurrency.** Up to four sessions ran at once on one Windows machine, so wall times include
   contention. The sessions shared Git Bash's `/tmp`, which some agents used for helper scripts; an
-  audit of every transcript found no two runs whose use of the same name overlapped in time.
-- **Not isolated.** The agents ran with permissions bypassed, directly on that machine, each in its
-  own directory; issue #12 asked for isolated environments. The audit found no run that read
-  another's files, the repository or the hidden tests, but containers would have ruled it out.
+  audit reported no overlapping use of the same temporary name. Starts were staggered as
+  slots freed up, not strictly simultaneous or randomized by language.
+- **Not isolated.** The agents ran with permissions bypassed, directly on that machine, each in
+  its own directory. This falls short of the isolation requested in #12. The private transcripts
+  and global instructions were not independently inspected.
 - **Three languages.** JavaScript and C++, also named in #12, were not run.
-- **Not reviewed yet.** The independent review checkpoint for these results is requested in
-  [#91](https://github.com/skylarryan212-maker/Thorn/pull/91).
 
 ## Reproduce
 
+Grading builds and runs submitted code. Use an isolated, disposable environment, with Rust 1.92,
+Python and the Thorn CLI on PATH. The first check needs only Python.
+
 ```sh
 cd eval/phase6
+python verify.py                               # public evidence; no model or compiler needed
+python verify.py --source-tokens               # optional: tiktoken 0.14.0 and o200k_base
 sha256sum -c manifest.sha256 manifest-budget.sha256   # the files hashed before the trials
 python laps/make_hidden.py                     # the hidden suites, from the Python references
 python budget/make_hidden.py
@@ -357,30 +424,23 @@ python tables.py results/laps.json --project laps     # this report's tables
 python tables.py results/budget.json --project budget
 ```
 
-A new run: `python trial.py prepare RUN PROJECT LANGUAGE MODEL [--ref quick]`, then
-`python drive.py RUN` with `P6_CLAUDE` set to a signed-in Claude Code executable. `summarize.py`
-writes the results files from the session transcripts, which stay on the machine that ran them.
+The original harness is archived for review, **not** a safe way to launch agents on a personal
+computer. It bypasses permissions, uses the shell and may incur API costs. The public evidence
+does not include private transcripts, so `summarize.py` cannot regenerate category labels from
+this checkout. No live model access is needed to check the published results.
 
 ## Interpretation
 
 These points go beyond the measurements.
 
-- **A long session multiplies a fixed reference.** Read once, the reference is then part of every
-  later call's input. At 40 calls, a 7,600-token read (in Claude's count) cost about 300k tokens.
-- **The reference can shrink without hurting correctness, but it is not the main lever.** The short
-  reference kept every laps milestone accepted at 30% of the size, yet saved only 11%.
-- **The calls are the larger lever.** Thorn sessions ran more builds, tests and format checks.
-  Several explanations fit, and none was measured here:
-  - Thorn's diagnostics;
-  - the agents' uncertainty in a language they met minutes earlier;
-  - the reference's advice.
-
-  Faster feedback, such as the read-only compiler queries of
-  [#57](https://github.com/skylarryan212-maker/Thorn/issues/57), is a candidate.
-- **Density pays only if the code that passes through a session shrinks.** It did with Haiku on laps,
-  where Thorn beat Rust. Elsewhere, the code written, rewritten and re-read in Thorn was not smaller.
-  Thorn's smaller source should count most on larger projects, where sessions read much more
-  existing code; they are unmeasured.
-- **A model that already knows Thorn would change the picture most.** It would need no reference,
-  and probably fewer checks. Fine-tuning, or a reference read only in the parts a task needs, are the
-  obvious experiments.
+- **A long session can multiply a fixed reference.** At 40 calls, a 7,600-token reference
+  retained in each input after the first call would account for roughly 300k input tokens.
+- **Shorter references and fewer checks are hypotheses to test.** Both reference groups
+  passed every laps case, but five runs each cannot establish equivalent reliability. More
+  calls in Sonnet's Thorn sessions coincided with higher total input. We did not separately
+  vary the agent's familiarity, tool advice or diagnostics. A controlled trial of
+  [#57](https://github.com/skylarryan212-maker/Thorn/issues/57) could test whether faster,
+  more focused feedback reduces total tokens without reducing correctness.
+- **Smaller final source did not ensure a cheaper session.** Haiku on laps was the sole
+  full-reference Thorn comparison below Rust. The same model on budget showed the opposite
+  result. Larger projects and models already familiar with Thorn remain open experiments.

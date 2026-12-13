@@ -7,6 +7,13 @@ every private file in [manifest.sha256](manifest.sha256), before the first trial
 grading is locked; their hashes must match. Changes after the first trial are listed under
 [Deviations](#deviations) with their reason.
 
+> **After the study:** [Independent public-evidence review](../../bench/report/phase6-long-sessions.md#independent-review-of-the-public-evidence).
+> Run `python verify.py` here to check manifests, usage totals and grades without executing
+> submissions or contacting a model. The original protocol below describes the intended setup,
+> not proof of isolation or exact category attribution. The transcripts are not published.
+> Regrading executes submitted code; use a disposable environment. Do not run `drive.py`
+> on a personal machine: the original harness bypasses permissions and can incur charges.
+
 ## Question
 
 When a model builds on, debugs, extends and refactors a multi-file project over one long session,

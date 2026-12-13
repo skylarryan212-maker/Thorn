@@ -79,8 +79,7 @@ def ratios(per_accepted: dict[str, float]) -> str:
 
 
 def without_reference(cells: dict[str, list[dict]], per_accepted: dict[str, float]) -> str:
-    """Tokens per accepted milestone with every token of THORN.md in the input removed: what the
-    same sessions would have cost if the model had needed no reference and behaved the same."""
+    """Subtract only the estimated reference category; hold the observed behavior fixed."""
     rows = ["| cell | per accepted milestone | without the reference | reference share | calls per run | vs Rust | vs Python |",
             "|---|---|---|---|---|---|---|"]
     for cell, rs in cells.items():
@@ -158,6 +157,25 @@ def curve(cells: dict[str, list[dict]]) -> str:
     return "\n".join(rows)
 
 
+def cumulative(cells: dict[str, list[dict]]) -> str:
+    """Running ratio of sums, including tokens spent on unaccepted work."""
+    keys = sorted({k for rs in cells.values() for r in rs for k in r["milestones"]}, key=int)
+    rows = ["| cell | " + " | ".join(f"through m{key}" for key in keys) + " |",
+            "|---" * (len(keys) + 1) + "|"]
+    for cell, rs in cells.items():
+        cols = []
+        tokens = accepted = 0
+        for key in keys:
+            for r in rs:
+                m = r["milestones"].get(key)
+                if m:
+                    tokens += m["tokens"]
+                    accepted += m["accepted"]
+            cols.append(k(tokens / accepted) if accepted else "n/a")
+        rows.append(f"| {label(cell)} | " + " | ".join(cols) + " |")
+    return "\n".join(rows)
+
+
 KNOWN_TOOLS = ["Bash", "Read", "Edit", "Write", "Grep", "Glob"]
 
 
@@ -202,6 +220,7 @@ def main() -> None:
     print("\n## Context at the end of the session, per run\n\n" + in_context(cells))
     print("\n## Output by category, per run\n\n" + outputs(cells))
     print("\n## Tokens per milestone, mean per run (accepted/runs)\n\n" + curve(cells))
+    print("\n## Cumulative tokens per accepted milestone\n\n" + cumulative(cells))
     print("\n## Tool calls per run, and final source size (o200k)\n\n" + tools(cells))
 
 

@@ -5,13 +5,13 @@ the Thorn references, and for every run its metadata, progress log, per-mileston
 grades and snapshots. Raw transcripts are never copied: they hold the local Claude Code
 configuration. The machine's run directory is replaced by %TEMP%/p6/RUN everywhere.
 
-Usage: python publish.py REPO/eval/phase6
+Usage from the original study workspace: python publish.py NEW_EXPORT_DIR
+Use a new directory, never this checkout. Review the export before publishing.
 """
 from __future__ import annotations
 
 import json
 import re
-import shutil
 import sys
 from pathlib import Path
 
@@ -52,18 +52,14 @@ def copy_tree(src: Path, dst: Path) -> None:
 
 def main() -> None:
     dest = Path(sys.argv[1]).resolve()
+    if dest.exists() or HERE in dest.parents:
+        raise SystemExit("export to a new directory outside the source study")
     for project in ("laps", "budget"):
         target = dest / project
-        if target.exists():
-            shutil.rmtree(target)
         copy_tree(HERE / project, target)
     refdocs = dest / "refdocs"
-    if refdocs.exists():
-        shutil.rmtree(refdocs)
     copy_tree(HERE / "refdocs", refdocs)
     runs = dest / "runs"
-    if runs.exists():
-        shutil.rmtree(runs)
     for run_dir in sorted((HERE / "runs").iterdir()):
         if not (run_dir / "meta.json").exists():
             continue
@@ -88,8 +84,6 @@ def main() -> None:
                 copy_tree(snap, out / "snapshots" / f"m{k}")
     # Derived results: summarize.py's tables data, the /tmp audit and the probe watcher's log.
     results = dest / "results"
-    if results.exists():
-        shutil.rmtree(results)
     for name in ("laps.json", "budget.json", "tmp-audit.txt", "regrade.txt"):
         if (HERE / "runs" / name).exists():
             write(results / name, (HERE / "runs" / name).read_text(encoding="utf-8"))

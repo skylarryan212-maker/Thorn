@@ -1,12 +1,12 @@
-"""Attribute a Claude Code subagent session's tokens to what filled its context.
+"""Attribute a Claude Code session's tokens to what filled its context.
 
-Reads one subagent transcript (agent-*.jsonl). For every API call it takes the usage the API
+Reads one session transcript (.jsonl). For every API call it takes the usage the API
 reported: context size (uncached + cache-write + cache-read input) and output (thinking counted
-separately, exactly). Context is append-only between compactions, and every earlier output
+separately). The attribution model assumes context is append-only between compactions, and every earlier output
 block, thinking included, is sent again on later calls. So the growth from one call to the next
 is the previous call's output plus whatever arrived since (tool results, prompts, harness
-reminders). That growth is exact; only its split among several pieces that arrived together
-uses o200k counts as a proxy. Each piece gets a category, and the report gives, per milestone:
+reminders). Usage differences are observed; the composition of that growth is estimated using
+o200k counts and the heuristics below. Each piece gets a category, and the report gives, per milestone:
 
 - calls, tool calls by tool, wall time
 - input tokens (cache reads, cache writes, uncached), output tokens (thinking, other)
@@ -14,8 +14,9 @@ uses o200k counts as a proxy. Each piece gets a category, and the report gives, 
 - cumulative input by category: how many tokens each kind of content cost across all the calls
   that re-read it
 
-Usage: python analyze.py TRANSCRIPT.jsonl --project-dir DIR [--harness N] [--json OUT]
-DIR is the trial directory, used to recognise reads of project files and of the reference.
+Usage: python analyze.py TRANSCRIPT.jsonl [--reference THORN.md] [--harness N] [--json OUT]
+For study attribution pass the actual reference, as summarize.py does. Without it,
+this standalone CLI falls back to file-based classification.
 """
 from __future__ import annotations
 
@@ -397,9 +398,11 @@ def main() -> None:
     parser.add_argument("--project-dir", default="")
     parser.add_argument("--harness", type=int, default=None,
                         help="tokens of the fixed context before the brief (from a calibration probe)")
+    parser.add_argument("--reference", type=Path)
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
-    result = Analyzer(args.project_dir, args.harness).run(args.transcript)
+    reference = args.reference.read_text(encoding="utf-8") if args.reference else None
+    result = Analyzer(args.project_dir, args.harness, reference).run(args.transcript)
     for m, s in result["milestones"].items():
         print(f"milestone {m}: {s['calls']} calls, {s['tool_calls']} tool calls, {s['seconds']:.0f} s, "
               f"input {s['input']:,} (read {s['cache_read']:,}, write {s['cache_write']:,}), "

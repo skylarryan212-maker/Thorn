@@ -1,6 +1,6 @@
 # Thorn capability roadmap: Phases 7–24
 
-Phases 1–6 and their status live in [AGENTS.md](../AGENTS.md#status). Phase 6's first long-session study is done and awaits its independent review: [report](../bench/report/phase6-long-sessions.md), [phase tracker #56](https://github.com/skylarryan212-maker/Thorn/issues/56), [long-session study #12](https://github.com/skylarryan212-maker/Thorn/issues/12). The [idea catalogue](idea-catalogue.md) is the routing index for all 62 proposals. Neither this roadmap nor that catalogue starts implementation or claims a result.
+Phases 1–6 and their status live in [AGENTS.md](../AGENTS.md#status). Phase 6's first long-session study has an independent check of its public evidence, not a final verdict: [report](../bench/report/phase6-long-sessions.md), [phase tracker #56](https://github.com/skylarryan212-maker/Thorn/issues/56), [long-session study #12](https://github.com/skylarryan212-maker/Thorn/issues/12). The [idea catalogue](idea-catalogue.md) is the routing index for all 62 proposals. Neither this roadmap nor that catalogue starts implementation or claims a result.
 
 ## How a phase earns its number
 
