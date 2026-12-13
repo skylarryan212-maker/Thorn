@@ -1,0 +1,71 @@
+# Safe numerical widening. Account for precision and the sign bit without
+# needing an integer wider than u64. The int -> float exception is v0's.
+fits(af:bool,asign:bool,aw:int,bf:bool,bsign:bool,bw:int):bool=
+ if af:return bf&&aw<=bw
+ if bf:
+  magnitude=aw-(asign?1:0)
+  return magnitude<=(bw==32?24:53)||asign&&aw==64&&bw==64
+ if asign&&!bsign:return false
+ aw<=(bw-(!asign&&bsign?1:0))
+
+# Descriptor: width*4 + 2*sign + float. For unbound literals,
+# width=0 and the sign bit holds the "stored" constraint instead.
+canwiden(a:int,b:int):bool= fits(a%2==1,a%4>=2,a//4,b%2==1,b%4>=2,b//4)
+
+# Choose a common type and prescribe the binding to the host's mutable
+# unification table. Symmetric variable rules use the sign of the result.
+# +4/+5/+6 bind left to right/int/float, negative binds right.
+joinrule(a:int,b:int):int=
+ if a>=4&&b>=4:
+  if canwiden(a,b):return 2
+  if canwiden(b,a):return 1
+  return 0
+ if a<4&&b<4:return 3
+ if a>=4:return -joinrule(b,a)
+ if a>=2||a%2==1&&b%2==0:return a%2==1||b%2==1?6:5
+ 4
+
+integerc(kind:str):str=
+ (kind[0]=="u"?"uint":"int")+kind[1:]+"_t"
+
+# 8..13 comparisons; 14..16 bitwise; 17..19 shifts; 20..22 wrapping
+# arithmetic. Keep casts explicit at both the full and narrow widths.
+operators(op:int,kind:str,x:str,y:str,line:int):str=
+ if op<=13:
+  scalar=kind=="bool"||kind=="float"||kind=="int"||kind=="f32"||kind[0]=="i"||kind[0]=="u"
+  if op<=9:
+   test=scalar?"({x} == {y})":"eq_{kind}({x}, {y})"
+   return op==8?test:"(!{test})"
+  sign=op==10?"<":op==11?">":op==12?"<=":">="
+  return scalar?"({x} {sign} {y})":"(cmp_{kind}({x}, {y}) {sign} 0)"
+ if op<=16:
+  symbol=op==14?"&":op==15?"|":"^"
+  result="({x} {symbol} {y})"
+  return kind=="int"?result:"(({integerc(kind)}){result})"
+ if op<=19:
+  helper=op==17?"shl":op==18?"shr":"shlw"
+  if kind=="int"&&op==19:helper="shl_wrap"
+  suffix=kind=="int"?"":"_{kind}"
+  return "rt_{helper}{suffix}({x}, (int64_t){y}, {line})"
+ if kind=="int":
+  symbol=op==20?"+":op==21?"-":"*"
+  return "((int64_t)((uint64_t)({x}) {symbol} (uint64_t)({y})))"
+ helper=op==20?"wadd":op==21?"wsub":"wmul"
+ "rt_{helper}_{kind}({x}, {y})"
+
+# Emit checked arithmetic after type checking and operand stabilization.
+# 1..7: + - * / // % **. A repeated-divisor optimization is handled before
+# this boundary. Scalar integer '/' has already been promoted to float.
+arithmetic(op:int,kind:str,x:str,y:str,line:int):str=
+ if op>=8:return operators(op,kind,x,y,line)
+ if kind=="float"||kind=="f32":
+  if op==1:return "({x} + {y})"
+  if op==2:return "({x} - {y})"
+  if op==3:return "({x} * {y})"
+  if op==7:return kind=="f32"?"((float)pow({x}, {y}))":"pow({x}, {y})"
+  suffix=kind=="f32"?"_f32":""
+  helper=op==4?"fdiv":op==5?"ffloordiv":"fmod"
+  return "rt_{helper}{suffix}({x}, {y}, {line})"
+ name=op==1?"add":op==2?"sub":op==3?"mul":op==5?"floordiv":op==6?"mod":"pow"
+ suffix=kind=="int"?"":"_{kind}"
+ "rt_{name}{suffix}({x}, {y}, {line})"

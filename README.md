@@ -68,6 +68,13 @@ with [checked no-allocation kernels](docs/decisions/phase-9.md). For explicit GP
 CPU fallback, see the [OpenCL heat grid](examples/heat_grid) and
 [transfer-inclusive measurements](docs/decisions/phase-10.md).
 
+### Build Thorn with Thorn
+
+An [experimental compiler written in Thorn](bootstrap) can build its own
+next generation on x86-64 Linux with GCC. It is separate from the normal
+optimizing compiler. See the [verification and speed comparison](docs/decisions/phase-11.md)
+before choosing a compiler.
+
 ### Checking library exports
 
 Use `thorn check --v1 --library lib.th` to check a file without a caller. You can

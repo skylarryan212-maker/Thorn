@@ -1,0 +1,119 @@
+# A lowered expression either borrows its value or owns a reference in a
+# cleanup frame. Moves consume that reference, snapshots preserve it. The
+# adapter executes the plan only once, even if output space was retried.
+#
+# Result: new temporary? / register for cleanup? / disarm old temporary? /
+# statement / value / value owns a reference? (NUL-separated).
+flag(x:bool):str=x?"1":"0"
+plan(fresh:bool,own:bool,drop:bool,s:str,v:str,plus:bool):str=
+ [flag(fresh),flag(own),flag(drop),s,v,flag(plus)].join(chr(0))
+
+simple(s:str):bool=
+ if s=="":return false
+ for c in s:
+  if !(c>="a"&&c<="z"||c>="A"&&c<="Z"||c>="0"&&c<="9"||c=="_"||c=="["||c=="]"):return false
+ true
+
+# 20 take, 21 hold, 22 stable, 23 addressable, 24 freshly allocated,
+# 25 call result, 26 move a returned variable or transfer into a call.
+value(op:int,a:[str]):str=
+ c,k,x,t,own,tracked,resource=a
+ managed=resource=="1"
+ borrowed=own=="0"
+ same=plan(false,false,false,"",x,!borrowed)
+ retained=managed?"retain_{k}({x})":x
+ if op==20:
+  if !managed:return same
+  if borrowed:return plan(false,false,false,"",retained,true)
+  if tracked=="0":return same
+ if op==20||op==26:
+  # Zero the old storage after transferring the reference. Cleanup on a
+  # different path through the same loop must not release it again.
+  return plan(true,false,op==20,"{t} = {x}; memset(&{x}, 0, sizeof {x});",t,false)
+ if op==21:
+  if !borrowed:return same
+  return plan(true,managed,false,"{t} = {retained};",t,managed)
+ if op==22||op==23:
+  if !borrowed||simple(x)||op==23&&x.starts("env->"):return same
+  return plan(true,false,false,"{t} = {x};",t,false)
+ if op==25&&c=="void":return plan(false,false,false,x+";","",false)
+ plan(true,managed,false,"{t} = {x};",t,managed)
+
+# Normal frame pop empties temporary slots; function exit releases all live
+# temporaries before its owned locals, using each physical representation.
+release(a:[str],final:bool):str=
+ n=int(a[0])
+ lines:[str]=[]
+ for j in range(n):
+  i=1+2*(n-j-1)
+  k,x=a[i],a[i+1]
+  line="release_{k}({x});"
+  if !final:line+=" memset(&{x}, 0, sizeof {x});"
+  lines.push(line)
+ for i in range(1+2*n,a.len,3):
+  layout,k,x=a[i:i+3]
+  if layout=="heap":lines.push("hp_free_{k}(&{x});")
+  elif layout=="index":lines.push("rt_index_clear(&{x});")
+  elif layout=="stack":lines.push("rt_stack_clear(&{x});")
+  elif layout=="narrow":lines.push("rt_narrow_free(&{x});")
+  else:lines.push("release_{k}({x});")
+ lines.join(chr(0))
+
+assign(a:[str]):str=
+ c,k,n,x,managed=a
+ if managed=="0":return "{n} = {x};"
+ # The old and borrowed values may alias.
+ "{{ {c} nv = retain_{k}({x}); release_{k}({n}); {n} = nv; }}"
+
+convert(a:[str]):str=
+ source,target,c,x,base,line,err,safe=a
+ if source==target:return x
+ if source=="str":
+  if target=="int":return "rt_parse_int_base_e({x}, {base}, {line}, {err})"
+  if target=="float":return "rt_parse_float_e({x}, {line}, {err})"
+  if target=="f32":return "((float)rt_parse_float_as_e({x}, \"f32\", {line}, {err}))"
+  if target=="u64":return "rt_parse_u64_e({x}, {base}, {line}, {err})"
+  return "rt_{target}_i(rt_parse_int_as_e({x}, {base}, \"{target}\", {line}, {err}), {line}, {err})"
+ if target=="float"||target=="f32"||safe=="1":return "(({c}){x})"
+ if source=="float"||source=="f32":return "rt_{target}_f((double){x}, {line}, {err})"
+ if source=="u64":return "rt_{target}_u({x}, {line}, {err})"
+ "rt_{target}_i((int64_t){x}, {line}, {err})"
+
+literal(a:[str]):str=
+ k,c,x=a
+ if k=="float":return x
+ if k=="f32":return "((float){x})"
+ if k=="u64":return "UINT64_C({x})"
+ if k!="int":return "(({c}){x})"
+ if x=="-9223372036854775808":return "INT64_MIN"
+ "INT64_C({x})"
+
+# Resolve pointers after the other arguments. A managed value observing
+# a referenced root needs a +1 snapshot before the callee mutates it.
+arguments(a:[str]):str=
+ root=a[0]=="1"
+ ops:[str]=[]
+ for i in range(1,a.len,3):
+  ref,move,alias=a[i:i+3]
+  op=ref=="1"?"R":move=="1"?"M":!root?"V":alias=="1"?"H":"S"
+  ops.push(op)
+ ops.join("")
+
+lower(op:int,a:[str]):str=
+ if op<=26:return value(op,a)
+ if op==27||op==28:return release(a,op==28)
+ if op==29:return assign(a)
+ if op==30:return convert(a)
+ if op==31:return literal(a)
+ if op==32:return arguments(a)
+ if op==33:
+  args=a[1]==""?a[2:]:["&"+a[1]]+a[2:]
+  return a[0]+"("+args.join(", ")+")"
+ if op==34:
+  c,n=a
+  return "{c} {n}; memset(&{n}, 0, sizeof {n});"
+ if op==35:return a[0]==""?"":"(void)("+a[0]+");"
+ if op==36:
+  void,mutates,ordered=a
+  return void=="1"?"V":mutates=="1"?"H":ordered=="1"?"S":"V"
+ panic("unknown value emitter operation")

@@ -1,0 +1,611 @@
+# Shift/reduce decisions for the binary-expression parser. Operator IDs
+# correspond to the adapter's BINARY table. Unary and power bind first.
+operator(a:int,b:int,c:int):int=
+ if c!=0:
+  if a==33&&b==105&&c==110:return 10  # !in
+  if a==60&&b==60&&c==37:return 16   # <<%
+  return 0
+ if b!=0:
+  if a==124&&b==124:return 1
+  if a==38&&b==38:return 2
+  if a==61&&b==61:return 3
+  if a==33&&b==61:return 4
+  if a==60&&b==61:return 7
+  if a==62&&b==61:return 8
+  if a==105&&b==110:return 9
+  if a==60&&b==60:return 14
+  if a==62&&b==62:return 15
+  if a==43&&b==37:return 19
+  if a==45&&b==37:return 20
+  if a==42&&b==37:return 22
+  if a==47&&b==47:return 24
+  return 0
+ if a==60:return 5
+ if a==62:return 6
+ if a==124:return 11
+ if a==94:return 12
+ if a==38:return 13
+ if a==43:return 17
+ if a==45:return 18
+ if a==42:return 21
+ if a==47:return 23
+ if a==37:return 25
+ 0
+
+precedence(op:int):int=
+ if op<=2:return op
+ if op<=10:return 3
+ if op<=13:return op-7
+ if op<=16:return 7
+ if op<=20:return 8
+ 9
+
+# Expression grammar, with a compact postfix event tape. Offsets are relative
+# token slots. The host alone interns values and materializes recursive ASTs.
+# 0 stop; 1..6 identifier/int/float/string/true/false, 7 if, 8 match,
+# 9 break,10 continue,11 return,12 ;,13 comma,14 :,15 dot,16..21 ()[]{},
+# 22 ?,23 ??,24 ->,25 !,26 **,27 newline,28 dedent,29 indent,
+# 30+operator ID,56 while,57 for,58 type,59 elif,60 else,61 =,62 op=,
+# 63 use,64 as,65 no_alloc,66 _,67 capitalized,99 other.
+type Cursor(t:[int],at:int,v1:bool,err:int,out:[int])
+
+raw(p:Cursor,off:int):int=
+ i=p.at+off
+ p.err!=0||i>=p.t.len?0:p.t[i]
+
+tok(p:Cursor,off:int):int=
+ c=raw(p,off)
+ c>=63&&c<=67?1:c
+
+eat(&p:Cursor,c:int):bool=
+ if tok(p,0)!=c:return false
+ p.at+=1
+ true
+
+need(&p:Cursor,c:int,err:int)=
+ if p.err==0&&!eat(&p,c):p.err=err
+
+# Every event is (kind, starting token, exclusive end, count/op/flags).
+event(&p:Cursor,k:int,start:int,arg:int)=
+ if p.err==0:
+  p.out.push(k)
+  p.out.push(start)
+  p.out.push(p.at)
+  p.out.push(arg)
+
+starter(c:int)=c>=1&&c<=8||c==16||c==18||c==20||c==48||c==25
+stops(c:int)=c==27||c==28||c==0||c==12||c==13||c==17||c==19||c==21
+
+sequence(&p:Cursor,close:int,args:bool):int=
+ count=0
+ while p.err==0&&tok(p,0)!=close:
+  at=p.at
+  reference=args&&p.v1&&eat(&p,43)
+  expression(&p)
+  if reference:event(&p,13,at,0)
+  count+=1
+  if !eat(&p,13):break
+ need(&p,close,close==17?2:3)
+ count
+
+braces(&p:Cursor)=
+ at=p.at
+ p.at+=1
+ if eat(&p,21):
+  event(&p,4,at,0)
+  return
+ k=0
+ while tok(p,k)==1&&tok(p,k+1)==13:k+=2
+ if tok(p,0)==24||tok(p,k)==1&&tok(p,k+1)==24:
+  params=0
+  while tok(p,0)==1:
+   p.at+=1
+   params+=1
+   if !eat(&p,13):break
+  need(&p,24,1)
+  expression(&p)
+  need(&p,21,4)
+  event(&p,5,at,params)
+  return
+ expression(&p)
+ if eat(&p,14):
+  count=1
+  expression(&p)
+  while eat(&p,13)&&tok(p,0)!=21:
+   expression(&p)
+   need(&p,14,5)
+   expression(&p)
+   count+=1
+  need(&p,21,6)
+  event(&p,4,at,count)
+ else:
+  need(&p,21,4)
+  event(&p,5,at,-1)
+
+primary(&p:Cursor)=
+ if p.err!=0:return
+ at=p.at
+ c=tok(p,0)
+ if c>=1&&c<=6:
+  p.at+=1
+  event(&p,1,at,0)
+ elif eat(&p,16):
+  if tok(p,0)==17:
+   if p.v1:
+    p.at+=1
+    event(&p,7,at,0)
+   else:
+    p.at=at
+    p.err=7
+   return
+  expression(&p)
+  if eat(&p,17):return
+  count=1
+  while eat(&p,13)&&tok(p,0)!=17:
+   expression(&p)
+   count+=1
+  need(&p,17,2)
+  event(&p,2,at,count)
+ elif eat(&p,18):
+  count=sequence(&p,19,false)
+  event(&p,3,at,count)
+ elif c==20:braces(&p)
+ elif c==7||c==8:p.err=8
+ else:p.err=1
+
+postfix(&p:Cursor)=
+ primary(&p)
+ while p.err==0:
+  at=p.at
+  if tok(p,0)==16||tok(p,0)==15:
+   method=eat(&p,15)
+   if method:
+    if tok(p,0)!=1:
+     p.err=tok(p,0)==2?9:10
+     return
+    p.at+=1
+   n=-1
+   if eat(&p,16):n=sequence(&p,17,true)
+   if tok(p,0)==20:
+    braces(&p)
+    n=max(0,n)+1
+   event(&p,method?10:11,at,n)
+  elif eat(&p,18):
+   a=tok(p,0)!=14
+   if a:expression(&p)
+   if eat(&p,14):
+    b=tok(p,0)!=19
+    if b:expression(&p)
+    if tok(p,0)==14:p.err=11
+    need(&p,19,12)
+    event(&p,9,at,(a?1:0)+(b?2:0))
+   else:
+    need(&p,19,12)
+    event(&p,8,at,0)
+  elif p.v1&&tok(p,0)==22&&!starter(tok(p,1)):
+   p.at+=1
+   event(&p,12,at,0)
+  else:break
+
+unary(&p:Cursor)=
+ if p.err!=0:return
+ at=p.at
+ c=tok(p,0)
+ if c==48||c==25:
+  p.at+=1
+  unary(&p)
+  event(&p,c==48?14:15,at,0)
+  return
+ postfix(&p)
+ if p.v1&&eat(&p,23):
+  start=p.at
+  fallback=0
+  if eat(&p,9):fallback=1
+  elif eat(&p,10):fallback=2
+  elif eat(&p,11):
+   fallback=3
+   if !stops(tok(p,0)):
+    expression(&p)
+    fallback=4
+  else:unary(&p)
+  event(&p,16,start,fallback)
+ if eat(&p,26):
+  unary(&p)
+  event(&p,17,at,0)
+
+binary(&p:Cursor,minimum:int)=
+ unary(&p)
+ while p.err==0:
+  k=tok(p,0)-30
+  if k<1||k>25:break
+  power=precedence(k)
+  if power<minimum:break
+  op=p.at
+  p.at+=1
+  binary(&p,power+1)
+  next=tok(p,0)-30
+  if power==3&&next>=3&&next<=10:p.err=13
+  event(&p,18,op,k)
+
+expression(&p:Cursor)=
+ if p.err!=0:return
+ at=p.at
+ binary(&p,1)
+ if eat(&p,22):
+  expression(&p)
+  need(&p,14,14)
+  expression(&p)
+  event(&p,19,at,0)
+
+# Type syntax. 20 named, 21 list, 22 map, 23 set, 24 tuple,
+# 25 result and 26 function (arg = number of parameter types).
+typeatom(&p:Cursor)=
+ if p.err!=0:return
+ at=p.at
+ if eat(&p,1):
+  if p.v1&&tok(p,0)==15&&tok(p,1)==1:p.at+=2
+  event(&p,20,at,0)
+ elif eat(&p,18):
+  annotation(&p)
+  need(&p,19,12)
+  event(&p,21,at,0)
+ elif eat(&p,20):
+  annotation(&p)
+  pair=eat(&p,14)
+  if pair:annotation(&p)
+  need(&p,21,15)
+  event(&p,pair?22:23,at,0)
+ elif eat(&p,16):
+  count=0
+  trailing=false
+  while p.err==0&&tok(p,0)!=17:
+   annotation(&p)
+   count+=1
+   trailing=eat(&p,13)
+   if !trailing:break
+  need(&p,17,16)
+  if p.v1&&eat(&p,24):
+   annotation(&p)
+   event(&p,26,at,count)
+  elif !p.v1||count!=1||trailing:event(&p,24,at,count)
+ else:p.err=17
+
+annotation(&p:Cursor)=
+ at=p.at
+ typeatom(&p)
+ if p.v1&&eat(&p,25):
+  typeatom(&p)
+  event(&p,25,at,0)
+ if p.v1&&eat(&p,24):
+  annotation(&p)
+  event(&p,26,at,1)
+
+# Declarations. 27 field, 28 variant, 29 type, 30 parameter,
+# 31 function, 32 use. Parameters carry typed and inout flags.
+lineend(&p:Cursor)=
+ if tok(p,0)!=0&&tok(p,0)!=28:need(&p,27,18)
+
+fields(&p:Cursor,params:bool):int=
+ n=0
+ need(&p,16,19)
+ while p.err==0&&tok(p,0)!=17:
+  inout=params&&p.v1&&eat(&p,43)
+  at=p.at
+  need(&p,1,params?20:21)
+  written=eat(&p,14)
+  if written:annotation(&p)
+  event(&p,params?30:27,at,(inout?2:0)+(written?1:0))
+  n+=1
+  if !eat(&p,13):break
+ need(&p,17,2)
+ n
+
+typedef(&p:Cursor)=
+ p.at+=1
+ at=p.at
+ if tok(p,0)!=1:
+  p.err=22
+  return
+ if raw(p,0)!=67:
+  p.err=23
+  return
+ p.at+=1
+ if eat(&p,61):
+  count=0
+  while p.err==0:
+   v=p.at
+   if tok(p,0)!=1:
+    p.err=24
+    return
+   if raw(p,0)!=67:
+    p.err=25
+    return
+   p.at+=1
+   n=0
+   if tok(p,0)==16:n=fields(&p,false)
+   event(&p,28,v,n)
+   count+=1
+   if !eat(&p,41):break
+  event(&p,29,at,-count)
+ elif tok(p,0)==16:
+  n=fields(&p,false)
+  event(&p,29,at,n)
+ else:p.err=26
+ lineend(&p)
+
+isdef(p:Cursor):bool=
+ if tok(p,0)!=1||tok(p,1)!=16:return false
+ level=0
+ i=1
+ while tok(p,i)!=0&&tok(p,i)!=27:
+  c=tok(p,i)
+  if c==16||c==18||c==20:level+=1
+  if c==17||c==19||c==21:
+   level-=1
+   if level==0:return tok(p,i+1)==61||tok(p,i+1)==14
+  i+=1
+ false
+
+# Pattern actions: 33 literal or binding, 34 variant, 35 tuple,
+# 36 list, 37 alternatives. Tag 66 is _, 67 an uppercase identifier.
+patternatom(&p:Cursor)=
+ if p.err!=0:return
+ at=p.at
+ c=tok(p,0)
+ if c==48:
+  p.at+=1
+  need(&p,2,27)
+  event(&p,33,at,0)
+  return
+ if c==2||c>=4&&c<=6:
+  p.at+=1
+  event(&p,33,at,0)
+  return
+ variant=false
+ if c==1:
+  variant=raw(p,0)==67
+  p.at+=1
+  if p.v1&&p.t[at]!=66&&tok(p,0)==15&&raw(p,1)==67:
+   p.at+=2
+   variant=true
+  if !variant||tok(p,0)!=16:
+   event(&p,variant?34:33,at,0)
+   return
+ elif c!=16&&c!=18:
+  p.err=28
+  return
+ end=c==18?19:17
+ p.at+=1
+ count=0
+ while p.err==0&&tok(p,0)!=end:
+  pattern(&p)
+  count+=1
+  if !eat(&p,13):break
+ need(&p,end,c==18?12:16)
+ event(&p,variant?34:c==18?36:35,at,count)
+
+pattern(&p:Cursor)=
+ at=p.at
+ patternatom(&p)
+ n=1
+ while eat(&p,41):
+  patternatom(&p)
+  n+=1
+ if n>1:event(&p,37,at,n)
+
+# The postfix stack keeps syntax and source ordering separate from the
+# host's concrete AST representation. Only the AST adapter validates places.
+tuplevalue(&p:Cursor)=
+ at=p.at
+ expression(&p)
+ count=1
+ while eat(&p,13):
+  expression(&p)
+  count+=1
+ if count>1:event(&p,52,at,count)
+
+rhsvalue(&p:Cursor):bool=
+ if tok(p,0)==7||tok(p,0)==8:
+  compound(&p)
+  return true
+ tuplevalue(&p)
+ false
+
+simple(&p:Cursor,blockok:bool):bool=
+ if p.err!=0:return false
+ at=p.at
+ c=tok(p,0)
+ if c==9||c==10:
+  p.at+=1
+  event(&p,42,at,c-8)
+  return false
+ if c==7||c==8||c==56||c==57:
+  p.err=29
+  return false
+ compoundend=false
+ if eat(&p,11):
+  next=tok(p,0)
+  empty=next==0||next==12||next==27||next==28
+  if !empty:compoundend=rhsvalue(&p)
+  event(&p,42,at,empty?3:4)
+ else:
+  expression(&p)
+  if p.err!=0:return false
+  plain=p.out[-4]==1&&p.t[p.out[-3]]!=66&&tok(p,p.out[-3]-p.at)==1
+  if plain&&eat(&p,14):
+   annotation(&p)
+   need(&p,61,30)
+   compoundend=rhsvalue(&p)
+   event(&p,44,at,0)
+  elif tok(p,0)==13:
+   event(&p,43,at,1)
+   n=1
+   while eat(&p,13):
+    expression(&p)
+    event(&p,43,at,1)
+    n+=1
+   need(&p,61,31)
+   compoundend=rhsvalue(&p)
+   event(&p,46,at,n)
+  elif tok(p,0)==61||tok(p,0)==62:
+   op=p.at
+   p.at+=1
+   event(&p,43,at,0)
+   if tok(p,0)==27:
+    p.at=op
+    p.err=32
+    return false
+   compoundend=rhsvalue(&p)
+   event(&p,45,at,op)
+  else:event(&p,42,at,0)
+ if !blockok&&compoundend:event(&p,54,at,0)
+ compoundend
+
+# 47 consumes a run of statements as a block; 48/49 loops,
+# 50/51 conditional and match expression. Layout ends at dedent or EOF.
+restline(&p:Cursor,allow:bool):int=
+ n=1
+ while allow&&eat(&p,12)&&tok(p,0)!=27:
+  simple(&p,false)
+  n+=1
+ lineend(&p)
+ n
+
+suite(&p:Cursor)=
+ at=p.at
+ n=0
+ if eat(&p,27):
+  need(&p,29,33)
+  while tok(p,0)!=28&&tok(p,0)!=0:
+   if tok(p,0)==58||isdef(p):
+    p.err=34
+    return
+   n+=statement(&p)
+  eat(&p,28)
+ else:
+  simple(&p,false)
+  n=restline(&p,true)
+ event(&p,47,at,n)
+
+compound(&p:Cursor)=
+ at=p.at
+ count=0
+ if eat(&p,8):
+  expression(&p)
+  need(&p,14,35)
+  need(&p,27,36)
+  need(&p,29,37)
+  while tok(p,0)!=28&&tok(p,0)!=0:
+   pattern(&p)
+   need(&p,14,38)
+   suite(&p)
+   count+=1
+  eat(&p,28)
+  event(&p,51,at,count)
+ else:
+  while p.err==0:
+   p.at+=1
+   expression(&p)
+   need(&p,14,39)
+   suite(&p)
+   count+=1
+   if tok(p,0)!=59:break
+  alternative=eat(&p,60)
+  if alternative:
+   need(&p,14,40)
+   suite(&p)
+  event(&p,50,at,alternative?-count:count)
+
+statement(&p:Cursor):int=
+ at=p.at
+ if tok(p,0)==7||tok(p,0)==8:
+  compound(&p)
+  event(&p,42,at,0)
+ elif eat(&p,56):
+  expression(&p)
+  need(&p,14,41)
+  suite(&p)
+  event(&p,48,at,0)
+ elif eat(&p,57):
+  n=1
+  need(&p,1,42)
+  while eat(&p,13):
+   need(&p,1,42)
+   n+=1
+  need(&p,39,43)
+  expression(&p)
+  need(&p,14,44)
+  suite(&p)
+  event(&p,49,at,n)
+ else:
+  if !simple(&p,true):return restline(&p,true)
+ 1
+
+functiondecl(&p:Cursor,noalloc:bool)=
+ at=p.at
+ p.at+=1
+ count=fields(&p,true)
+ ret=eat(&p,14)
+ if ret:annotation(&p)
+ need(&p,61,45)
+ start=p.at
+ c=tok(p,0)
+ if c==27:suite(&p)
+ elif c==7||c==8:
+  compound(&p)
+  event(&p,42,start,0)
+  event(&p,47,start,1)
+ elif p.v1&&(c==56||c==57||c==11):
+  n=statement(&p)
+  event(&p,47,start,n)
+ else:
+  tuplevalue(&p)
+  if p.v1&&(tok(p,0)==61||tok(p,0)==62):
+   # Match the seed's speculative read, preserving node identity.
+   event(&p,53,start,0)
+   p.at=start
+   simple(&p,false)
+  else:event(&p,42,start,0)
+  n=restline(&p,p.v1)
+  event(&p,47,start,n)
+ event(&p,31,at,4*count+(ret?1:0)+(noalloc?2:0))
+
+program(&p:Cursor)=
+ while tok(p,0)!=0:
+  at=p.at
+  if p.v1&&raw(p,0)==63&&tok(p,1)==1:
+   p.at+=2
+   count=1
+   while eat(&p,15):
+    need(&p,1,46)
+    count+=1
+   if raw(p,0)==64:
+    p.at+=1
+    need(&p,1,47)
+   event(&p,32,at,count)
+   lineend(&p)
+  elif p.v1&&raw(p,0)==65&&tok(p,1)==1:
+   p.at+=1
+   functiondecl(&p,true)
+  elif tok(p,0)==58:typedef(&p)
+  elif isdef(p):functiondecl(&p,false)
+  elif tok(p,0)==29:p.err=48
+  else:statement(&p)
+
+parseunit(t:[int],v1:bool,file:bool):[int]=
+ tags=[0]*t.len
+ for i in range(t.len):
+  k=t[i]
+  if k>=256:
+   v=k-256
+   id=operator(v%256,(v//256)%256,v//65536)
+   k=id==0?99:id+30
+  tags[i]=k
+ p=Cursor(tags,0,v1,0,[])
+ if file:program(&p)
+ else:expression(&p)
+ p.out.push(-p.err)
+ p.out.push(p.at)
+ p.out.push(p.at)
+ p.out.push(0)
+ p.out
