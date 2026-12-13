@@ -43,6 +43,7 @@ enum {
     READ_WRITE = 1,
     BLOCKING = 1,
     DEVICE_NAME = 0x102B,
+    MEM_SIZE = 0x1102,
     DRIVER_VERSION = 0x102D,
     DEVICE_ENDIAN_LITTLE = 0x1026
 };
@@ -57,6 +58,7 @@ enum {
     P(Status,BuildProgram,(Program, UInt, const Device *, const char *, BuildHandler, void *)) \
     P(Kernel,CreateKernel,(Program, const char *, Status *)) \
     P(Buffer,CreateBuffer,(Context, Flags, size_t, void *, Status *)) \
+    P(Status,GetMemObjectInfo,(Buffer, UInt, size_t, void *, size_t *)) \
     P(Status,SetKernelArg,(Kernel, UInt, size_t, const void *)) \
     P(Status,EnqueueWriteBuffer,(Queue, Buffer, UInt, size_t, size_t, const void *, UInt, const Event *, Event *)) \
     P(Status,EnqueueNDRangeKernel,(Queue, Kernel, UInt, const size_t *, const size_t *, const size_t *, UInt, const Event *, Event *)) \

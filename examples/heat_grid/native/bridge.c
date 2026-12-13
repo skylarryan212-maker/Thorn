@@ -26,6 +26,8 @@ static Queue queue;
 static Program program;
 static Kernel kernel;
 static char message[640];
+static int64_t payload;
+int64_t th_user_device_bytes(void) { return payload; }
 
 bool th_user_close(void) {
     bool ok = true;
@@ -97,6 +99,7 @@ static ThornF32Result failed(const char *what, Status error) {
 }
 
 ThornF32Result th_user_dispatch(ThornF32View in, int64_t width, int64_t steps) {
+    payload = 0;
     if (!kernel) return failed("no active GPU session", 0);
     if (width < 3 || width > 2048 || steps < 1 || steps > 256 ||
         !in.data || in.len != (size_t)(width * width))
@@ -112,6 +115,12 @@ ThornF32Result th_user_dispatch(ThornF32View in, int64_t width, int64_t steps) {
     if (err || !src) goto done;
     dst = CreateBuffer(context, READ_WRITE, bytes, NULL, &err);
     if (err || !dst) goto done;
+    where = "GPU buffer size query";
+    size_t a, b;
+    if ((err = GetMemObjectInfo(src, MEM_SIZE, sizeof a, &a, NULL))) goto done;
+    if ((err = GetMemObjectInfo(dst, MEM_SIZE, sizeof b, &b, NULL))) goto done;
+    if (a != bytes || b != bytes) goto done;
+    payload = (int64_t)(a + b);
     where = "GPU upload";
     err = EnqueueWriteBuffer(queue, src, BLOCKING, 0, bytes, in.data, 0, NULL, NULL);
     if (err) goto done;
@@ -160,4 +169,39 @@ int64_t th_user_now(void) {
         || t.tv_sec > (INT64_MAX-999999999)/1000000000) return -1;
     return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
+#endif
+
+/* Sample after the run, never within a timed dispatch. */
+#ifdef _WIN32
+#include <psapi.h>
+int64_t th_user_host_peak_kib(void) {
+    typedef BOOL (WINAPI *PeakFn)(HANDLE, PPROCESS_MEMORY_COUNTERS, DWORD);
+    HMODULE core = GetModuleHandleW(L"kernel32.dll");
+    PeakFn peak = core ? (PeakFn)GetProcAddress(core, "K32GetProcessMemoryInfo") : NULL;
+    PROCESS_MEMORY_COUNTERS counters = {0};
+    counters.cb = sizeof counters;
+    if (!peak || !peak(GetCurrentProcess(), &counters, sizeof counters)) return -1;
+    return (int64_t)(counters.PeakWorkingSetSize / 1024);
+}
+#elif defined(__linux__)
+int64_t th_user_host_peak_kib(void) {
+    long peak = -1;
+    char line[128];
+    FILE *status = fopen("/proc/self/status", "r");
+    if (!status) return -1;
+    while (fgets(line, sizeof line, status)) {
+        if (sscanf(line, "VmHWM: %ld", &peak) == 1) break;
+    }
+    fclose(status);
+    return (int64_t)peak;
+}
+#elif defined(__APPLE__)
+#include <sys/resource.h>
+int64_t th_user_host_peak_kib(void) {
+    struct rusage r;
+    if (getrusage(RUSAGE_SELF, &r)) return -1;
+    return (int64_t)(r.ru_maxrss / 1024);
+}
+#else
+int64_t th_user_host_peak_kib(void) { return -1; }
 #endif

@@ -57,3 +57,5 @@ for round in range(rounds):
  if final.len!=input.len:panic("wrong number of cells")
  print("run",round,cpu_ns,gpu_ns,error,final[(side//2)*side+side//2])
 if use_gpu&&!native.close():panic("could not close GPU session")
+print("device_bytes",native.device_bytes())
+print("host_peak_kib",native.host_peak_kib())
