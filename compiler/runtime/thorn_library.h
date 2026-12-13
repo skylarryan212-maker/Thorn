@@ -4,6 +4,63 @@
 struct $P_handle { Str value; };
 static size_t library_handles;
 
+/* A host may use a comma decimal separator. Thorn's numeric conversions
+   require a dot. Only change the calling thread, for this operation, and
+   preserve the other locale categories. Adapters must not change locales. */
+#include <locale.h>
+#ifdef __APPLE__
+#include <xlocale.h>
+#endif
+typedef struct {
+#ifdef _WIN32
+    int mode;
+    char *saved;
+#else
+    locale_t saved, active;
+#endif
+} library_numbers;
+
+static bool library_numbers_enter(library_numbers *scope) {
+    char sample[4];
+    char *end;
+    if (snprintf(sample, sizeof sample, "%.1f", 1.5) == 3 && sample[1] == '.'
+        && strtod("1.5", &end) == 1.5 && !*end) return true;
+#ifdef _WIN32
+    scope->mode = _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+    if (scope->mode == -1) return false;
+    const char *name = setlocale(LC_NUMERIC, NULL);
+    if (name) scope->saved = _strdup(name);
+    if (scope->saved && setlocale(LC_NUMERIC, "C")) return true;
+    free(scope->saved);
+    _configthreadlocale(scope->mode);
+    return false;
+#else
+    scope->saved = uselocale((locale_t)0);
+    if (!scope->saved) return false;
+    locale_t copy = duplocale(scope->saved);
+    if (!copy) return false;
+    scope->active = newlocale(LC_NUMERIC_MASK, "C", copy);
+    if (!scope->active) { freelocale(copy); return false; }
+    if (uselocale(scope->active)) return true;
+    freelocale(scope->active);
+    return false;
+#endif
+}
+
+static bool library_numbers_leave(library_numbers *scope) {
+#ifdef _WIN32
+    if (!scope->saved) return true;
+    bool restored = setlocale(LC_NUMERIC, scope->saved) != NULL;
+    free(scope->saved);
+    return _configthreadlocale(scope->mode) != -1 && restored;
+#else
+    if (!scope->active) return true;
+    if (!uselocale(scope->saved)) return false;
+    freelocale(scope->active);
+    return true;
+#endif
+}
+
 static void library_init(void) {
 $SET_FILES    for (int c = 0; c < 256; ++c) {
         char b = (char)c;
@@ -57,8 +114,16 @@ void $P_release($P_buffer *slot) {
    Copy across the boundary before dropping it, including on the error path. */
 static int library_copy(bool ok, Str text, $P_buffer *out) {
     size_t n = (size_t)str_bytes(text);
+    const char *data = str_ptr(text);
+    /* Even internally generated errors can be clipped at a byte boundary.
+       Don't pass malformed text as a successful result or a diagnostic. */
+    if (!th_valid_utf8((const unsigned char *)data, n)) {
+        data = ok ? "invalid UTF-8 in Thorn result" : "invalid UTF-8 in Thorn diagnostic";
+        ok = false;
+        n = strlen(data);
+    }
     char *copy = malloc(n ? n : 1);
-    if (copy && n) memcpy(copy, str_ptr(text), n);
+    if (copy && n) memcpy(copy, data, n);
     release_str(text);
     if (!copy) return $U_NOMEM;
     *out = ($P_buffer){copy, n};

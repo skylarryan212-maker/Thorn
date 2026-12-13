@@ -1,8 +1,9 @@
 # Phase 14: callable native libraries
 
 **Candidate under [#87](https://github.com/skylarryan212-maker/Thorn/issues/87).**
-This report records implementation checks, not an independent review, a
-public release, a Phase 13 human trial or a claim about all foreign code.
+The implementation checks and [independent review](#independent-review)
+are separate. This is not a public release, a Phase 13 human trial or a
+claim about all foreign code.
 
 ## Decision
 
@@ -100,3 +101,42 @@ macOS or Windows locally. No cross-target archive, self-hosted compiler
 support, freestanding build, hard real-time guarantee or validation of
 malicious C. Resource exhaustion and checked runtime faults can terminate
 the host; only declared errors and boundary statuses are recoverable.
+
+## Independent review
+
+A separate OpenAI reviewer checked [PR #89](https://github.com/skylarryan212-maker/Thorn/pull/89)
+from `e003ef5` against `e365c44`. Three integration issues were corrected:
+
+1. The first [Windows job](https://github.com/skylarryan212-maker/Thorn/actions/runs/49159898107/job/151226093509)
+   failed during the final link probe. Zig could open the verbatim Windows
+   source path but could not resolve its quoted `thorn.h` include. Pass the
+   same checked, conventional include directory as for the object builds.
+2. A host with a French numeric locale got `1.,5|1,50` instead of
+   `1.5|1.50`. The library now checks formatting and parsing and temporarily
+   selects dot decimals on the calling thread when needed. It restores the
+   thread setting before publishing either success or failure. The regression
+   fixture covers the fast and fallback parsers, formatting, error returns
+   and restoration. The comma-decimal check runs where installed.
+3. A valid UTF-8 input could yield malformed diagnostic bytes when a number
+   preview clipped a multibyte character at byte 60. Validate outbound text,
+   report malformed results or diagnostics as explicit owned errors, and
+   test that the returned bytes are valid input to the API. **Separate
+   follow-up:** fix the common parser's byte cut in `thorn_rt.h`; this change
+   protects the C boundary and does not change ordinary CLI diagnostics.
+
+On the corrected Linux x86-64 code, format and Clippy checks passed and
+the workspace passed 165 tests (one optional browser test excluded from
+that count). All six library tests passed separately with GCC 14.2, Zig
+0.17.1, the GCC debug allocator and GCC ASan/UBSan without leak detection,
+including the French locale. A repeat of the direct GNU ld check counted
+144,647 allocations and as many releases. The 38 programs in each of the
+two language modes still produced identical C to the pre-PR compiler.
+
+The review also linked a second, independently written library beside
+telemetry, kept two live handles, checked the 16 MiB input boundary and
+tested text and integer results. Both example clients built with strict
+warnings. An independent integer reference matched 259 JSON reports and
+the running records of a 259-packet stream, with all packet sizes from
+1 to 256, both lap bounds and nine rejection controls. Use the final head's
+native matrix for Windows and macOS evidence, not the Linux runs. The
+review is limited to the documented serialized, trusted-caller profile.

@@ -847,7 +847,11 @@ pub fn build_c_library(
         ));
     }
     let mut link = cc.command("-O2");
-    link.arg("-o")
+    // The probe includes thorn.h by name too. Zig cannot resolve a quoted
+    // include relative to a Windows verbatim source path.
+    link.arg("-I")
+        .arg(include_dir.as_path())
+        .arg("-o")
         .arg(dir.join("probe.exe"))
         .arg(probe_c)
         .arg(&a);

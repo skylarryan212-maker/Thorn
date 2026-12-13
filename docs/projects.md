@@ -235,6 +235,12 @@ For package `NAME`, substitute `th_NAME_v1_` for the prefix below. Use a
 single thread or enforce external serialization across all calls into this
 library, **including release**; do not re-enter it from an adapter.
 
+Operations use a dot as the numeric decimal separator. If needed, the
+library temporarily selects that convention on the calling thread, including
+during native adapter calls. Keep the default floating-point environment,
+do not change the locale during a call, and return normally from adapters.
+Never jump or throw across the boundary.
+
 1. Initialize the opaque `handle *` to `NULL` and each `buffer` to `{NULL,0}`.
    `create(view, &h)` borrows exactly `view.len` bytes for the call and copies
    them. A null data pointer is valid only at zero length. Embedded NUL is
@@ -256,9 +262,10 @@ library, **including release**; do not re-enter it from an adapter.
 | `OK` | 0 | Result as described above, or a new handle. |
 | `INVALID_ARGUMENT` | 1 | Missing required pointer, invalid null view, or occupied output slot. |
 | `BAD_UTF8` | 2 | Invalid input text. |
-| `ERROR` | 3 | Thorn returned an error, including an adapter error propagated by the library. |
+| `ERROR` | 3 | Thorn returned an error, including a propagated adapter error. Malformed outbound text becomes an explicit UTF-8 error, never a success. |
 | `NOMEM` | 4 | The handle shell or exported result copy could not be allocated. |
 | `TOO_LONG` | 5 | Input exceeds the byte limit. |
+| `LOCALE` | 6 | Thread numeric locale setup or restoration failed. Check the thread locale before continuing; an adapter may already have run. |
 
 Except for `OK` and `ERROR`, slots stay unchanged. Internal runtime faults
 (e.g. checked arithmetic overflow or internal allocation failure) can still

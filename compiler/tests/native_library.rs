@@ -341,3 +341,25 @@ fn invalid_second_destination_does_not_change_the_first() {
         "previous\n"
     );
 }
+
+#[test]
+fn exports_keep_numeric_conventions_and_valid_error_text() {
+    let d = Scratch::library();
+    d.write(
+        "src/lib.th",
+        r#"decimal(s:str):str!str=
+ n=float(s)?
+ "{n}|{n:.2f}"
+number(s:str):int!str=int(s)?
+"#,
+    );
+    run(&mut d.cli("build"));
+    let host = d.install("echo");
+    let mut check = host.host(
+        "numeric.c",
+        include_str!("fixtures/library_numeric.c"),
+        "echo_v1.a",
+    );
+    let output = run(&mut check);
+    eprint!("{}", lines(&output.stderr));
+}

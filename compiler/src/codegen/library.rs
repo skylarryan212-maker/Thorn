@@ -85,12 +85,23 @@ impl Gen<'_> {
             } else {
                 "input->value"
             };
+            let discard = if integer {
+                "if (!result.ok) release_str(result.u.e);"
+            } else {
+                "release_str(result.ok ? result.u.v : result.u.e);"
+            };
             writeln!(
                 c,
                 "
 int {p}_call_{name}(const {p}_handle *input, {arg}{p}_buffer *out) {{
     if (!input || {check}!out || out->data || out->len) return {upper}_INVALID_ARGUMENT;
+    library_numbers scope = {{0}};
+    if (!library_numbers_enter(&scope)) return {upper}_LOCALE;
     {} result = {}({input});
+    if (!library_numbers_leave(&scope)) {{
+        {discard}
+        return {upper}_LOCALE;
+    }}
     if (!result.ok) return library_copy(false, result.u.e, out);",
                 self.cty(f.ret),
                 f.name

@@ -6,6 +6,8 @@
  * results transfer one owned buffer. Integer OK writes value only. Other
  * statuses leave destinations unchanged. Do not copy ownership or call free:
  * release/destroy on the original slot, which is cleared for safe reuse.
+ * Operations use dot decimals. Adapters must not change the locale or jump
+ * out of the call. LOCALE reports a thread locale setup or restore failure.
  * The output remains valid after destroy. Fatal Thorn faults still terminate
  * the process; this is not a sandbox for untrusted code or invalid pointers. */
 #ifndef $U_LIBRARY_H
@@ -21,7 +23,7 @@ typedef struct { const char *data; size_t len; } $P_view;
 typedef struct { const char *data; size_t len; } $P_buffer;
 enum {
     $U_OK = 0, $U_INVALID_ARGUMENT = 1, $U_BAD_UTF8 = 2,
-    $U_ERROR = 3, $U_NOMEM = 4, $U_TOO_LONG = 5,
+    $U_ERROR = 3, $U_NOMEM = 4, $U_TOO_LONG = 5, $U_LOCALE = 6,
     $U_MAX_INPUT = 16777216
 };
 int $P_create($P_view input, $P_handle **out);
