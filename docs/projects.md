@@ -154,6 +154,115 @@ To test it, replace `demo/src/main.th` with `use pkg.pace` and `print(pace.clock
 
 **Format and limits.** The transferred bytes are exactly what the v1 dependency lock hashes: normalized UTF-8 `thorn.toml`, then ordered pairs of dotted module name and normalized UTF-8 source, sorted by module name. Every field starts with its byte count as an unsigned big-endian 64-bit integer. CRLF becomes LF. There are no arbitrary file paths, permissions or executable hooks. Only standalone libraries with `src/lib.th`, no `src/main.th`, no native declaration and no dependencies can be packed. Local projects can still use dependency graphs as before. Non-source files are omitted. Limit 8 MiB per archive, 1,024 modules, up to 16 components per dotted key, 128 bytes per key, portable lowercase identifiers up to 64 bytes each (no keywords or conventional Windows device names). For HTTPS, use curl with TLS support on PATH. The explicit fetch disables URL expansion, redirects and curl configuration files, times out after 60 seconds and bounds the bytes read.
 
+## Release workspaces
+
+Use `thorn workspace` for **opt-in** versioned projects. The ordinary
+`thorn build`, `thorn.lock`, `pack`, `fetch` and local path workflow above
+do not change. [Try the two-repository telemetry example](../examples/workspaces).
+This is a small signed release directory, not a public registry.
+
+**Tools and trust.** Start with trusted projects and tools. The tested host
+is Linux x86-64 with GCC, OpenSSL 3 on PATH with Ed25519 support, and curl
+for HTTPS. Publishing and verifying signed releases, including offline
+builds, need the verifier. Local-only members and ordinary application
+locks do not. Windows and macOS may ship no OpenSSL CLI or a different
+implementation; installing Thorn does not install that tool. A working
+native compiler on another platform does not imply the release workflow
+has been verified there.
+
+### Publisher
+
+From a library, use `thorn workspace publish DIRECTORY PRIVATE_KEY_FILE`
+to **stage files locally**. The command does not upload, build, test, execute
+hooks, or manage keys. Test and review the package first; keep private keys
+outside source and staging directories. The local prototype uses an
+unencrypted Ed25519 key file with no password prompt. Use disposable keys
+for the exercise, not production signing credentials.
+
+Supply the consumer with the package name and **independently authenticated**
+32-byte public key (64 lowercase hex digits). The directory can be served
+read-only by a direct HTTPS endpoint or accessed locally. Keep the
+digest-named `.threl` sources and `.thidx` signed index snapshots; make those
+available before replacing the current `NAME.index`. Staging enforces one
+signer per name, refuses duplicate versions and preserves earlier releases.
+A signature binds package metadata to a key. It cannot tell you who owns
+that key, prove freshness at first contact, or establish that the code is safe.
+
+### Consumer
+
+At the workspace root, create `thorn.workspace` (a **line format**, not TOML):
+
+```text
+thorn-workspace-v1
+member display
+member relay
+member summary
+publisher telemetry REPLACE_WITH_VERIFIED_PUBLIC_KEY ../releases
+```
+
+Each member is a direct child directory with a matching package name,
+a normal v1 `thorn.toml` and no native declaration. A member can depend
+on local library members and named publishers. Published dependencies
+must come from publishers explicitly named here, never a same-named
+local override. Use portable lowercase package names. Each publisher
+has one trusted name, key and local directory or direct HTTPS base URL;
+no redirects, inline credentials, query strings or fragments.
+Paths are relative to this workspace root. Blank lines and lines beginning
+with `#` are ignored. These settings are a trust decision: **review them
+before any update**, including changes to names, keys and endpoints.
+
+Under `[dependencies]`, specify exact versions (`relay = "=1.0.0"`) or
+a compatible range (`telemetry = "^1.0.0"`). Only three decimal components
+are supported. Caret permits updates to the right of the first nonzero
+component: `^1.2.3` admits 1.10.0 but not 2.0.0, `^0.2.3` stops before
+0.3.0, and `^0.0.3` admits only 0.0.3. No bare versions, prereleases or
+mixing with application-local path specs. Imports remain `use pkg.NAME`.
+
+Run these commands **from the workspace root**:
+
+| Command after `thorn workspace` | What happens |
+|---|---|
+| `search NAME` | Read that configured publisher's current signed index, showing all versions and source hashes. No automatic network discovery. |
+| `update` | Fetch all configured current indexes, verify trust pins and signatures, resolve one version per name across all members and transitives, and save validated assets. Preserve the previous lock before switching to the new one. |
+| `restore` | Fill missing assets for the current lock by immutable digest, without consulting the latest version or rewriting the lock. Modified files are not silently replaced. |
+| `deps` | Verify the complete lock against current members, keys and vendored files, and print it and its ID. Offline. |
+| `inspect NAME NEW_DIR` | Write the verified release sources into a new directory for review. Changes to this copy are not build inputs. Offline. |
+| `build` / `test` | Build every member or run each member's own project tests in name order. Apps appear under each member's `target/`. No dependency hooks, dependency tests, network fetch or automatic relock. |
+| `rollback LOCK_ID` | Reverify and select a saved lock offline. Use its full lowercase SHA-256; the displaced lock stays available for redo. |
+
+A build or test involving a released C adapter **refuses by default**.
+After inspecting the code, use `thorn workspace build --allow-native NAME`
+or `thorn workspace test --allow-native NAME`. This is explicit trust in
+the selected source, not isolation. At most one package per workspace can
+provide a private `library-v1` bridge. If an update selects two, it names
+both and leaves the current lock in place. Only the package's own modules
+may call its `native` bridge directly. Dependencies
+are compiled from verified sources, not prebuilt foreign binaries. This
+does not add a new ABI or a native extension sandbox. Running tests or
+apps can execute their code, including any imported dependencies.
+
+### Reproducibility and recovery
+
+Commit the workspace manifest, members and `thorn.workspace.lock`. Keep
+`thorn.vendor/` and `thorn.history/` alongside them for fully disconnected
+builds and rollback. Preserve exact asset bytes and LF lock files; see
+[the example Git settings](../examples/workspaces/client/.gitattributes).
+The lock records member names, versions and requirements, then each selected
+release's name, version, public key, source digest and signed index digest.
+A different mirror for the same signed objects needs no relock. Editable
+member source is tracked by your VCS, not pinned as a downloaded package.
+
+Check the lock diff after updates. An unsatisfied graph, unavailable
+publisher, bad signature or changed archive fails without replacing the
+current lock. Already verified objects may remain in the cache. Rollback
+does not edit source or trust policy: restore matching manifests and trusted
+keys first if those changed. An incompatible update or a bad build need not
+lose the last working version. Restore damaged files from known-good
+copies before proceeding; a missing asset can instead be downloaded with
+`restore` while its lock is current. If interrupted, first verify no writer
+remains before clearing a stale `.thorn-writing` marker. Run one writer at
+a time. [Format, bounds and coverage](decisions/phase-15.md).
+
 ## Browser commands
 
 Run `thorn build --web` in a v1 application with the optional Zig 0.14.1 SDK available (`python -m pip install ziglang==0.14.1` in a virtual environment, or `zig` on PATH). This writes `target/NAME.wasm` and `target/thorn.mjs`. Copy them alongside your web page. In a browser ES module:

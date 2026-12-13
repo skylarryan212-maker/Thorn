@@ -1,0 +1,2 @@
+use pkg.relay
+if relay.best("L1:011701")!=71425:panic("timing")

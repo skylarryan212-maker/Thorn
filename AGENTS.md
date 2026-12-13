@@ -21,7 +21,8 @@ This is the handoff file for anyone who works on Thorn, AI agent or person. It c
 | 11. Self-hosting | [Standalone compiler](bootstrap) | [Experimental: Linux x86-64 with GCC](docs/decisions/phase-11.md) |
 | 12. Constrained and freestanding targets | [RV64IM sensor filter](examples/sensor) | [Emulated without OS or heap; independently reviewed](docs/decisions/phase-12.md#independent-review) |
 | 13. Preview toolchain | [Install, pin and debug Laps](preview/README.md) | [Independently reviewed candidate](docs/decisions/phase-13.md#independent-review); keep [#85](https://github.com/skylarryan212-maker/Thorn/issues/85) open through the [outside trial](https://github.com/skylarryan212-maker/Thorn/issues/88) |
-| 14. Reusable libraries | [Typed C exports and telemetry hosts](examples/telemetry) | [Independently reviewed candidate](docs/decisions/phase-14.md#independent-review) under [#87](https://github.com/skylarryan212-maker/Thorn/issues/87); verify the corrected head on native CI |
+| 14. Reusable libraries | [Typed C exports and telemetry hosts](examples/telemetry) | [Independently reviewed](docs/decisions/phase-14.md#independent-review), merged in [#89](https://github.com/skylarryan212-maker/Thorn/pull/89) |
+| 15. Release workspaces | [Versioned telemetry dependencies](examples/workspaces) | [Independently reviewed candidate](docs/decisions/phase-15.md#independent-review) under [#90](https://github.com/skylarryan212-maker/Thorn/issues/90); verify the corrected head on native CI |
 
 **Phase status:** [Phase 5](#phase-5-usable-for-real-software) is complete. [Phase 6](#phase-6-ai-learnability-at-scale) has its first long-session study ([report](bench/report/phase6-long-sessions.md)), whose public evidence was independently checked in [#91](https://github.com/skylarryan212-maker/Thorn/pull/91); more models and cheaper ways to learn Thorn remain ([#56](https://github.com/skylarryan212-maker/Thorn/issues/56)). Phase 4 stays open as continuous work: [#38](https://github.com/skylarryan212-maker/Thorn/issues/38) tracks performance. [#39](https://github.com/skylarryan212-maker/Thorn/issues/39) added a configurable Unix build cache budget. Keep the independent Phase 4 architecture and optimization reviews separate ([#24](https://github.com/skylarryan212-maker/Thorn/issues/24), [#34](https://github.com/skylarryan212-maker/Thorn/issues/34)).
 
@@ -411,7 +412,7 @@ See [projects](docs/projects.md), [decisions](docs/decisions/phase-5.md), and th
 
 ### Phase 7 and later: capability milestones
 
-See the [capability roadmap](docs/roadmap.md) for Phases 7–24 and the [62-idea placement index](docs/idea-catalogue.md) for issue ownership. The [next roadmap](docs/roadmap-13-24.md) tracks the Phase 13 trial under #85/#88 and the Phase 14 library under #87. Phases 15–24 remain planned. Each phase unlocks something people can build, shows it in a flagship, and states how to verify it. The later order is revisable. Phase 6 and ongoing performance work remain separate; don't treat this plan as an assignment or an implementation receipt.
+See the [capability roadmap](docs/roadmap.md) for Phases 7–24 and the [62-idea placement index](docs/idea-catalogue.md) for issue ownership. The [next roadmap](docs/roadmap-13-24.md) tracks the Phase 13 trial under #85/#88 and the Phase 15 release workflow under #90. Phase 14 merged in #89. Phases 16–24 remain planned. Each phase unlocks something people can build, shows it in a flagship, and states how to verify it. The later order is revisable. Phase 6 and ongoing performance work remain separate; don't treat this plan as an assignment or an implementation receipt.
 
 | Phase | Capability |
 | --- | --- |
@@ -423,6 +424,7 @@ See the [capability roadmap](docs/roadmap.md) for Phases 7–24 and the [62-idea
 | 12. Constrained and freestanding targets | [Run a bounded sensor step on an emulated RISC-V board](docs/decisions/phase-12.md). |
 | 13. Preview toolchain | [Verified installs, project pinning, source debugging and rollback](preview/README.md). |
 | 14. Reusable libraries | [Generated C API and package-owned native adapter](docs/projects.md#native-library-v1). |
+| 15. Release workspaces | [Sign, discover, resolve, inspect, update and restore releases](docs/projects.md#release-workspaces). |
 
 - [x] Explicit task ownership, bounded queues, checked worker effects, cooperative cancellation and shutdown.
 - [x] Demonstrate multiple clients, overload, error handling, deadlines, drain and verified nginx TLS on loopback; [record throughput, tail latency and memory](docs/decisions/phase-7.md).
@@ -432,6 +434,7 @@ See the [capability roadmap](docs/roadmap.md) for Phases 7–24 and the [62-idea
 - [x] Use the [opt-in Linux bootstrap](bootstrap/README.md) to compile the compiler, reproduce the output and test stage 2. Keep the Rust compiler as the default.
 - [x] [Compile and run a sensor filter](examples/sensor) on emulated RV64IM, with checked faults, stack measurements, no heap and explicit capacity limits.
 - [x] Build and test [a static Thorn library](docs/decisions/phase-14.md) from independent C and C++ consumers. Run `cargo test --locked --test native_library` on each supported native platform before sign-off.
+- [x] Exercise [signed dependency updates](examples/workspaces) across two local repositories with an HTTPS origin, clean offline consumers and rollback. Use `cargo test --locked --test release_workspaces` on Linux. Verify independent review and CI on the actual candidate before merge.
 
 ## Ideas to test, not decisions
 

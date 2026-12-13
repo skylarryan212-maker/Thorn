@@ -1,0 +1,5 @@
+*.threl binary
+*.thidx binary
+*.index binary
+thorn.workspace.lock text eol=lf
+thorn.history/*.lock text eol=lf

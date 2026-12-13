@@ -1,0 +1,2 @@
+use pkg.relay
+print(relay.best(args[0]??"L1:011701011CC3011170"))

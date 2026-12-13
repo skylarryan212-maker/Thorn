@@ -1,0 +1,3 @@
+use lib
+if lib.best("L1:011701011CC3011170")!=70000:panic("bad best")
+if lib.best("broken")!=0:panic("bad packet accepted")

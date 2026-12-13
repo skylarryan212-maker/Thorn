@@ -1,5 +1,5 @@
 # Thorn roadmap proposal: Phases 13–24
-December 13, 2026 · Phase 13 outside trial pending; Phase 14 candidate; 15–24 planned
+December 13, 2026 · Phase 13 outside trial pending; Phase 14 merged; Phase 15 candidate; 16–24 planned
 
 ## What the next twelve phases are for
 
@@ -30,13 +30,14 @@ These are comparisons to ecosystems, not claims that a compiler alone supplies t
 - **Depends on:** Phases 5 and 8. Use #67's dev build if verified; keep release behavior unchanged.
 
 ### 14. Reusable libraries and safe native integration
-- **Status:** [Native static library candidate and checks](decisions/phase-14.md) under [#87](https://github.com/skylarryan212-maker/Thorn/issues/87). [Build both independent consumers](../examples/telemetry).
+- **Status:** [Native static library reviewed](decisions/phase-14.md#independent-review) and merged in [#89](https://github.com/skylarryan212-maker/Thorn/pull/89). [Build both independent consumers](../examples/telemetry).
 - **Unlock:** Library authors can expose clear typed APIs and reuse native libraries without every application maintaining a custom bridge. Document package-facing types, errors, and change rules. Start with a narrow C-compatible ABI in both directions: owned/borrowed buffers, opaque handles and explicit release rules. Add a language feature only if concrete libraries expose a real gap.
 - **Flagship:** A Thorn telemetry library called from a C or C++ host that in turn uses a native decoder through Thorn's checked wrapper.
 - **Done when:** Two unrelated consumers compile from the generated header or published API. Test invalid input, foreign-call failure, and repeated create/use/free on the support matrix. No C++ ABI compatibility, arbitrary callbacks, or general memory-safety guarantee across foreign code.
 - **Depends on:** Phase 5 C bridge and the repeatable toolchain from 13.
 
 ### 15. Share and maintain dependencies between projects
+- **Status:** [Signed release workspace candidate](decisions/phase-15.md) under [#90](https://github.com/skylarryan212-maker/Thorn/issues/90). [Replay the two-repository workflow](../examples/workspaces). [Independent review](decisions/phase-15.md#independent-review) complete; verify CI on the corrected head.
 - **Unlock:** Developers can publish, discover, pin, update and roll back libraries without hand-copying archives. Extend Phase 8's hash-pinned sources into multi-package workspaces, version resolution, a deterministic offline path and publisher provenance. Start with a small release-backed index; don't launch a public registry before there is a maintainer and abuse policy.
 - **Flagship:** Two independent repos publish and consume versioned releases of the Phase 14 library.
 - **Done when:** Clean online and offline builds agree; conflict, tampered archive and unavailable publisher tests fail clearly; upgrade and rollback preserve the old lock; no arbitrary dependency build scripts run by default. Provenance verifies origin, not code safety ([npm's distinction](https://docs.npmjs.com/generating-provenance-statements/)).
@@ -102,4 +103,4 @@ These are comparisons to ecosystems, not claims that a compiler alone supplies t
 - **Separate the claims:** Correctness and compatibility are prerequisites. Report run time, memory, build time or AI tokens only for the actual measured workload, with matched controls. Favor measurable user benefits over feature counts. Avoid changing syntax just to shrink a code sample.
 - **Parallel work:** Phase 6 and performance can continue independently of Phase 13. After 14, 15/16 groundwork can overlap; 18 and 19 can proceed once their respective dependencies exist. 21 and 22 share interfaces but don't depend on each other's hardware. Preserve the roadmap's milestones as capability labels, not rigid start dates.
 - **Use the catalogue:** #57/#58 and catalogue IDs 1–3, 5–6, 9, 38–39 feed Phase 19; IDs 4, 17, 41–43 feed 19/20 only when evidence supports them; IDs 11–19, 44–45, 48–50 and 59 feed 23 with narrow scopes; IDs 21–36, 51–53 and 61 stay mostly under continuous performance (#38), with practical 20/21 deliverables. Reproducibility (#62 in the catalogue) spans 13, 15 and 24. General proof, automatic algorithm search/offload, new backends, and full compiler replacement stay research, not mandatory.
-- **Next:** Get an independent tester through the Phase 13 release trial and verify the Phase 14 library on the native matrix. In parallel, keep the Phase 6 methodology independent and finish the Phase 7 review before extending its service. Claim and scope implementation separately; listing a phase does not assign it.
+- **Next:** Get an independent tester through the Phase 13 release trial and verify the corrected Phase 15 head on the native matrix. The signed HTTPS replay currently targets Linux only. In parallel, keep the Phase 6 methodology independent and finish the Phase 7 review before extending its service. Claim and scope implementation separately; listing a phase does not assign it.
