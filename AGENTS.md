@@ -405,7 +405,7 @@ See [projects](docs/projects.md), [decisions](docs/decisions/phase-5.md), and th
 
 ### Phase 7 and later: capability milestones
 
-See the [future roadmap](docs/roadmap.md) for the proposed sequence and the [62-idea placement index](docs/idea-catalogue.md) for issue ownership. Each phase unlocks something people can build, shows it in a flagship, and states how to verify it. The later order is revisable. Phase 7 proceeds independently of the Phase 6 study.
+See the [capability roadmap](docs/roadmap.md) for Phases 7–24 and the [62-idea placement index](docs/idea-catalogue.md) for issue ownership. [Phases 13–24](docs/roadmap-13-24.md) are planned and unassigned. Each phase unlocks something people can build, shows it in a flagship, and states how to verify it. The later order is revisable. Phase 6 and ongoing performance work remain separate; don't treat this plan as an assignment or an implementation receipt.
 
 | Phase | Capability |
 | --- | --- |
