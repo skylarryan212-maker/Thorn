@@ -84,7 +84,7 @@ in the default compiler; it does not extend the experimental bootstrap CLI.
 
 ## Phases 13–24: From working examples to supported software
 
-The [detailed plan](roadmap-13-24.md) compares Thorn with established language ecosystems. Each planned phase has a new user-facing capability, end-to-end flagship, testable exit criteria and dependencies. These milestones are unassigned; Phase 6 and ongoing compiler performance work remain separate.
+The [detailed plan](roadmap-13-24.md) compares Thorn with established language ecosystems. Each planned phase has a new user-facing capability, end-to-end flagship, testable exit criteria and dependencies. Phase 13 has a [candidate](decisions/phase-13.md) under [#85](https://github.com/skylarryan212-maker/Thorn/issues/85); it still needs an outside trial. Phase 6 and ongoing compiler performance work remain separate.
 
 | Phase | Planned capability |
 | --- | --- |

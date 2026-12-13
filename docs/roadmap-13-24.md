@@ -1,5 +1,5 @@
 # Thorn roadmap proposal: Phases 13–24
-December 13, 2026 · Planned milestones; no implementation started or assigned
+December 13, 2026 · Phase 13 candidate in progress; 14–24 planned
 
 ## What the next twelve phases are for
 
@@ -23,6 +23,7 @@ These are comparisons to ecosystems, not claims that a compiler alone supplies t
 ## Proposed phases
 
 ### 13. Install, build, and debug Thorn on a clean machine
+- **Status:** [Candidate and limits](decisions/phase-13.md), [test instructions](../preview/README.md). Track the outside installation trial in [#85](https://github.com/skylarryan212-maker/Thorn/issues/85).
 - **Unlock:** A first-time developer can install a versioned preview on Windows, macOS or Linux, open a project, run a test, and debug it. Ship verified artifacts, a toolchain check, a starter template and Thorn-source stepping for the supported development profile. Use existing debug adapters where practical ([DAP](https://microsoft.github.io/debug-adapter-protocol/overview)); don't promise useful stepping in optimized builds yet.
 - **Flagship:** A working telemetry CLI release that someone outside the compiler team installs, builds, debugs and updates from public instructions.
 - **Done when:** Clean-machine runs on all stated OS/architecture pairs demonstrate install, workspace-local version pin, diagnose a missing native tool, run, breakpoint/stack trace, upgrade and rollback. Document native jobs separately from cross-builds. No language-stability promise yet.
@@ -100,4 +101,4 @@ These are comparisons to ecosystems, not claims that a compiler alone supplies t
 - **Separate the claims:** Correctness and compatibility are prerequisites. Report run time, memory, build time or AI tokens only for the actual measured workload, with matched controls. Favor measurable user benefits over feature counts. Avoid changing syntax just to shrink a code sample.
 - **Parallel work:** Phase 6 and performance can continue independently of Phase 13. After 14, 15/16 groundwork can overlap; 18 and 19 can proceed once their respective dependencies exist. 21 and 22 share interfaces but don't depend on each other's hardware. Preserve the roadmap's milestones as capability labels, not rigid start dates.
 - **Use the catalogue:** #57/#58 and catalogue IDs 1–3, 5–6, 9, 38–39 feed Phase 19; IDs 4, 17, 41–43 feed 19/20 only when evidence supports them; IDs 11–19, 44–45, 48–50 and 59 feed 23 with narrow scopes; IDs 21–36, 51–53 and 61 stay mostly under continuous performance (#38), with practical 20/21 deliverables. Reproducibility (#62 in the catalogue) spans 13, 15 and 24. General proof, automatic algorithm search/offload, new backends, and full compiler replacement stay research, not mandatory.
-- **Start next:** Scope 13 as a preview release a contributor can clean-install and debug. In parallel, keep the Phase 6 methodology independent and finish the Phase 7 review before extending its service. Claim and scope implementation separately; listing a phase does not assign it.
+- **Next:** Verify the Phase 13 candidate on each platform and get an independent tester through the release trial. In parallel, keep the Phase 6 methodology independent and finish the Phase 7 review before extending its service. Claim and scope implementation separately; listing a phase does not assign it.

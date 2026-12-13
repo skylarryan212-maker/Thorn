@@ -23,6 +23,10 @@ subdirectory, `thorn run -- path` still resolves the argument in the project roo
 `thorn run file.th` remains a standalone file command; it does *not* load a
 project. File commands default to v0 unless passed `--v1`. `emit-c` is a file command.
 
+## Native tools and source debugging
+
+Use `thorn doctor` to compile, link and run a fixed probe without building your project. In `examples/laps`, run `thorn debug --break src/timing.th:5 -- fixtures/laps.csv`. Enter `where`, `step` and `continue` at the prompts. This opt-in debugger supports single-threaded project applications without a user native bridge, stdin or `no_alloc`. It does not overwrite a release build. See [the preview walkthrough](../preview/README.md) and [full limits](decisions/phase-13.md).
+
 ## Runnable examples
 
 Run these from the checkout after installing the tool:

@@ -409,18 +409,23 @@ impl Project {
         }
     }
 
-    /// Use the same checker, optimizer and C generator as native. File names in
-    /// distributed diagnostics are relative to this project, not its builder's home.
+    /// Keep the builder's home out of distributed diagnostics and debugger
+    /// traces. Only change paths on the already loaded in-memory snapshot.
+    fn relative_sources(&mut self, prefix: &Path) {
+        for file in Arc::make_mut(&mut self.files).modules.values_mut() {
+            if let Ok(relative) = file.path.strip_prefix(&self.root) {
+                file.path = prefix.join(relative);
+            }
+        }
+    }
+
+    /// Use the same checker, optimizer and C generator as native.
     pub fn build_web(mut self) -> Result<(), String> {
         use thorn::tir::{visit_block, Builtin, Node, TExprKind};
         if self.library || self.manifest.native {
             return Err("--web requires an application without a native bridge".into());
         }
-        for file in Arc::make_mut(&mut self.files).modules.values_mut() {
-            if let Ok(relative) = file.path.strip_prefix(&self.root) {
-                file.path = relative.to_owned();
-            }
-        }
+        self.relative_sources(Path::new(""));
         let mut src = self.main();
         let program = thorn::check_source(&mut src, Options { v1: true })?;
         if src
@@ -489,11 +494,33 @@ impl Project {
         Ok(())
     }
 
+    pub fn debug(mut self, location: &str, args: &[String]) -> Result<ExitCode, String> {
+        if self.library || self.manifest.native {
+            return Err("thorn debug requires an application without a native bridge".into());
+        }
+        let display_root = Path::new(".");
+        self.relative_sources(display_root);
+        let mut src = self.main();
+        let program = thorn::check_source(&mut src, Options { v1: true })?;
+        let code = thorn::codegen::generate_debug(program, &src, display_root, location)?;
+        let host = src
+            .imports
+            .iter()
+            .any(|(_, m)| m == "std._host")
+            .then_some(include_str!("../runtime/host.c"));
+        let exe =
+            thorn::driver::build_debug(&code, &CCompiler::find()?, &self.files.header(), host)?;
+        self.execute(exe, args)
+    }
+
     pub fn run(&self, args: &[String]) -> Result<ExitCode, String> {
         if self.library {
             return Err("a library has no executable; run thorn test".into());
         }
         let exe = self.compile(self.main(), &CCompiler::find()?)?;
+        self.execute(exe, args)
+    }
+    fn execute(&self, exe: BuildArtifact, args: &[String]) -> Result<ExitCode, String> {
         let status = Command::new(&exe)
             .current_dir(&self.root)
             .args(args)

@@ -20,6 +20,7 @@ This is the handoff file for anyone who works on Thorn, AI agent or person. It c
 | 10. Accelerated compute | [Heat grid](examples/heat_grid) | [Implemented, measured on Windows and independently reviewed](docs/decisions/phase-10.md#independent-review) |
 | 11. Self-hosting | [Standalone compiler](bootstrap) | [Experimental: Linux x86-64 with GCC](docs/decisions/phase-11.md) |
 | 12. Constrained and freestanding targets | [RV64IM sensor filter](examples/sensor) | [Emulated without OS or heap; independently reviewed](docs/decisions/phase-12.md#independent-review) |
+| 13. Preview toolchain | [Install, pin and debug Laps](preview/README.md) | [Independently reviewed candidate](docs/decisions/phase-13.md#independent-review); keep [#85](https://github.com/skylarryan212-maker/Thorn/issues/85) open through the outside trial |
 
 **Phase status:** [Phase 5](#phase-5-usable-for-real-software) is complete. [Phase 6](#phase-6-ai-learnability-at-scale) is ready to start, but no study has been launched; coordinate the pilot in [#12](https://github.com/skylarryan212-maker/Thorn/issues/12). Phase 4 stays open as continuous work: [#38](https://github.com/skylarryan212-maker/Thorn/issues/38) tracks performance. [#39](https://github.com/skylarryan212-maker/Thorn/issues/39) added a configurable Unix build cache budget. Keep the independent Phase 4 architecture and optimization reviews separate ([#24](https://github.com/skylarryan212-maker/Thorn/issues/24), [#34](https://github.com/skylarryan212-maker/Thorn/issues/34)).
 
@@ -405,7 +406,7 @@ See [projects](docs/projects.md), [decisions](docs/decisions/phase-5.md), and th
 
 ### Phase 7 and later: capability milestones
 
-See the [capability roadmap](docs/roadmap.md) for Phases 7–24 and the [62-idea placement index](docs/idea-catalogue.md) for issue ownership. [Phases 13–24](docs/roadmap-13-24.md) are planned and unassigned. Each phase unlocks something people can build, shows it in a flagship, and states how to verify it. The later order is revisable. Phase 6 and ongoing performance work remain separate; don't treat this plan as an assignment or an implementation receipt.
+See the [capability roadmap](docs/roadmap.md) for Phases 7–24 and the [62-idea placement index](docs/idea-catalogue.md) for issue ownership. The [next roadmap](docs/roadmap-13-24.md) has a Phase 13 candidate under #85. Phases 14–24 remain planned. Each phase unlocks something people can build, shows it in a flagship, and states how to verify it. The later order is revisable. Phase 6 and ongoing performance work remain separate; don't treat this plan as an assignment or an implementation receipt.
 
 | Phase | Capability |
 | --- | --- |

@@ -32,6 +32,8 @@ usage:
                                           type-check only
   thorn emit-c [--v1] FILE.th [-o OUT]   write the generated C
   thorn emit-c --target rv64im FILE.th [-o OUT]  emit a checked freestanding step
+  thorn doctor                             compile, link and run a native toolchain probe
+  thorn debug --break src/file.th:LINE [-- ARGS...]  step through a v1 project
   thorn version
 
 --library also checks public functions with declared parameter types in the
@@ -220,9 +222,22 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     };
     match cmd.as_str() {
         "version" | "--version" | "-V" => {
-            println!("thorn {}", env!("CARGO_PKG_VERSION"));
+            println!(
+                "thorn {}",
+                option_env!("THORN_PREVIEW_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+            );
             Ok(ExitCode::SUCCESS)
         }
+        "doctor" if args.len() == 1 => {
+            doctor()?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "debug" => match &args[1..] {
+            [flag, loc, tail @ ..] if flag == "--break" && (tail.is_empty() || tail[0] == "--") => {
+                project::Project::here()?.debug(loc, tail.get(1..).unwrap_or_default())
+            }
+            _ => Err("usage: thorn debug --break src/file.th:LINE [-- ARGS...]".into()),
+        },
         "help" | "--help" | "-h" => {
             print!("{USAGE}");
             Ok(ExitCode::SUCCESS)
@@ -327,4 +342,66 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         other => Err(format!("error: unknown command `{other}`\n{USAGE}")),
     }
+}
+
+/// Compile and run a fixed probe, never code from the current project.
+/// Checking --version alone misses a compiler without headers or a linker.
+fn doctor() -> Result<(), String> {
+    const PROBE: &str = r#"
+#include <stdint.h>
+#include <stdio.h>
+static int ok;
+static void pop(int *v) { ok = *v; }
+int main(void) {
+  { int v __attribute__((cleanup(pop))) = 1; }
+  if (!ok || sizeof(int64_t) != 8) return 1;
+  puts("native-ok");
+  return 0;
+}
+"#;
+    let cc = CCompiler::find()?;
+    // A doctor result should be usable in a trial report. Local tool paths,
+    // wrapper arguments and raw compiler diagnostics are not part of the report.
+    let name = match cc.argv.as_slice() {
+        [name] if matches!(name.as_str(), "clang" | "gcc" | "cc") => name.as_str(),
+        [zig, sub] if zig == "zig" && sub == "cc" => "Zig",
+        [.., module, name, sub] if module == "-m" && name == "ziglang" && sub == "cc" => "Zig",
+        _ => "custom command (details omitted)",
+    };
+    println!("native compiler: {name}");
+    let result = thorn::driver::build_debug(PROBE, &cc, "", None)
+        .map_err(|e| {
+            if e.starts_with("cannot launch native compiler:") {
+                "cannot start the C compiler; check PATH and THORN_CC".to_owned()
+            } else {
+                "could not build the native probe".to_owned()
+            }
+        })
+        .and_then(|exe| {
+            Command::new(&exe)
+                .output()
+                .map_err(|e| format!("cannot run probe: {e}"))
+        })
+        .and_then(|o| {
+            if o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "native-ok" {
+                Ok(())
+            } else {
+                Err(format!(
+                    "unexpected result from native probe ({})",
+                    o.status
+                ))
+            }
+        });
+    result.map_err(|e| {
+        format!(
+            "native toolchain probe failed: {e}\n\
+             Check THORN_CC, C headers, linker and build directory; select GCC, Clang or python -m ziglang cc."
+        )
+    })?;
+    println!(
+        "OK: compile, link, execute ({} {})",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    Ok(())
 }
