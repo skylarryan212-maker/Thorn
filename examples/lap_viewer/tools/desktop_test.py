@@ -7,6 +7,8 @@ from pathlib import Path
 base = Path(__file__).resolve().parents[1]
 app = runpy.run_path(str((Path(sys.argv[1]) if len(sys.argv) > 1 else base) / "viewer.pyw"))
 root = app["tk"].Tk()
+if sys.platform == "win32":
+    root.withdraw()  # CI can construct and drive the controls off-screen.
 viewer = app["Viewer"](root)
 root.update()
 try:

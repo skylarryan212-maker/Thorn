@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:,">
+<title>Pitwall / Lap viewer</title>
+<link rel="stylesheet" href="viewer.css">
+<script type="module" src="viewer.mjs"></script>
+<main>
+  <header>
+    <h1>Pitwall <span>/ Lap viewer</span></h1>
+    <nav aria-label="Session">
+      <button id="sample">Load sample</button>
+      <button id="open" class="primary">Open CSV</button>
+      <input id="file" type="file" accept=".csv,text/csv" hidden>
+    </nav>
+  </header>
+  <p id="error" role="alert"></p>
+  <p id="progress" role="status">Opening sample…</p>
+  <section id="session" hidden>
+    <div class="hero">
+      <div>
+        <p class="label">Fastest lap</p>
+        <strong id="time"></strong> <b id="leader"></b>
+      </div>
+      <div class="stats">
+        <p><span class="label">Cars</span><b id="count"></b></p>
+        <p><span class="label">Laps</span><b id="total"></b></p>
+      </div>
+    </div>
+    <div class="columns">
+      <article>
+        <h2>Standings</h2>
+        <div class="scroll">
+          <table aria-label="Standings">
+            <thead><tr><th>Pos</th><th>Car</th><th>Best</th><th>Mean</th><th>Gap</th></tr></thead>
+            <tbody id="standings"></tbody>
+          </table>
+        </div>
+      </article>
+      <article>
+        <h2>Laps <span id="detail"></span></h2>
+        <div class="scroll">
+          <table aria-label="Selected car’s laps">
+            <thead><tr><th>Lap</th><th>Time</th><th>To best</th></tr></thead>
+            <tbody id="laps"></tbody>
+          </table>
+        </div>
+      </article>
+    </div>
+    <footer><b id="filename"></b> · Select a car to inspect its laps.</footer>
+  </section>
+  <details>
+    <summary>How do I import a session?</summary>
+    <p>Open a UTF-8 CSV with header <code>car,lap,ms</code>. Enter positive whole lap numbers
+      in order per car and times in milliseconds, e.g. <code>Vega,3,71425</code>.
+      Up to 1 MiB, 256 cars and 10,000 laps. Your file stays in this browser.</p>
+    <a href="sample.csv" download>Download sample CSV</a>
+  </details>
+  <noscript>JavaScript and WebAssembly are required for this viewer.</noscript>
+</main>
+</html>
