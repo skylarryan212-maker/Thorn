@@ -384,12 +384,12 @@ bindings(file:str,origin:N):str=
   head=split[0].split("(")
   if head.len!=2||!validpackage(head[0]):bad(origin,"invalid native function name")
   result=split[1].trim
-  if !(result in ["int","float","bool","str!str","[f32]!str"]):bad(origin,"unsupported C binding type "+result)
+  if !(result in ["int","float","bool","str!str","[f32]!str","[u8]!str"]):bad(origin,"unsupported C binding type "+result)
   params:[str]=[]
   if head[1].trim!="":
    for rawtype in head[1].split(","):
     param=rawtype.trim
-    if !(param in ["int","float","bool","str","[f32]"]):bad(origin,"unsupported C binding type "+param)
+    if !(param in ["int","float","bool","str","[f32]","[u8]"]):bad(origin,"unsupported C binding type "+param)
     if params.len>=32:bad(origin,"C binding takes at most 32 arguments")
     params.push("p"+str(params.len)+":"+param)
   rows.push(head[0]+"("+params.join(",")+"):"+result+"=panic("+chr(34)+"external call"+chr(34)+")")
@@ -3330,8 +3330,10 @@ abitype(ty:str):str=
  if ty=="f":return "double"
  if ty=="b":return "bool"
  if ty=="s":return "ThornView"
+ if ty=="Lu":return "ThornU8View"
  if ty=="Lr":return "ThornF32View"
  if ty==resulttype("s","s"):return "ThornResult"
+ if ty==resulttype("s","Lu"):return "ThornU8Result"
  if ty==resulttype("s","Lr"):return "ThornF32Result"
  panic("unexpected C binding type")
  ""
@@ -3348,9 +3350,10 @@ externalbody(fn:N,s:Scope,&out:[str])=
   var="x"+str(j)
   ty=s.types[j]
   kinds.push(abitype(ty))
-  if ty=="Lr":
+  if ty=="Lr"||ty=="Lu":
    x="buffer"+str(j)
-   out.push("ThornF32View "+x+"=b_native_input("+var+");")
+   feed=ty=="Lu"?"b_bytes_input":"b_native_input"
+   out.push(abitype(ty)+" "+x+"="+feed+"("+var+");")
    vals.push(x)
    free.push("if("+x+".data)rt_free((void*)"+x+".data);")
   elif ty=="s":vals.push("(ThornView){{str_ptr("+var+".s),(size_t)str_bytes("+var+".s)}}")
@@ -3358,7 +3361,7 @@ externalbody(fn:N,s:Scope,&out:[str])=
  if kinds.len==0:kinds.push("void")
  out.push("extern "+abitype(s.ret)+" "+name+"("+kinds.join(",")+");")
  builder=s.ret=="f"?"b_f":"b_i"
- if s.ret.starts("E"):builder=oktype(s.ret)=="s"?"b_native_text":"b_native_output"
+ if s.ret.starts("E"):builder=oktype(s.ret)=="s"?"b_native_text":oktype(s.ret)=="Lu"?"b_bytes_output":"b_native_output"
  out.push("rt_flush();")
  out.push("B converted="+builder+"("+name+"("+vals.join(",")+"));")
  for stmt in free:out.push(stmt)

@@ -1,0 +1,52 @@
+# A line is not necessarily a record. Preserve CR and LF inside quotes.
+use std.stream
+use std.unicode as u
+
+row(file:stream.Stream,limit:int):[str]!str=
+ if limit<1||limit>65536:return Err("CSV record limit must be 1..65536 bytes")
+ fields:[str]=[]
+ field=""
+ # 0=start, 1=unquoted, 2=quoted, 3=closing quote, 4=CR
+ state=0
+ left=limit
+ while left>0:
+  part=stream.line(file,left)?
+  if part=="":
+   if state==2:return Err("truncated quoted CSV field")
+   return fields
+  left-=u.bytes(part)
+  for c in part:
+   if state==2:
+    if c=="\"":state=3
+    else:field+=c
+   elif state==4&&c!="\n":return Err("bare CR in CSV")
+   elif c=="\n":
+    fields.push(field)
+    return fields
+   elif c=="\r":state=4
+   elif c==",":
+    if fields.len>=1023:return Err("too many CSV fields")
+    fields.push(field)
+    field=""
+    state=0
+   elif c=="\""&&state==3:
+    field+="\""
+    state=2
+   elif c=="\""&&state==0:state=2
+   elif c=="\""||state==3:return Err("unexpected CSV quote or text after quote")
+   else:
+    state=1
+    field+=c
+ Err("CSV record limit exceeded")
+
+write_row(file:stream.Stream,fields:[str]):()!str=
+ if fields.len<1||fields.len>1024:return Err("expected 1..1024 CSV fields")
+ encoded:[str]=[]
+ size=1
+ for field in fields:
+  if field.len>65536:return Err("CSV record too large")
+  item="\""+field.replace("\"","\"\"")+"\""
+  size+=u.bytes(item)+1
+  if size>65536:return Err("CSV record too large")
+  encoded.push(item)
+ stream.put(file,encoded.join(",")+"\r\n")?

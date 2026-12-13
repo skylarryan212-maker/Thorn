@@ -4,6 +4,36 @@
 
 pub const LIST_STRUCT: &str = "struct $L_ { int64_t rc, len, cap; $E data[]; };\n";
 
+/// Four independent comparisons avoid a serial chain of loads through a
+/// winning index. Called only with 0 <= lo <= hi <= len(a). The nonempty
+/// case proves lo+1 is representable; each group checks the remaining count.
+/// Each element is read in bounds, with exactly hi-lo-1 integer comparisons.
+pub const INT_EXTREME: &str = r#"
+static int64_t $NAME($L a, int64_t lo, int64_t hi, int line) {
+    if (lo == hi) rt_panic(line, "$MODE of an empty list");
+    int64_t x = a->data[lo];
+    int64_t i = lo + 1;
+    if (hi - i >= 3) {
+        int64_t y = a->data[i++];
+        int64_t z = a->data[i++];
+        int64_t w = a->data[i++];
+        for (; hi - i >= 4; i += 4) {
+            if (a->data[i] $OP x) x = a->data[i];
+            if (a->data[i+1] $OP y) y = a->data[i+1];
+            if (a->data[i+2] $OP z) z = a->data[i+2];
+            if (a->data[i+3] $OP w) w = a->data[i+3];
+        }
+        if (y $OP x) x = y;
+        if (z $OP x) x = z;
+        if (w $OP x) x = w;
+    }
+    for (; i < hi; i++) {
+        if (a->data[i] $OP x) x = a->data[i];
+    }
+    return x;
+}
+"#;
+
 pub const LIST_PROTOS: &str = "\
 static $L alloc_$K(int64_t cap);
 static inline $L retain_$K($L l);

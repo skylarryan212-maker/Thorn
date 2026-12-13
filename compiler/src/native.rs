@@ -12,9 +12,11 @@ pub enum Abi {
     Bool,
     Text,
     F32View,
+    U8View,
     /// The C producer owns the storage until Thorn copies and releases it.
     TextResult,
     F32Result,
+    U8Result,
 }
 
 impl Abi {
@@ -25,10 +27,15 @@ impl Abi {
             Self::Bool => Ty::BOOL,
             Self::Text => Ty::STR,
             Self::TextResult => types.result(Ty::STR, Ty::STR),
-            Self::F32View | Self::F32Result => {
-                let element = types.mk(TyKind::Num(Num::F32));
+            Self::F32View | Self::F32Result | Self::U8View | Self::U8Result => {
+                let kind = if matches!(self, Self::F32View | Self::F32Result) {
+                    Num::F32
+                } else {
+                    Num::U8
+                };
+                let element = types.mk(TyKind::Num(kind));
                 let buffer = types.list(element);
-                if self == Self::F32View {
+                if matches!(self, Self::F32View | Self::U8View) {
                     buffer
                 } else {
                     types.result(buffer, Ty::STR)
@@ -41,7 +48,8 @@ impl Abi {
             ("int",_)=>Ok(Self::Int),("float",_)=>Ok(Self::Float),("bool",_)=>Ok(Self::Bool),
             ("str",false)=>Ok(Self::Text),("str!str",true)=>Ok(Self::TextResult),
             ("[f32]",false)=>Ok(Self::F32View),("[f32]!str",true)=>Ok(Self::F32Result),
-            _=>Err(format!("unsupported C binding type {t:?}; use int, float, bool, str or [f32] input, str!str or [f32]!str result")),
+            ("[u8]",false)=>Ok(Self::U8View),("[u8]!str",true)=>Ok(Self::U8Result),
+            _=>Err(format!("unsupported C binding type {t:?}; use int, float, bool, str, [u8] or [f32] input, str!str, [u8]!str or [f32]!str result")),
         }
     }
     fn c(self) -> &'static str {
@@ -53,6 +61,8 @@ impl Abi {
             Self::TextResult => "ThornResult",
             Self::F32View => "ThornF32View",
             Self::F32Result => "ThornF32Result",
+            Self::U8View => "ThornU8View",
+            Self::U8Result => "ThornU8Result",
         }
     }
 }

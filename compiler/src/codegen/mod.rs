@@ -4378,6 +4378,78 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         name
     }
 
+    /// A destructured, immediately consumed zip of two ordinary local integer lists does not
+    /// need its pair vector. Retain the two snapshots in the statement frame, just as a list
+    /// loop retains its sequence. No managed tuple members, effectful operands or new binders.
+    fn direct_integer_zip(
+        &mut self,
+        fx: &mut Fx<'a>,
+        vars: &ForVars,
+        list: &'a TExpr,
+        body: &'a TBlock,
+    ) -> bool {
+        let TExprKind::Builtin(Builtin::Zip, args) = &list.kind else {
+            return false;
+        };
+        let ForVars::Tuple(ids) = vars else {
+            return false;
+        };
+        let ([left, right], [x, y]) = (args.as_slice(), ids.as_slice()) else {
+            return false;
+        };
+        // An additional owner is observable at a no_alloc boundary. Also leave in-place
+        // functions and private list layouts on their ordinary path.
+        if self.has_no_alloc || !fx.inout.is_empty() {
+            return false;
+        }
+        let ordinary = |e: &TExpr| {
+            let TExprKind::Local(l) = e.kind else {
+                return None;
+            };
+            let TyKind::List(elem) = self.kind(e.ty) else {
+                return None;
+            };
+            (matches!(self.kind(elem), TyKind::Int)
+                && !fx.narrow.contains(&l)
+                && !fx.stacks.contains(&l)
+                && !fx.packed_heaps.contains(&l)
+                && !fx.int_indices.contains(&l))
+            .then_some(l)
+        };
+        let (Some(a), Some(b)) = (ordinary(left), ordinary(right)) else {
+            return false;
+        };
+        // A short zip of a long array is a particularly bad place to cause a full
+        // copy-on-write. This is a cost filter; the retained snapshots protect correctness.
+        let mut writes = false;
+        visit_block(body, &mut |node| {
+            if let Node::Place(p) = node {
+                writes |= matches!(p.root(), Root::Local(id) if id == a || id == b);
+            }
+        });
+        if writes {
+            return false;
+        }
+        let l = self.owned_tmp(fx, left);
+        let r = self.owned_tmp(fx, right);
+        let lk = self.key(left.ty);
+        let rk = self.key(right.ty);
+        let n = fx.tmp_plain("int64_t".into());
+        let i = fx.tmp_plain("int64_t".into());
+        fx.line("/* direct integer zip */");
+        fx.line(&format!(
+            "{n} = len_{lk}({l}) < len_{rk}({r}) ? len_{lk}({l}) : len_{rk}({r});"
+        ));
+        // As with the ordinary list loop, lengths are nonnegative and fit int64_t.
+        // Each read is strictly below both snapshots' fixed lengths, even on early exit.
+        fx.line(&format!("for ({i} = 0; {i} < {n}; {i}++) {{"));
+        fx.indent += 1;
+        self.assign_local(fx, *x, &format!("{l}->data[{i}]"), Ty::INT);
+        self.assign_local(fx, *y, &format!("{r}->data[{i}]"), Ty::INT);
+        self.loop_body(fx, body);
+        true
+    }
+
     fn for_stmt_stock(&mut self, fx: &mut Fx<'a>, header: &'a TFor, body: &'a TBlock) {
         let lname = |fx: &Fx<'a>, l: LocalId| fx.lv(l);
         match header {
@@ -4585,9 +4657,19 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             TFor::List {
                 vars: ForVars::One(var),
                 list,
-            } if string_pieces(list).is_some() => {
-                // `for l in s.lines`: walk the pieces without building the list. Each piece is a
-                // new reference that moves into the loop variable.
+            }
+            | TFor::Enumerate {
+                vars: ForVars::One(var),
+                list,
+                ..
+            } if string_pieces(list).is_some_and(|(_, s, _)| {
+                // Keep fixed literal tables on the existing enumeration path.
+                matches!(header, TFor::List { .. }) || !matches!(s.kind, TExprKind::Str(_))
+            }) =>
+            {
+                // Walk the same pieces the list builder would push. Keep the
+                // input and separator alive even if a binder or body replaces
+                // either variable. This does not opt into block-wise stdin.
                 let (kind, s, sep) = string_pieces(list).unwrap();
                 let Seq::Pieces { kind, src, sep } =
                     self.open_pieces(fx, kind, s, sep, self.line(list.span))
@@ -4598,11 +4680,23 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                 let piece = fx.tmp_plain(self.cty(Ty::STR));
                 let sep = sep.map_or(String::new(), |s| format!("{s}, "));
                 fx.line(&format!("{pos} = 0;"));
+                let ordinal = if let TFor::Enumerate { index, .. } = header {
+                    let i = fx.tmp_plain("int64_t".into());
+                    fx.line(&format!("/* numbered text pieces */ {i} = 0;"));
+                    Some((lname(fx, *index), i))
+                } else {
+                    None
+                };
                 fx.line("for (;;) {");
                 fx.indent += 1;
                 fx.line(&format!(
                     "if (!str_next_{kind}({src}, {sep}&{pos}, &{piece})) break;"
                 ));
+                if let Some((binder, i)) = ordinal {
+                    // Only publish a successful step. The next index cannot
+                    // depend on assignment to the binder or on a continue.
+                    fx.line(&format!("{binder} = {i}; {i} = rt_len_add({i}, 1);"));
+                }
                 let v = lname(fx, *var);
                 fx.line(&format!("release_str({v}); {v} = {piece};"));
                 self.loop_body(fx, body);
@@ -4688,6 +4782,9 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                 self.loop_body(fx, body);
             }
             TFor::List { vars, list } => {
+                if self.direct_integer_zip(fx, vars, list, body) {
+                    return;
+                }
                 let src = self.owned_tmp(fx, list);
                 let k = self.key(list.ty);
                 let TyKind::List(elem) = self.kind(list.ty) else {
@@ -7256,28 +7353,33 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
 
     /// No host pointer escapes the native call. Even the empty, malformed
     /// and error paths honor the producer's release callback.
-    fn copy_f32_result(&mut self, fx: &mut Fx<'a>, ty: Ty, call: &str) -> Val {
+    fn copy_buffer_result(&mut self, fx: &mut Fx<'a>, ty: Ty, call: &str, bytes: bool) -> Val {
         let TyKind::Result(list, _) = self.kind(ty) else {
             unreachable!()
         };
         let key = self.key(list);
-        let r = fx.tmp_plain("ThornF32Result".into());
+        let (abi, element, name) = if bytes {
+            ("ThornU8Result", "uint8_t", "u8")
+        } else {
+            ("ThornF32Result", "float", "f32")
+        };
+        let r = fx.tmp_plain(abi.into());
         let out = fx.tmp(self.cty(ty), ty, true);
         fx.line(&format!("{r} = {call};"));
         fx.line(&format!(
             r#"{{
             size_t n = {r}.values.len;
             {out}.ok = {r}.ok && (!n || {r}.values.data)
-                && n <= INT64_MAX && n <= (SIZE_MAX - sizeof *{out}.u.v) / sizeof(float)
-                && n <= (PTRDIFF_MAX - sizeof *{out}.u.v) / sizeof(float);
+                && n <= INT64_MAX && n <= (SIZE_MAX - sizeof *{out}.u.v) / sizeof({element})
+                && n <= (PTRDIFF_MAX - sizeof *{out}.u.v) / sizeof({element});
             if ({out}.ok) {{
                 {out}.u.v = n ? alloc_{key}((int64_t)n) : NULL;
                 if (n) {{
-                    memcpy({out}.u.v->data, {r}.values.data, n * sizeof(float));
+                    memcpy({out}.u.v->data, {r}.values.data, n * sizeof({element}));
                     {out}.u.v->len = (int64_t)n;
                 }}
             }} else if ({r}.ok) {{
-                const char *bad = "invalid f32 buffer returned by native function";
+                const char *bad = "invalid {name} buffer returned by native function";
                 {out}.u.e = str_new(bad, (int64_t)strlen(bad));
             }} else {{
                 ThornResult error = {{false, {r}.error.data, {r}.error.len, NULL}};
@@ -7290,6 +7392,47 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             c: out,
             owned: true,
         }
+    }
+
+    /// An integer extremum depends only on the value, never on the winning index.
+    /// Take an ordinary snapshot for a slice while computing its bounds. Finish
+    /// the read and drop that snapshot before a later operand can mutate the list.
+    fn int_extreme(
+        &mut self,
+        fx: &mut Fx<'a>,
+        item: &'a TExpr,
+        want_max: bool,
+        line: usize,
+    ) -> Val {
+        let (op, mode) = if want_max { (">", "max") } else { ("<", "min") };
+        let key = self.key(item.ty);
+        let helper = format!("int_{mode}_{key}");
+        if self.lazy_done.insert(helper.clone()) {
+            self.helpers += &fill(
+                templates::INT_EXTREME,
+                &[
+                    ("$L", &self.cty(item.ty)),
+                    ("$NAME", &helper),
+                    ("$MODE", mode),
+                    ("$OP", op),
+                ],
+            );
+        }
+        let result = fx.tmp_plain("int64_t".into());
+        fx.frames.push(vec![]);
+        let (list, lo, hi) =
+            if let Some(Seq::Slice { list, lo, hi }) = self.slice_in_place(fx, item) {
+                (list, lo, hi)
+            } else {
+                // In particular, keep sorted-prefix lowering and materialization.
+                let value = self.expr(fx, item);
+                let list = self.stable(fx, value, item.ty).c;
+                let end = format!("len_{key}({list})");
+                (list, "0".to_string(), end)
+            };
+        fx.line(&format!("{result} = {helper}({list}, {lo}, {hi}, {line});"));
+        self.pop_frame(fx);
+        Val::b(result)
     }
 
     fn builtin(
@@ -7429,6 +7572,13 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                 }
             }
         }
+        if let (B::MinOf | B::MaxOf, [item]) = (b, args) {
+            if matches!(self.kind(ty), TyKind::Int)
+                && matches!(self.kind(item.ty), TyKind::List(t) if matches!(self.kind(t), TyKind::Int))
+            {
+                return self.int_extreme(fx, item, b == B::MaxOf, line);
+            }
+        }
         let fused = match args.first() {
             Some(first) => self.seq_arg(fx, b, first, line),
             None => None,
@@ -7483,8 +7633,9 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                         Abi::Text => {
                             format!("(ThornView){{str_ptr({arg}), (size_t)str_bytes({arg})}}")
                         }
-                        Abi::F32View => {
-                            format!("(ThornF32View){{({arg}) ? ({arg})->data : NULL, ({arg}) ? (size_t)({arg})->len : 0}}")
+                        Abi::F32View | Abi::U8View => {
+                            let view = if *abi == Abi::U8View {"ThornU8View"} else {"ThornF32View"};
+                            format!("({view}){{({arg}) ? ({arg})->data : NULL, ({arg}) ? (size_t)({arg})->len : 0}}")
                         }
                         _ => arg.clone(),
                     })
@@ -7495,8 +7646,8 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                     fx.line("rt_flush();");
                 }
                 let call = format!("{}({params})", binding.symbol);
-                if binding.output == Abi::F32Result {
-                    self.copy_f32_result(fx, ty, &call)
+                if matches!(binding.output, Abi::F32Result | Abi::U8Result) {
+                    self.copy_buffer_result(fx, ty, &call, binding.output == Abi::U8Result)
                 } else if binding.output == Abi::TextResult {
                     let r = fx.tmp_plain("ThornResult".to_string());
                     let v = fx.tmp_plain("Str".to_string());

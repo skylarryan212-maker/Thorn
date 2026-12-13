@@ -1,0 +1,65 @@
+# Run in the verification tool's new, empty scratch directory.
+use std.stream as io
+use std.csv
+use std.json
+use std.jsonl
+
+reject(result)=
+ match result:
+  Ok(_):panic("expected an error")
+  Err(msg):
+   if !msg:panic("expected explanation")
+
+allbytes=range(256).map{u8(_)}
+f=io.create("raw.bin")?
+io.write_bytes(f,[])?
+io.write_bytes(f,allbytes)?
+reject(io.bytes(f,1))
+io.close(f)?
+reject(io.create("raw.bin"))
+g=io.open("raw.bin")?
+reject(io.close(f))
+reject(io.bytes(g,0))
+reject(io.bytes(g,65537))
+if io.bytes(g,7)?+io.bytes(g,249)?!=allbytes||io.bytes(g,1)?.len!=0:panic("wrong bytes")
+reject(io.write_bytes(g,allbytes))
+io.close(g)?
+a=io.create("scalars")?
+v="é🍋a\0雪ê é"
+io.put(a,v)?
+io.close(a)?
+for size in range(1,16):
+ b=io.open("scalars")?
+ actual=""
+ while true:
+  piece=io.text(b,size)?
+  if !piece:break
+  actual+=piece
+ if actual!=v:panic("split scalar")
+ io.close(b)?
+c=io.create("bad")?
+bad:[u8]=[240,159,141]
+io.write_bytes(c,bad)?
+io.close(c)?
+d=io.open("bad")?
+reject(io.text(d,1))
+io.close(d)?
+o=io.create("roundtrip")?
+fields=["","à","\",","line1\r\nline2","\0","X"]
+csv.write_row(o,fields)?
+csv.write_row(o,[""])?
+jsonl.write_value(o,json.parse("null")?)?
+jsonl.write_value(o,json.parse("\"\\ud83c\\udfc1\"")?)?
+reject(jsonl.write_value(o,json.Value("array","[1,]")))
+reject(jsonl.write_value(o,json.Value("array","[\n1]")))
+reject(csv.write_row(o,[]))
+reject(csv.write_row(o,["too long"*10000]))
+io.close(o)?
+p=io.open("roundtrip")?
+if csv.row(p,128)?!=fields||csv.row(p,4)?!=[""]:panic("CSV")
+found,obj=jsonl.next(p,256)?
+if !found||obj.kind!="null":panic("null")
+found,obj=jsonl.next(p,256)?
+if !found||json.text(obj)?!="🏁":panic("surrogate pair")
+if (jsonl.next(p,256)?)[0]:panic("EOF")
+io.close(p)?

@@ -1,0 +1,93 @@
+# Synchronous owner-thread handles. Finalize statements before close.
+use std._host as h
+type Database(id:int)
+type Statement(id:int)
+
+open(path:str):Database!str=Database(int(h.sql_open(path,true)?)?)
+existing(path:str):Database!str=
+ # SQLite always creates a new database for this name, even without CREATE.
+ if path==":memory:":return Err("expected an existing database file")
+ Database(int(h.sql_open(path,false)?)?)
+close(db:Database):()!str=
+ h.sql_close(db.id)?
+ ()
+prepare(db:Database,sql:str):Statement!str=Statement(int(h.sql_prepare(db.id,sql)?)?)
+bind_text(s:Statement,i:int,value:str):()!str=
+ h.sql_bind(s.id,i,3,0,value)?
+ ()
+bind_int(s:Statement,i:int,value:int):()!str=
+ h.sql_bind(s.id,i,1,value,"")?
+ ()
+bind_null(s:Statement,i:int):()!str=
+ h.sql_bind(s.id,i,5,0,"")?
+ ()
+step(s:Statement):bool!str=h.sql_step(s.id)?=="row"
+is_null(s:Statement,index:int):bool!str=
+ kind=h.sql_type(s.id,index)
+ if kind<0:return Err("no current SQLite column")
+ kind==5
+column(s:Statement,i:int):str!str=h.sql_column(s.id,i)?
+reset(s:Statement):()!str=
+ h.sql_reset(s.id)?
+ ()
+finish(s:Statement):()!str=
+ h.sql_finish(s.id)?
+ ()
+
+# Call a typed operation and release the statement even on returned errors.
+# A step error may also be reported by SQLite during finalize.
+using(db:Database,sql:str,action)=
+ s=prepare(db,sql)?
+ result=action(s)
+ closed=finish(s)
+ match result:
+  Err(reason):return Err(reason)
+  Ok(_):closed?
+ result
+
+_run(s:Statement):()!str=
+ while step(s)?:continue
+exec(db:Database,sql:str):()!str=using(db,sql,_run)?
+_one(s:Statement):str!str=
+ if !step(s)?:return Err("expected one SQLite row")
+ value=column(s,0)?
+ if step(s)?:return Err("unexpected second SQLite row")
+ value
+scalar(db:Database,sql:str):str!str=using(db,sql,_one)?
+begin(db:Database):()!str=exec(db,"BEGIN IMMEDIATE")?
+commit(db:Database):()!str=exec(db,"COMMIT")?
+rollback(db:Database):()!str=exec(db,"ROLLBACK")?
+
+# Handle both a body error and a failed commit; callers should close a
+# failed connection if SQLite itself cannot roll back.
+_complete(db:Database,result)=
+ match result:
+  Err(reason):
+   match rollback(db):
+    Ok(_):return Err(reason)
+    Err(detail):return Err(reason+"; rollback: "+detail)
+  Ok(_):
+   match commit(db):
+    Ok(_):return result
+    Err(reason):
+     match rollback(db):
+      Ok(_):return Err(reason)
+      Err(detail):return Err(reason+"; rollback: "+detail)
+transaction(db:Database,action)=
+ begin(db)?
+ _complete(db,action(db))?
+
+version(db:Database):int!str=int(scalar(db,"PRAGMA user_version")?)?
+# Ordered, trusted application migrations. Each inner list is one
+# version. Apply outstanding versions under a single write reservation.
+_apply(db:Database,plan:[[str]]):int!str=
+ old=version(db)?
+ if old<0||old>plan.len:return Err("unsupported schema version: {old}")
+ for i in range(old,plan.len):
+  for sql in plan[i]:
+   if (sql.trim.split[0]??"").upper !in ["CREATE","ALTER","DROP","INSERT","UPDATE","DELETE"]:
+    return Err("expected migration DDL or data change")
+   exec(db,sql)?
+  exec(db,"PRAGMA user_version={i+1}")?
+ plan.len
+migrate(db:Database,plan:[[str]]):int!str=transaction(db,{_apply(_,plan)})?

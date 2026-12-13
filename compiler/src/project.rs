@@ -432,7 +432,7 @@ impl Project {
                 cc,
                 &self.files.header(),
                 uses("native").then_some(bridge.as_path()),
-                uses("std._host").then_some(include_str!("../runtime/host.c")),
+                host_source(&src).as_deref(),
             )
         } else {
             build_cached(&code, cc, "-O2")
@@ -588,13 +588,13 @@ impl Project {
         let mut src = self.main();
         let program = thorn::check_source(&mut src, Options { v1: true })?;
         let code = thorn::codegen::generate_debug(program, &src, display_root, location)?;
-        let host = src
-            .imports
-            .iter()
-            .any(|(_, m)| m == "std._host")
-            .then_some(include_str!("../runtime/host.c"));
-        let exe =
-            thorn::driver::build_debug(&code, &CCompiler::find()?, &self.files.header(), host)?;
+        let host = host_source(&src);
+        let exe = thorn::driver::build_debug(
+            &code,
+            &CCompiler::find()?,
+            &self.files.header(),
+            host.as_deref(),
+        )?;
         self.execute(exe, args)
     }
 
@@ -658,6 +658,22 @@ impl Project {
     }
 }
 
+/// Do not make an existing clock/HTTP project compile data adapters.
+fn host_source(src: &Source) -> Option<String> {
+    let uses = |name: &str| src.imports.iter().any(|(_, m)| m == name);
+    if !uses("std._host") {
+        return None;
+    }
+    let mut text = include_str!("../runtime/host.c").to_owned();
+    if uses("std.stream") {
+        text.push_str(include_str!("../runtime/stream.c"));
+    }
+    if uses("std.sqlite") {
+        text.push_str(include_str!("../runtime/sqlite.c"));
+    }
+    Some(text)
+}
+
 fn insert_std(files: &mut ProjectSources) {
     for (name, text) in [
         ("collections", include_str!("../std/collections.th")),
@@ -671,6 +687,10 @@ fn insert_std(files: &mut ProjectSources) {
         ("files", include_str!("../std/files.th")),
         ("path", include_str!("../std/path.th")),
         ("json", include_str!("../std/json.th")),
+        ("stream", include_str!("../std/stream.th")),
+        ("csv", include_str!("../std/csv.th")),
+        ("jsonl", include_str!("../std/jsonl.th")),
+        ("sqlite", include_str!("../std/sqlite.th")),
     ] {
         files.modules.insert(
             format!("std.{name}"),
