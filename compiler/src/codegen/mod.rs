@@ -897,6 +897,7 @@ impl<'a> Gen<'a> {
                 if self.t.supports_ord(e) {
                     self.protos += &fill(templates::LIST_ORD_PROTOS, &pairs);
                     self.helpers += &fill(templates::LIST_ORD_BODY, &pairs);
+                    self.helpers += &templates::heap_pop(&pairs, false);
                 }
                 if e == Ty::STR {
                     writeln!(self.protos, "static {c} from_strs_{k}(RtStrs v);").unwrap();
@@ -8267,6 +8268,17 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             B::HeapPush => {
                 fx.line(&format!("heappush_{k}({p}, {});", a[0]));
                 Val::b("")
+            }
+            B::HeapPop if packed_heap::pair_element(&self.t, place.ty).is_some() => {
+                // The private packed path returned above. This is an ordinary
+                // list, including aliased, wide and externally visible heaps.
+                if self.lazy_done.insert(format!("pair_pop_{k}")) {
+                    let (c, ec) = (self.cty(place.ty), self.cty(ty));
+                    let pairs = [("$L", c.as_str()), ("$K", k.as_str()), ("$E", ec.as_str())];
+                    self.helpers += &fill(templates::PAIR_LESS, &pairs);
+                    self.helpers += &templates::heap_pop(&pairs, true);
+                }
+                self.call_result(fx, ty, format!("pair_pop_{k}({p}, {line})"))
             }
             B::HeapPop => self.call_result(fx, ty, format!("heappop_{k}({p}, {line})")),
             B::SetAdd => {
