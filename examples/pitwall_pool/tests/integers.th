@@ -1,0 +1,15 @@
+use app
+use std.http
+stint(s)=app.route(http.Request("POST","/stints",{},s))
+laps(xs)=stint("{\"car\":\"Q\",\"laps_ms\":"+xs+"}")
+
+r=stint(" {\"laps\\u005fms\":[ \t3 , 1 ,\n2\r ],\"extra\":[{\"x\":true},null],\"car\":\"Q\"} ")
+if r.status!=200||r.body!="{\"car\":\"Q\",\"count\":3,\"best_ms\":1,\"mean_ms\":2,\"p90_ms\":3}":panic(r.body)
+if laps("[1,86400000]").status!=200:panic("valid limits")
+if laps("["+"1,"*4095+"1]").status!=200:panic("last allowed lap")
+if laps("["+"1,"*4096+"1]").status!=400:panic("too many laps")
+for bad in ["null","[ ]","[1,]","[1, 02]","[+1]","[1_0]","[1e0]","[86400001]","[1,\"2,3\"]","[[1,2]]","[1,{\"x\":2,\"y\":3}]"]:
+ r=laps(bad)
+ if r.status!=400||r.body!="invalid telemetry":panic(bad)
+if stint("{\"car\":\"Q\",\"laps_ms\":[3],\"\\u0063ar\":\"R\"}").status!=400:panic("duplicate key")
+if stint("{\"car\":\"Q\",\"laps_ms\":[3]} x").status!=400:panic("trailing data")
