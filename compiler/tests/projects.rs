@@ -672,10 +672,12 @@ fn native_f32_buffers_copy_validate_and_release() {
         "native/bridge.c",
         r#"
 #include "thorn.h"
+#include <stdlib.h>
 static int calls;
 static float tmp[2];
 static char problem[] = "bad";
 static void release(const float *p) {
+    if (problem[0] == 'b' && calls && p != tmp) abort();
     ++calls;
     problem[0] = '?';
     tmp[0] = -9;
@@ -693,8 +695,11 @@ ThornF32Result th_user_probe(ThornF32View in, int64_t op) {
         r.values.len = 1;
     } else if (op == 3) {
         r.values = (ThornF32View){tmp,SIZE_MAX};
+    } else if (op == 7) {
+        r.values = (ThornF32View){tmp, PTRDIFF_MAX / sizeof(float) + 1};
     } else if (op == 4) {
         problem[0] = 'b';
+        r.values = (ThornF32View){tmp, 0};
         r.ok = false;
         r.error = (ThornView){problem,3};
     } else if (op == 5) {
@@ -715,20 +720,23 @@ a:[f32]=[1.5,2.5]
 b=native.probe(a,0)?
 if b[0]!=2.5||b[1]!=1.5:panic("copy")
 if native.probe([],1)?.len!=0:panic("empty")
-for op in range(2,6):
+for op in [2,3,7,4,5]:
  match native.probe(a,op):
   Err(e):print(e)
   Ok(_):panic("accepted invalid result")
 c=native.probe(a,6)?
 c[0]=4.0
 if a[0]!=1.5||b[0]!=2.5:panic("borrow escaped")
+snapshot=native.probe(native.probe(a[:],6)?,6)?
+a[0]=8.0
+if snapshot[0]!=1.5:panic("temporary escaped")
 print(native.count())
 "#,
     );
     d.ok(&["check", "--library"]);
     assert_eq!(
         d.ok(&["run"]),
-        "invalid f32 buffer returned by native function\ninvalid f32 buffer returned by native function\nbad\ninvalid text returned by native function\n6\n"
+        "invalid f32 buffer returned by native function\ninvalid f32 buffer returned by native function\ninvalid f32 buffer returned by native function\nbad\ninvalid text returned by native function\n7\n"
     );
     d.write(
         "src/main.th",
@@ -776,4 +784,82 @@ fn heat_grid_handles_unavailable_devices_without_a_gpu() {
             && String::from_utf8_lossy(&strict.stderr).contains("GPU disabled"),
         "{strict:?}"
     );
+}
+
+#[test]
+fn heat_grid_selects_device_platform_and_discards_failed_dispatches() {
+    let d = Scratch::project();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/heat_grid");
+    fs::create_dir(d.0.join("native")).unwrap();
+    for path in [
+        "thorn.toml",
+        "src/grid.th",
+        "src/main.th",
+        "native/bridge.abi",
+        "native/bridge.c",
+    ] {
+        fs::copy(root.join(path), d.0.join(path)).unwrap();
+    }
+    let header = fs::read_to_string(root.join("native/opencl.h")).unwrap();
+    d.write(
+        "native/opencl.h",
+        &format!("{header}\n{}", include_str!("fixtures/heat_grid_opencl.h")),
+    );
+    d.ok(&["build"]);
+    let run = |mode, failure| {
+        Command::new(
+            d.0.join("target")
+                .join(format!("heat_grid{}", std::env::consts::EXE_SUFFIX)),
+        )
+        .args([mode, "3", "3", "1"])
+        .env_remove("THORN_NO_GPU")
+        .env("THORN_TEST_CL", failure)
+        .output()
+        .unwrap()
+    };
+    let ok = run("compare", "");
+    let out = String::from_utf8_lossy(&ok.stdout);
+    assert!(
+        ok.status.success() && out.contains("gpu OpenCL mock") && out.contains("device_bytes 72"),
+        "{ok:?}"
+    );
+    let mismatch = run("compare", "mismatch");
+    assert!(
+        !mismatch.status.success()
+            && String::from_utf8_lossy(&mismatch.stderr).contains("numeric mismatch"),
+        "{mismatch:?}"
+    );
+    let sample = |o: &Output| {
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .find(|l| l.starts_with("run "))
+            .unwrap()
+            .split_whitespace()
+            .last()
+            .unwrap()
+            .to_string()
+    };
+    let cpu = run("cpu", "");
+    assert!(cpu.status.success());
+    for (stage, reason) in [
+        ("dispatch", "GPU dispatch"),
+        ("release", "GPU buffer release"),
+    ] {
+        let fallback = run("auto", stage);
+        assert!(
+            fallback.status.success()
+                && String::from_utf8_lossy(&fallback.stdout)
+                    .contains(&format!("fallback {reason}")),
+            "{fallback:?}"
+        );
+        assert_eq!(sample(&fallback), sample(&cpu));
+        for mode in ["gpu", "compare"] {
+            let strict = run(mode, stage);
+            assert!(
+                !strict.status.success()
+                    && String::from_utf8_lossy(&strict.stderr).contains(reason),
+                "{strict:?}"
+            );
+        }
+    }
 }

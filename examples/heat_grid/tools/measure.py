@@ -58,7 +58,7 @@ def measure(widths, steps, rounds):
         meta, rows = run("compare", width, steps, rounds + 1)
         if ("fallback" in meta or not meta.get("gpu", "").startswith("OpenCL ") or
                 int(meta["device_bytes"]) != 2 * width * width * 4 or
-                int(meta["setup_ns"]) < 0 or any(min(r[:2]) <= 0 for r in rows)):
+                int(meta["setup_ns"]) <= 0 or any(min(r[:2]) <= 0 for r in rows)):
             raise RuntimeError(f"device, buffer or timer evidence missing: {meta}")
         if device is None:
             device = meta["gpu"]

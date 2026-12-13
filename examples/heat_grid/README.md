@@ -58,12 +58,15 @@ timing or an uncomputed error field does **not** establish agreement.
   new language feature that automatically rewrites loops as GPU programs.
 - [native/bridge.c](native/bridge.c): explicit OpenCL C kernel and host
   operations. Query at most 16 platforms, choose their first reported GPU,
-  reject endian mismatches, and use one in-order queue without relaxed math.
+  create the context on its specific platform, reject endian mismatches,
+  and use one in-order queue without relaxed math.
   One blocking upload, one kernel per step, one blocking readback. Order and
   the final read synchronize the reused device buffers with the host. There
   is no host readback between steps. The borrowed input stays immutable.
   Thorn copies the readback before calling the producer's release function.
-  Device buffers are released on success and on errors.
+  Device buffers are released on success and on errors. A failed buffer
+  release counts as a dispatch failure; a failed or backwards clock aborts
+  the measurement rather than publishing a misleading duration.
 - See [Phase 10 evidence](../../docs/decisions/phase-10.md) for the supported
   scope, paired timings, memory accounting, measured crossover and limits.
 

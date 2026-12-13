@@ -1,5 +1,12 @@
 use grid
 use native
+_elapsed(start:int):int=
+ stop=native.now()
+ if start<0||stop<start:
+  native.close()
+  panic("invalid monotonic clock")
+ stop-start
+
 mode=args[0]??"auto"
 side=int(args[1]??"256")?
 steps=int(args[2]??"32")?
@@ -12,7 +19,7 @@ if mode!="cpu":
  start=native.now()
  match native.open():
   Ok(device):
-   setup_ns=native.now()-start
+   setup_ns=_elapsed(start)
    print("gpu",device)
    print("setup_ns",setup_ns)
    use_gpu=true
@@ -30,13 +37,13 @@ for round in range(rounds):
    if mode=="compare"||!use_gpu:
     a=native.now()
     cpu=grid.cpu(input,side,steps)?
-    cpu_ns=native.now()-a
+    cpu_ns=_elapsed(a)
   elif use_gpu:
    a=native.now()
    match grid.gpu(input,side,steps):
     Ok(result):
      gpu=result
-     gpu_ns=native.now()-a
+     gpu_ns=_elapsed(a)
     Err(e):
      native.close()
      if mode!="auto":panic(e)
@@ -45,7 +52,7 @@ for round in range(rounds):
  if !use_gpu&&cpu.len==0:
   a=native.now()
   cpu=grid.cpu(input,side,steps)?
-  cpu_ns=native.now()-a
+  cpu_ns=_elapsed(a)
  error=0.0
  if mode=="compare":
   if cpu.len!=gpu.len:panic("shape mismatch")

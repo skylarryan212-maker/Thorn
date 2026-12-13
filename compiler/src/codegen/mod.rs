@@ -7196,7 +7196,8 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             r#"{{
             size_t n = {r}.values.len;
             {out}.ok = {r}.ok && (!n || {r}.values.data)
-                && n <= INT64_MAX && n <= (SIZE_MAX - sizeof *{out}.u.v) / sizeof(float);
+                && n <= INT64_MAX && n <= (SIZE_MAX - sizeof *{out}.u.v) / sizeof(float)
+                && n <= (PTRDIFF_MAX - sizeof *{out}.u.v) / sizeof(float);
             if ({out}.ok) {{
                 {out}.u.v = n ? alloc_{key}((int64_t)n) : NULL;
                 if (n) {{

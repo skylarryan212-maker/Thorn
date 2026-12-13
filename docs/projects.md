@@ -199,11 +199,13 @@ a build checks that C definitions match. See the [runnable example](../examples/
 | `[f32]` input | `ThornF32View`: borrowed, contiguous `const float *data`, `size_t len` in elements. Read only for the duration of the call. An empty view may use `NULL`. |
 | `[f32]!str` return | `ThornF32Result`: if `ok`, `values` holds a view copied into a new Thorn list. Otherwise `error` holds UTF-8. See ownership below. |
 
-For a buffer result, initialize **both** fields; use `{NULL, 0}` for an unused
-view. A non-null `release` is called once with **`values.data`**, including
-on error, empty or malformed output. Keep error text live through that call;
+For a buffer result, initialize **both** views. Use `{NULL, 0}` for unused
+storage, or keep a producer-owned cleanup pointer in `values.data`. A
+non-null `release` is called once with **`values.data`**, including on
+error, empty or malformed output. Keep error text live through that call;
 a producer with separate cleanup must arrange it itself. A nonempty null
-buffer, unrepresentable length or invalid error UTF-8 becomes an error. C
+buffer, a list allocation larger than `PTRDIFF_MAX` bytes (header included),
+an unrepresentable length or invalid error UTF-8 becomes an error. C
 must still provide valid, aligned storage of the declared length and honor
 borrowed-input lifetimes. See [the OpenCL and CPU example](../examples/heat_grid).
 The bridge is for native projects, not WebAssembly or `no_alloc` kernels.

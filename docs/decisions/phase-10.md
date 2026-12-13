@@ -121,3 +121,45 @@ on a discrete device under sustained load, or in WebAssembly. The CPU
 fallback is single-threaded, not a comparison with optimized multicore or
 other languages. The `auto` mode selects *availability*, not a threshold
 derived from one device.
+
+## Independent review
+
+A separate GPT-6.3 Astra (Max) review of [#81](https://github.com/skylarryan212-maker/Thorn/pull/81)
+started at `23c5904`. The [test driver](../../compiler/tests/fixtures/heat_grid_opencl.h)
+exercises the actual host and CLI without needing hardware. It reproduced
+two problems:
+
+- With a CPU-only first platform and a GPU on the second, a context using
+  the implementation-defined [default platform](https://registry.khronos.org/OpenCL/specs/unified/html/OpenCL_API.html)
+  could fail with `-32`. The host now specifies the platform that returned
+  the device.
+- A simulated buffer-release failure still produced a successful GPU row.
+  Both releases are now attempted, the first failure is propagated and no
+  failed readback is returned. A second-step dispatch failure also checks
+  the queue drain. In both cases `auto` recomputes on CPU while `gpu` and
+  `compare` fail. Corrupting a corner instead of the printed center sample
+  fails the full-grid comparison.
+
+The bridge also rejects returned lists too large for a pointer difference
+before allocating. The [ABI test](../../compiler/tests/projects.rs) covers
+nested temporary views, caller mutation, malformed lengths, and release of
+a non-null cleanup pointer on error. The CLI now rejects an unavailable or
+backwards clock rather than subtracting a failed reading.
+
+On Linux x86-64, Rust 1.92 and GCC 14.2, formatting, Clippy and
+`cargo test --locked --workspace -j2` passed (150 tests, one optional
+browser test ignored). Repeated `cargo test --locked --test projects -- native_f32_buffers heat_grid`
+with the debug allocator and separately with AddressSanitizer, undefined
+behavior and float-cast-overflow checks. The three cases passed in both
+configurations. The real missing-platform run returned `-1001` and took
+the expected fallback; both strict modes failed as required.
+
+A separate scratch check compared all 21,592 CPU cells for
+`(side, steps)` = (3,1), (3,2), (4,1), (5,7), (7,256), (17,3),
+(29,12), (65,32) and (127,8) against Python. Round the two neighbor-pair
+sums, their sum and each output to binary32 with `struct.pack/unpack`;
+convert the printed values back to binary32. All cells matched, and the
+input still matched its original seed. A scripted failed start time
+produced a clock error. These checks are not device timings. The physical
+GPU numbers above are for the original measured revision, not a claim of
+a post-review speedup.

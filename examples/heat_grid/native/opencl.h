@@ -39,6 +39,7 @@ typedef struct _cl_event *Event;
 typedef void (API *ErrorHandler)(const char *, const void *, size_t, void *);
 typedef void (API *BuildHandler)(Program, void *);
 enum {
+    CONTEXT_PLATFORM = 0x1084,
     GPU_ONLY = 1u << 2,
     READ_WRITE = 1,
     BLOCKING = 1,

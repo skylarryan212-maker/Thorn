@@ -59,10 +59,12 @@ ThornResult th_user_open(void) {
     UInt count = 0;
     Status err = GetPlatformIDs(16, platforms, &count);
     if (err) return unavailable("cannot enumerate OpenCL platforms", err);
+    Platform platform = NULL;
     Device device = NULL;
     for (UInt i = 0; i < count && i < 16; ++i) {
         Device candidate;
         if (!GetDeviceIDs(platforms[i], GPU_ONLY, 1, &candidate, NULL)) {
+            platform = platforms[i];
             device = candidate;
             break;
         }
@@ -77,7 +79,9 @@ ThornResult th_user_open(void) {
     if (GetDeviceInfo(device, DEVICE_NAME, sizeof name-1, name, NULL)
         || GetDeviceInfo(device, DRIVER_VERSION, sizeof driver-1, driver, NULL))
         return unavailable("cannot identify OpenCL GPU", 0);
-    context = CreateContext(NULL, 1, &device, NULL, NULL, &err);
+    /* An implementation-defined default may refer to another vendor. */
+    const intptr_t properties[] = {CONTEXT_PLATFORM, (intptr_t)platform, 0};
+    context = CreateContext(properties, 1, &device, NULL, NULL, &err);
     if (err || !context) return unavailable("cannot create GPU context", err);
     queue = CreateCommandQueue(context, device, 0, &err);
     if (err || !queue) return unavailable("cannot create GPU queue", err);
@@ -143,8 +147,17 @@ ThornF32Result th_user_dispatch(ThornF32View in, int64_t width, int64_t steps) {
     if (!err) where = NULL;
 done:
     if (where) Finish(queue);
-    if (src) ReleaseMemObject(src);
-    if (dst) ReleaseMemObject(dst);
+    /* Try both releases and preserve the first failure. Never publish a
+       successful dispatch when the driver reported failed cleanup. */
+    Buffer owned[] = {src, dst};
+    for (size_t i = 0; i < 2; ++i) {
+        if (!owned[i]) continue;
+        Status cleanup = ReleaseMemObject(owned[i]);
+        if (cleanup && !where) {
+            where = "GPU buffer release";
+            err = cleanup;
+        }
+    }
     if (where) {
         free(out);
         return failed(where, err);
