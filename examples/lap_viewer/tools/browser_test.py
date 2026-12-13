@@ -21,10 +21,18 @@ def test(browser, url):
     for i in range(7):
         # Fresh context and network cache, same browser process.
         page = browser.new_page(viewport={"width": 390 if i == 6 else 1120, "height": 810})
+        page.add_init_script("""window.ready = new Promise(resolve => {
+            const observer = new MutationObserver(() => {
+                if (document.querySelector("#session:not([hidden]) #laps tr")) {
+                    observer.disconnect();
+                    requestAnimationFrame(() => requestAnimationFrame(() => resolve(performance.now())));
+                }
+            });
+            observer.observe(document, {childList:true, subtree:true, attributes:true});
+        })""")
         page.goto(url)
         expect(page.locator("#time")).to_have_text("1:11.425")
-        timings.append(page.evaluate("""() => new Promise(done =>
-            requestAnimationFrame(() => requestAnimationFrame(() => done(performance.now()))))"""))
+        timings.append(page.evaluate("window.ready"))
         if i < 6:
             page.close()
     print(browser.version, "navigation through two animation frames after sample (ms):",

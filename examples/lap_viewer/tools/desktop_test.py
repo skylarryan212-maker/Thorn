@@ -1,8 +1,23 @@
 """Exercise real Tk widgets, file loading and the shipped native executable."""
 import runpy
+import statistics
+import subprocess
+import time
 import sys
 import tempfile
 from pathlib import Path
+
+if "--measure" in sys.argv:
+    samples = []
+    args = [arg for arg in sys.argv if arg != "--measure"]
+    for _ in range(7):
+        start = time.perf_counter()
+        with subprocess.Popen([sys.executable, *args], stdout=subprocess.PIPE, text=True) as child:
+            line = child.stdout.readline()
+            samples.append(round((time.perf_counter() - start) * 1000, 1))
+            assert line.strip() == "Sample ready" and child.wait() == 0
+    print("New process to populated Tk tables (ms):", samples, "median", statistics.median(samples))
+    sys.exit(0)
 
 base = Path(__file__).resolve().parents[1]
 app = runpy.run_path(str((Path(sys.argv[1]) if len(sys.argv) > 1 else base) / "viewer.pyw"))
@@ -14,6 +29,8 @@ root.update()
 try:
     assert viewer.summary["text"].startswith("1:11.425    Vega")
     assert len(viewer.board.get_children()) == 4
+    assert len(viewer.laps.get_children()) == 5
+    print("Sample ready", flush=True)
     viewer.board.selection_set("2")
     root.update()
     assert "Comet" in viewer.detail["text"]
