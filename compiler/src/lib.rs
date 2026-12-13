@@ -51,6 +51,14 @@ pub fn check_source_diagnostic(
     }
 }
 
+/// Check explicit C export roots, without compiling or executing any native code.
+pub fn check_c_library_diagnostic(
+    src: &mut Source,
+) -> Result<check::CLibrary, (DiagnosticCode, Diag)> {
+    let prog = modules::load(src, true)?;
+    check::check_c_library(&prog).map_err(|d| (DiagnosticCode::Type, d))
+}
+
 /// Check a v1 source graph including public functions with declared argument types.
 pub fn check_library_diagnostic(
     src: &mut Source,

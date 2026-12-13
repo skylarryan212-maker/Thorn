@@ -182,6 +182,117 @@ pub(crate) fn check_library(prog: &ast::Program) -> Result<LibraryReport> {
     Ok(report)
 }
 
+/// The only roots that can be called from C are explicitly typed, public
+/// functions in lib.th. Imported functions (including generics) remain private.
+pub struct CLibrary {
+    pub(crate) program: TProgram,
+    pub(crate) entries: Vec<(String, FnId)>,
+}
+
+impl CLibrary {
+    pub fn report(&self) -> LibraryReport {
+        LibraryReport {
+            checked: self
+                .entries
+                .iter()
+                .map(|(name, _)| format!("lib.{name}"))
+                .collect(),
+            generic: Vec::new(),
+        }
+    }
+}
+
+pub(crate) fn check_c_library(prog: &ast::Program) -> Result<CLibrary> {
+    if let Some(s) = prog.main.stmts.first() {
+        return Err(Diag::new(
+            s.span,
+            "library-v1 does not run module initializers",
+        ));
+    }
+    let (mut c, main_id) = start(prog, crate::Options { v1: true })?;
+    let mut entries = Vec::new();
+    for f in &prog.fns {
+        let Some(name) = f.name.strip_prefix("lib.") else {
+            continue;
+        };
+        if name.starts_with('_') || name.contains('.') {
+            continue;
+        }
+        if !name.starts_with(|ch: char| ch.is_ascii_lowercase())
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            || name.contains("__")
+            || name.ends_with('_')
+        {
+            return Err(Diag::new(
+                f.span,
+                "library-v1 exports require a lowercase C-compatible name",
+            ));
+        }
+        let signature_error = || {
+            Diag::new(
+                f.span,
+                "library-v1 exports require (text:str):str!str or (text:str):int!str",
+            )
+            .help("move helpers into another module or prefix their names with _")
+        };
+        let [arg] = f.params.as_slice() else {
+            return Err(signature_error());
+        };
+        let input = c.type_expr(arg.ty.as_ref().ok_or_else(signature_error)?)?;
+        let output = c.type_expr(f.ret.as_ref().ok_or_else(signature_error)?)?;
+        if arg.inout
+            || input != Ty::STR
+            || !matches!(c.t.result_parts(output), Some((Ty::STR | Ty::INT, Ty::STR)))
+        {
+            return Err(signature_error());
+        }
+        let (id, _) = c.instantiate_fn(&f.name, &[Ty::STR], f.span)?;
+        entries.push((name.to_owned(), id));
+    }
+    if entries.is_empty() {
+        return Err(Diag::new(
+            Span::default(),
+            "library-v1 needs a public function in src/lib.th",
+        ));
+    }
+    entries.sort();
+    c.solve()?;
+    let program = c.finish(main_id)?;
+    for f in &program.fns {
+        if f.no_alloc {
+            return Err(Diag::new(
+                f.span,
+                "library-v1 does not support no_alloc kernels",
+            ));
+        }
+        let mut violation = None;
+        visit_block(&f.body, &mut |node| {
+            let Node::Expr(e) = node else { return };
+            let TExprKind::Builtin(ref b, _) = e.kind else {
+                return;
+            };
+            use Builtin::*;
+            match b {
+                Native(i) if !prog.bindings[*i as usize].host => return,
+                Native(_) | Task(_) | Print | Stdin | Args | ReadFile | WriteFile | Exit
+                | Panic => (),
+                _ => return,
+            }
+            violation.get_or_insert(e.span);
+        });
+        if let Some(span) = violation {
+            return Err(Diag::new(
+                span,
+                "library-v1 does not support process I/O, host services, exit, panic or tasks",
+            )
+            .help("pass data in the input and return a value or Err(message)"));
+        }
+    }
+    Ok(CLibrary { program, entries })
+}
+
 fn start(prog: &ast::Program, opts: crate::Options) -> Result<(Checker<'_>, FnId)> {
     let mut c = Checker {
         bindings: &prog.bindings,

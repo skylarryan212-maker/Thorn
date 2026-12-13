@@ -1,5 +1,5 @@
 # Thorn roadmap proposal: Phases 13–24
-December 13, 2026 · Phase 13 candidate in progress; 14–24 planned
+December 13, 2026 · Phase 13 outside trial pending; Phase 14 candidate; 15–24 planned
 
 ## What the next twelve phases are for
 
@@ -23,13 +23,14 @@ These are comparisons to ecosystems, not claims that a compiler alone supplies t
 ## Proposed phases
 
 ### 13. Install, build, and debug Thorn on a clean machine
-- **Status:** [Candidate and limits](decisions/phase-13.md), [test instructions](../preview/README.md). Track the outside installation trial in [#85](https://github.com/skylarryan212-maker/Thorn/issues/85).
+- **Status:** [Candidate and limits](decisions/phase-13.md), [test instructions](../preview/README.md). Track the outside installation trial in [#88](https://github.com/skylarryan212-maker/Thorn/issues/88) under [#85](https://github.com/skylarryan212-maker/Thorn/issues/85).
 - **Unlock:** A first-time developer can install a versioned preview on Windows, macOS or Linux, open a project, run a test, and debug it. Ship verified artifacts, a toolchain check, a starter template and Thorn-source stepping for the supported development profile. Use existing debug adapters where practical ([DAP](https://microsoft.github.io/debug-adapter-protocol/overview)); don't promise useful stepping in optimized builds yet.
 - **Flagship:** A working telemetry CLI release that someone outside the compiler team installs, builds, debugs and updates from public instructions.
 - **Done when:** Clean-machine runs on all stated OS/architecture pairs demonstrate install, workspace-local version pin, diagnose a missing native tool, run, breakpoint/stack trace, upgrade and rollback. Document native jobs separately from cross-builds. No language-stability promise yet.
 - **Depends on:** Phases 5 and 8. Use #67's dev build if verified; keep release behavior unchanged.
 
 ### 14. Reusable libraries and safe native integration
+- **Status:** [Native static library candidate and checks](decisions/phase-14.md) under [#87](https://github.com/skylarryan212-maker/Thorn/issues/87). [Build both independent consumers](../examples/telemetry).
 - **Unlock:** Library authors can expose clear typed APIs and reuse native libraries without every application maintaining a custom bridge. Document package-facing types, errors, and change rules. Start with a narrow C-compatible ABI in both directions: owned/borrowed buffers, opaque handles and explicit release rules. Add a language feature only if concrete libraries expose a real gap.
 - **Flagship:** A Thorn telemetry library called from a C or C++ host that in turn uses a native decoder through Thorn's checked wrapper.
 - **Done when:** Two unrelated consumers compile from the generated header or published API. Test invalid input, foreign-call failure, and repeated create/use/free on the support matrix. No C++ ABI compatibility, arbitrary callbacks, or general memory-safety guarantee across foreign code.
@@ -101,4 +102,4 @@ These are comparisons to ecosystems, not claims that a compiler alone supplies t
 - **Separate the claims:** Correctness and compatibility are prerequisites. Report run time, memory, build time or AI tokens only for the actual measured workload, with matched controls. Favor measurable user benefits over feature counts. Avoid changing syntax just to shrink a code sample.
 - **Parallel work:** Phase 6 and performance can continue independently of Phase 13. After 14, 15/16 groundwork can overlap; 18 and 19 can proceed once their respective dependencies exist. 21 and 22 share interfaces but don't depend on each other's hardware. Preserve the roadmap's milestones as capability labels, not rigid start dates.
 - **Use the catalogue:** #57/#58 and catalogue IDs 1–3, 5–6, 9, 38–39 feed Phase 19; IDs 4, 17, 41–43 feed 19/20 only when evidence supports them; IDs 11–19, 44–45, 48–50 and 59 feed 23 with narrow scopes; IDs 21–36, 51–53 and 61 stay mostly under continuous performance (#38), with practical 20/21 deliverables. Reproducibility (#62 in the catalogue) spans 13, 15 and 24. General proof, automatic algorithm search/offload, new backends, and full compiler replacement stay research, not mandatory.
-- **Next:** Verify the Phase 13 candidate on each platform and get an independent tester through the release trial. In parallel, keep the Phase 6 methodology independent and finish the Phase 7 review before extending its service. Claim and scope implementation separately; listing a phase does not assign it.
+- **Next:** Get an independent tester through the Phase 13 release trial and verify the Phase 14 library on the native matrix. In parallel, keep the Phase 6 methodology independent and finish the Phase 7 review before extending its service. Claim and scope implementation separately; listing a phase does not assign it.
