@@ -1466,18 +1466,39 @@ applyfn(&g:G,&s:Scope,id:int):str=
  g.ns[id].key=arms.join("/")
  mark(&g,id,answer,"invoke",0)
 
+# Check the value shape, not its boxed bootstrap representation. Even an
+# HTTP handler capturing a single scalar sits inside a dispatch closure.
+# Its private copy must contain no managed payload or dynamic function.
+workercapture(g:G,ty:str):bool=
+ todo=[ty]
+ seen:{str:bool}={}
+ while todo.len>0:
+  t=todo.pop()
+  if scalar(t)||t=="b"||t in seen:continue
+  seen[t]=true
+  if t.starts("T"):
+   for field in elements(t):todo.push(field)
+  elif t.starts("E"):
+   todo.push(errtype(t))
+   todo.push(oktype(t))
+  elif t.starts("R")||t.starts("F")&&!("x" in t):
+   src=g.ns[int(t[1:])]
+   if src.k==29&&src.a<0:return false
+   count=src.k==29?src.a:max(0,src.id)
+   for j in range(count):
+    item=g.ns[src.cs[j]]
+    if item.a%2==1&&item.cs.len>0&&g.ns[item.cs[0]].k==26:return false
+    todo.push(item.ty)
+  else:return false
+ true
+
 # Explicit worker controls are available only to the compiler's bundled
 # tasks and HTTP libraries, never captured from a user-defined spelling.
 workertype(&g:G,n:N,ty:str):int=
- if !ty.starts("F")||"x" in ty:bad(n,"a task needs an exact function with no managed captures")
+ if !ty.starts("F")||!workercapture(g,ty):bad(n,"a task needs an exact function with no managed captures")
  tag=int(ty[1:])
  src=g.ns[tag]
  if src.unit in ["native","std/_host"]:bad(n,"a task cannot call host or native code")
- for j in range(max(0,src.id)):
-  arg=g.ns[src.cs[j]].ty
-  if plain(arg):continue
-  if arg.starts("F")&&!("x" in arg)&&g.ns[int(arg[1:])].id<=0:continue
-  bad(n,"a task needs an exact function with no managed captures")
  fn=resolvefn(&g,n,tag,["s"],"")
  scoped=check(&g,fn)
  if !(scoped.ret in ["s",resulttype("s","s")]):bad(n,"a worker must return str or str!str")
@@ -3375,16 +3396,17 @@ externalbody(fn:N,s:Scope,&out:[str])=
  for stmt in free:out.push(stmt)
  out.push("return converted;")
 
-# A worker sees an owned UTF-8 message. Capture slots are restricted to
-# scalars and exact zero-capture function tags; the closure envelope
-# itself is read-only until the owner's synchronous join completes.
+# Copy the checked capture slots into the worker. The owner keeps the
+# immutable source envelope alive until the synchronous join completes.
 jobbridge(g:G,n:N,&out:[str])=
  out.push("static ThornResult job"+str(n.id)+"(const void *context,ThornView input){{")
  out.push("if(!th_valid_utf8((const unsigned char*)input.data,input.len))return th_task_invalid_text();")
  out.push("B_LOCAL message=b_s(str_new(input.data,(int64_t)input.len));")
  params:[str]=[]
  for j in range(int(n.key)):
-  params.push("((const B*)context)->box->items["+str(j)+"]")
+  name="capture"+str(j)
+  out.push("B_LOCAL "+name+"=b_worker_capture(((const B*)context)->box->items["+str(j)+"]);")
+  params.push(name)
  params.push("message")
  out.push("B_LOCAL result=f"+str(n.id)+"("+params.join(",")+");")
  if g.checked[n.id].ret=="s":out.push("bool ok=true;Str text=result.s;")

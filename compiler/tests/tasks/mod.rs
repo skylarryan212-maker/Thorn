@@ -185,3 +185,35 @@ job(x:str):str!str=data()?
         assert!(!out.status.success() && error.contains("a task cannot"), "{program}: {error}");
     }
 }
+
+#[test]
+fn streaming_dispatch_copies_unmanaged_handler_captures() {
+    let d = Scratch::project();
+    // serve_stream wraps the user callback. Exercise the same nested
+    // envelope on concurrent workers without needing a listening socket.
+    d.write(
+        "src/main.th",
+        r#"use std.http
+use std.tasks
+type Config(code:int,scale:float)
+cfg=Config(203,1.5)
+label={x->x+str(cfg.code)+":"+str(cfg.scale)}
+if tasks.map(["x"]*64,4,2,0,{s->label(s)})?!=["x203:1.5"]*64:panic("bad capture")
+print(http.serve_stream(1,2,1,1000,{r->http.Response(cfg.code,"text/plain",r.target)})??"no listener")
+"#,
+    );
+    assert_eq!(d.ok(&["run"]), "no listener\n");
+    d.write(
+        "src/main.th",
+        r#"use std.http
+type Config(code:int,label:str)
+cfg=Config(202,"stored")
+print(http.serve_stream(1,2,1,1000,{r->http.Response(cfg.code,"text/plain",cfg.label)})?)
+"#,
+    );
+    let out = d.invoke(&["check"]);
+    assert!(
+        !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("managed captures"),
+        "{out:?}"
+    );
+}

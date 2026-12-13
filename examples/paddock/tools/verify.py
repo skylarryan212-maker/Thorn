@@ -167,10 +167,11 @@ probe(path:str):str!str=
  n=sql.scalar(db,"SELECT count(*) FROM laps")?
  sql.close(db)?
  n
-route(r:http.Request)=http.Response(200,"application/json",probe(r.target)??"null")
+route(r:http.Request,status:int)=http.Response(status,"application/json",probe(r.target)??"null")
 if args[0]=="serve":http.listen_private()?
 else:print(http.listen(int(args[4])?)?)
-print(http.serve_stream(0,1,2,2000,route)?)
+status=200
+print(http.serve_stream(0,1,2,2000,{r->route(r,status)})?)
 ''')
     subprocess.run([thorn, "build"], check=True, cwd=project, timeout=120)
     run = root / "private"

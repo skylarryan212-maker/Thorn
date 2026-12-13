@@ -83,6 +83,45 @@ new changes. Recheck these paths on the candidate and its native matrix.
   callback, a blocking OS call or SQLite. No cross-platform Paddock
   deployment or exhaustive scheduling claim.
 
+## Independent review
+
+A separate OpenAI reviewer checked [#109 at 1a7fc220](https://github.com/skylarryan212-maker/Thorn/commit/1a7fc220544dc22eadaf7f32ccbfb59bbb728fe9)
+against `0e1df810`, then integrated the test-only update in `0feb9315`.
+The review followed resolved callbacks through both compilers, message
+ownership, queue and deadline accounting, early replies, cancellation,
+joins, request-local SQL cleanup, proxy identity mapping, role checks,
+and the two-version operator guide.
+
+**Fix:** an exact handler capturing just an integer passed the default
+checker but failed in the bootstrap compiler. The HTTP adapter wraps the
+handler in another closure. The bootstrap now checks the nested capture
+types and reconstructs private boxes on the worker instead of retaining an
+owner's box. Managed fields still fail the check. The [project test](../../compiler/tests/tasks/mod.rs)
+checks both outcomes and the [service test](../../examples/paddock/tools/verify.py)
+executes a capturing handler.
+
+On the corrected Linux code:
+
+- The default CLI passed 29 project tests (one optional browser test
+  skipped); both compilers passed all six task tests and agreed on eight
+  additional capture and effect checks. Stages 1–3 matched byte for byte
+  for C and executable. A four-worker replay checked 4,096 nested record,
+  tuple and function snapshots per compiler. The stage-2 emitted C also
+  passed that replay under the debug allocator and separately under GCC
+  ASan/UBSan with float-cast checks and LeakSanitizer off.
+- Each compiler served 12 concurrent-fixture requests, including an
+  exactly 4,096-byte UTF-8 line, a full 8 MiB body and reads spanning
+  multiple windows. Both passed the local Nginx mTLS, SQL cleanup and
+  rollback rehearsal. The default CLI's 1 KiB / 2 MiB / 6 MiB replay
+  reached 2,320 / 2,328 / 2,332 KiB backend high-water marks.
+- Three additional Pitwall lifecycle iterations passed on the unchanged
+  service runtime. No new speed comparison was made. The [initial CI
+  run](https://github.com/skylarryan212-maker/Thorn/actions/runs/49179221322)
+  passed Ubuntu's private-socket step; local checks used explicit test
+  loopback. Recheck Linux, macOS, Windows and bootstrap on the **updated**
+  revision. No local Unix-socket plus Nginx test, ThreadSanitizer or
+  independent human deployment. The code review does not close #106.
+
 ## Verification
 
 Local host: Linux 6.18.64 x86-64, AMD EPYC 9V74, GCC 14.2, Rust 1.92.0,

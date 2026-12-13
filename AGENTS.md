@@ -432,7 +432,8 @@ See the [capability roadmap](docs/roadmap.md) for Phases 7–24 and the [62-idea
 
 - [x] Explicit task ownership, bounded queues, checked worker effects, cooperative cancellation and shutdown.
 - [x] Demonstrate multiple clients, overload, error handling, deadlines, drain and verified nginx TLS on loopback; [record throughput, tail latency and memory](docs/decisions/phase-7.md).
-- [ ] Independently sign off on [the worker review](docs/decisions/phase-17.md#phase-7-review) and confirm the native CI matrix before release.
+- [x] Independently [review the worker boundary and correct bootstrap capture handling](docs/decisions/phase-17.md#independent-review) for #69.
+- [ ] Confirm the native CI matrix and bootstrap checks on the corrected Phase 17 revision before release.
 - [ ] Obtain a human deployment and rollback report from an independent operator for [Paddock](examples/paddock). Automated rehearsals do not count.
 - [x] Build and distribute the same [lap viewer](examples/lap_viewer) for desktop and browser, restore pinned sources offline and [independently check the result](docs/decisions/phase-8.md#independent-review).
 - [x] Run a two-dimensional [heat grid](examples/heat_grid) on GPU and CPU; [verify ownership, output, transfers, fallback and crossover](docs/decisions/phase-10.md#independent-review).
@@ -485,21 +486,26 @@ python eval/phase6/regrade.py                      # grade every published Phase
 
 Thorn needs a C compiler: `clang` or `gcc` on PATH, or `python -m ziglang cc` from the benchmark requirements. `THORN_CC` picks one explicitly, and on Unix `THORN_CACHE` selects the parent of the private build cache. Windows builds use private temporary workspaces.
 
-### Replaying the signed arithmetic property test
+### Replaying the arithmetic and map property tests
 
-[Issue #59](https://github.com/skylarryan212-maker/Thorn/issues/59) adds one
-hosted family alongside `bench/guardfuzz`. Run
-`cargo test --locked -p thorn --test signed_divmod -- --nocapture`
-or the usual workspace suite. The [test](compiler/tests/signed_divmod.rs)
-uses the normal Thorn CLI and C toolchain, replaying seeds 23, 59 and
-20261213 against a widened integer model of `//` and `%`. Divisors are
-nonzero and the unrepresentable quotient `i64::MIN // -1` is excluded.
+[Issue #59](https://github.com/skylarryan212-maker/Thorn/issues/59) adds two
+hosted families alongside `bench/guardfuzz`. Run both with
+`cargo test --locked -p thorn --test signed_divmod --test map_order -- --nocapture`
+or the usual workspace suite. Both use the normal Thorn CLI and C toolchain
+with seeds 23, 59 and 20261213.
 
-A wrong numeric answer has to reproduce with the same quotient and remainder
-error directions before the test writes a temporary `.th` / `.in` / `.out`
-fixture. The reducer tries a single row and smaller operands. If removing
-other rows loses the failure, it keeps the original batch. Review the
-three files before copying them to `tests/run/`.
-The expected file comes from the model. Build, process and I/O failures
-fail the test separately and are not reduced. The truncation control is a
-deliberate mock mismatch, not a compiler change or a reported defect.
+- [Signed arithmetic](compiler/tests/signed_divmod.rs) compares `//` and `%`
+  against a widened integer model. Divisors are nonzero and the
+  unrepresentable quotient `i64::MIN // -1` is excluded.
+- [Map order](compiler/tests/map_order.rs) updates a key, saves a copy,
+  then removes and reinserts the key. Its position must be last in the
+  changed map and unchanged in the copy. Inputs are map size (1–257)
+  and the key's original zero-based position.
+
+The [shared reducer](compiler/tests/pair_cases/mod.rs) tries a single row
+and smaller valid inputs. A wrong answer must reproduce with the same
+error direction in each output column. If removing other rows loses
+the failure, it keeps the original batch. Review the temporary `.th`,
+`.in` and model-generated `.out` files before copying them to `tests/run/`.
+Build, process and I/O failures fail separately and are not reduced.
+The truncation and key-position controls inject mock responses only.
