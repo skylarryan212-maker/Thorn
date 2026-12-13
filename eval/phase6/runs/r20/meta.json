@@ -1,0 +1,52 @@
+{
+ "run": "r20",
+ "project": "laps",
+ "language": "thorn",
+ "model": "sonnet",
+ "reference": "quick",
+ "dir": "%TEMP%/p6/r20",
+ "sessions": [
+  "e5661dd9-2d84-4d1a-a271-945c93916362",
+  "e5661dd9-2d84-4d1a-a271-945c93916362",
+  "e5661dd9-2d84-4d1a-a271-945c93916362",
+  "e5661dd9-2d84-4d1a-a271-945c93916362"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 137.8,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 25,
+   "reply": "DONE",
+   "session": "e5661dd9-2d84-4d1a-a271-945c93916362"
+  },
+  "2": {
+   "seconds": 33.0,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 4,
+   "reply": " and 60,000 ms.\n  - `tests/commands.th` has the report's case, in `fixtures/gaps.csv`. The third row now shows `+0.675`, where the old code gave `+0.200`. It also checks `--min-laps` on that file, and `laps car` with times such as `2:05.007`.\n- **README:** it now lists the new fixture and test file.",
+   "session": "e5661dd9-2d84-4d1a-a271-945c93916362"
+  },
+  "3": {
+   "seconds": 78.3,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 8,
+   "reply": "DONE",
+   "session": "e5661dd9-2d84-4d1a-a271-945c93916362"
+  },
+  "4": {
+   "seconds": 61.1,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 9,
+   "reply": "DONE",
+   "session": "e5661dd9-2d84-4d1a-a271-945c93916362"
+  }
+ }
+}

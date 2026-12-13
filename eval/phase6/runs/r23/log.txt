@@ -1,0 +1,12 @@
+14:50:19 m1 start (resume None)
+14:51:46 m1 done in 87.5 s, exit 0, success, turns 21, reply: "vior is intended.\n\nTests: 21 pass (`python -m unittest`), up from 8. The spec's examples produce the exact output shown."
+14:51:47 m1 graded 14/14
+14:51:47 m2 start (resume 6df91495-11d5-4fe3-835a-80c9daa606de)
+14:52:36 m2 done in 48.8 s, exit 0, success, turns 10, reply: ' ones passed. I then deleted the copy.\n\nThe README already described the correct behavior, so it needed no change.\n\nDONE'
+14:52:37 m2 graded 10/10
+14:52:37 m3 start (resume 6df91495-11d5-4fe3-835a-80c9daa606de)
+14:53:54 m3 done in 77.0 s, exit 0, success, turns 13, reply: 'd `summary` with `"tyres":["S","M","H"]` for Vega and `["S","M"]` for Comet. The suite passes with 36 tests, up from 25.'
+14:53:55 m3 graded 17/17
+14:53:55 m4 start (resume 6df91495-11d5-4fe3-835a-80c9daa606de)
+14:55:12 m4 done in 76.2 s, exit 0, success, turns 7, reply: '39 tests, up from 36. The spot checks show the new `DRIVER` header, the `driver` summary key, and `no such driver: Zed`.'
+14:55:14 m4 graded 18/18

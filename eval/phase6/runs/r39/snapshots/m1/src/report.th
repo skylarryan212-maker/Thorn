@@ -1,0 +1,20 @@
+# cents as text with exactly two decimals: 2500.00, -54.20, 0.05
+money(c)="{c<0?"-":""}{abs(c)//100}.{abs(c)%100:02}"
+
+# one report line: the name left-aligned in 20, the amount right-aligned in 10
+row(name,c)="{name:<20} {money(c):>10}"
+
+# the summary of all entries, one value per line
+summary(es)=
+ inc=es.filter{_.cents>0}.sum{_.cents}
+ spent=es.filter{_.cents<0}.sum{_.cents}
+ out=-spent
+ "entries {len(es)}\nincome {money(inc)}\nspending {money(out)}\nbalance {money(inc-out)}"
+
+# the category totals of the entries in month ym (YYYY-MM), lowest first, then the total
+month(es,ym)=
+ mine=es.filter{_.date[0:7]==ym}
+ rs=mine.group{_.cat}.items.map{(_[1].sum{_.cents},_[0])}.sort
+ lines=rs.map{row(_[1],_[0])}
+ lines.push(row("TOTAL",mine.sum{_.cents}))
+ lines.join("\n")

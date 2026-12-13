@@ -1,0 +1,12 @@
+14:59:39 m1 start (resume None)
+15:02:33 m1 done in 174.6 s, exit 0, success, turns 28, reply: 'DONE'
+15:02:36 m1 graded 14/14
+15:02:36 m2 start (resume 34dc622e-3e11-4486-a089-8c4858598d79)
+15:03:09 m2 done in 33.5 s, exit 0, success, turns 8, reply: 'the test stopped at the clock failure first. The old code computes +0.200 for that row, which matches your report.\n\nDONE'
+15:03:12 m2 graded 10/10
+15:03:12 m3 start (resume 34dc622e-3e11-4486-a089-8c4858598d79)
+15:05:59 m3 done in 167.4 s, exit 0, success, turns 34, reply: 'DONE'
+15:06:02 m3 graded 17/17
+15:06:02 m4 start (resume 34dc622e-3e11-4486-a089-8c4858598d79)
+15:07:33 m4 done in 91.1 s, exit 0, success, turns 19, reply: 'DONE'
+15:07:36 m4 graded 18/18

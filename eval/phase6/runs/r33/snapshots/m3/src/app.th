@@ -1,0 +1,33 @@
+use ledger
+
+usage="usage: budget summary FILE... | budget month YYYY-MM FILE... | budget check LIMITS YYYY-MM FILE..."
+
+run(a):[str]!str=
+ n=len(a)
+ if n>=2&&a[0]=="summary":
+  return ledger.summary(load_all(a[1:])?)
+ if n>=3&&a[0]=="month"&&ledger.ok_month(a[1]):
+  return ledger.month(load_all(a[2:])?,a[1])
+ if n>=4&&a[0]=="check"&&ledger.ok_month(a[2]):
+  ls=load_limits(a[1])?
+  return ledger.check(load_all(a[3:])?,ls,a[2])
+ Err(usage)
+
+# all the entries of the files, in the order named; errors name the file
+load_all(paths):[ledger.Entry]!str=
+ es:[ledger.Entry]=[]
+ for p in paths:
+  for e in load(p)?:es.push(e)
+ es
+
+load(path):[ledger.Entry]!str=
+ text=read(path)??return Err("cannot read {path}")
+ match ledger.parse(text):
+  Ok(es):es
+  Err(e):Err("{path} {e}")
+
+load_limits(path):[ledger.Limit]!str=
+ text=read(path)??return Err("cannot read {path}")
+ match ledger.parse_limits(text):
+  Ok(ls):ls
+  Err(e):Err("{path} {e}")

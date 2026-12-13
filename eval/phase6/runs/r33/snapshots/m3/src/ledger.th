@@ -1,0 +1,128 @@
+# budget file parsing and reports; amounts are integer cents
+type Entry(date,cents,cat)
+
+leap(y)=y%4==0&&(y%100!=0||y%400==0)
+dim(y,m)=m==2?(leap(y)?29:28):(m in [4,6,9,11]?30:31)
+digits(s)=len(s)>0&&s.chars.all{"0"<=_&&_<="9"}
+
+# a year 2000-2099 and a month 01-12 as "YYYY-MM"
+ok_month(s)=
+ if len(s)!=7||s[4]!="-":return false
+ y=s[:4]
+ m=s[5:]
+ if !digits(y)||!digits(m):return false
+ yi=int(y)??0
+ mi=int(m)??0
+ yi>=2000&&yi<=2099&&mi>=1&&mi<=12
+
+ok_date(s)=
+ if len(s)!=10||s[4]!="-"||s[7]!="-":return false
+ if !ok_month(s[:7]):return false
+ d=s[8:]
+ if !digits(d):return false
+ di=int(d)??0
+ di>=1&&di<=dim(int(s[:4])??0,int(s[5:7])??0)
+
+# "+12.50" -> 1250; 0 when the amount is not valid
+cents(s)=
+ t=s
+ neg=false
+ if len(t)>0&&(t[0]=="+"||t[0]=="-"):
+  neg=t[0]=="-"
+  t=t[1:]
+ n=len(t)
+ if n<4||n>10||t[n-3]!=".":return 0
+ w=t[:n-3]
+ f=t[n-2:]
+ if !digits(w)||!digits(f)||len(w)>7:return 0
+ c=(int(w)??0)*100+(int(f)??0)
+ neg?-c:c
+
+ok_cat(s)=len(s)>=1&&len(s)<=20&&s.chars.all{_=="-"||("a"<=_&&_<="z")||("0"<=_&&_<="9")}
+
+fields(line)=line.split(" ").filter{len(_)>0}
+
+# parse one line: Ok(Some entry as a list of one) or Ok([]) for lines to ignore
+parse_line(line,prev):[Entry]!str=
+ fs=fields(line)
+ if len(fs)==0||fs[0].starts("#"):return []
+ if len(fs)<3:return Err("expected DATE AMOUNT CATEGORY")
+ if !ok_date(fs[0]):return Err("bad date")
+ c=cents(fs[1])
+ if c==0:return Err("bad amount")
+ if !ok_cat(fs[2]):return Err("bad category")
+ if fs[0]<prev:return Err("out of date order")
+ [Entry(fs[0],c,fs[2])]
+
+# parse a whole budget text; errors are "line N: PROBLEM"
+parse(text):[Entry]!str=
+ es:[Entry]=[]
+ prev=""
+ for i,line in text.lines.enumerate:
+  match parse_line(line,prev):
+   Ok(r):
+    for e in r:
+     es.push(e)
+     prev=e.date
+   Err(p):return Err("line {i+1}: {p}")
+ es
+
+# 123456 -> "1234.56", -5 -> "-0.05"
+money(c)=
+ a=abs(c)
+ s="{a//100}.{a%100:02}"
+ c<0?"-"+s:s
+
+summary(es:[Entry])=
+ inc=0
+ sp=0
+ for e in es:
+  if e.cents>0:inc+=e.cents
+  else:sp-=e.cents
+ ["entries {len(es)}","income {money(inc)}","spending {money(sp)}","balance {money(inc-sp)}"]
+
+month(es:[Entry],m:str)=
+ tot:{str:int}={}
+ all=0
+ for e in es:
+  if e.date[:7]==m:
+   tot[e.cat]+=e.cents
+   all+=e.cents
+ rows=tot.items.sort{(_[1],_[0])}
+ out=rows.map{"{_[0]:<20} {money(_[1]):>10}"}
+ t="TOTAL"
+ out+["{t:<20} {money(all):>10}"]
+
+type Limit(cat,cents)
+
+# an unsigned amount, as in a limits file; 0 when not valid
+limit_cents(s)=len(s)>0&&(s[0]=="+"||s[0]=="-")?0:cents(s)
+
+# parse a limits text; errors are "line N: PROBLEM"
+parse_limits(text):[Limit]!str=
+ ls:[Limit]=[]
+ seen:{str}=set()
+ for i,line in text.lines.enumerate:
+  fs=fields(line)
+  if len(fs)==0||fs[0].starts("#"):continue
+  p=""
+  if len(fs)!=2:p="expected CATEGORY AMOUNT"
+  elif !ok_cat(fs[0]):p="bad category"
+  elif limit_cents(fs[1])==0:p="bad amount"
+  elif fs[0] in seen:p="duplicate category"
+  if p!="":return Err("line {i+1}: {p}")
+  seen.add(fs[0])
+  ls.push(Limit(fs[0],limit_cents(fs[1])))
+ ls
+
+# the categories over their limit in month m, largest excess first
+check(es:[Entry],ls:[Limit],m:str)=
+ sp:{str:int}={}
+ for e in es:
+  if e.cents<0&&e.date[:7]==m:sp[e.cat]-=e.cents
+ over=[]
+ for l in ls:
+  s=sp.get(l.cat,0)
+  if s>l.cents:over.push((s-l.cents,l.cat,s,l.cents))
+ if len(over)==0:return ["within limits"]
+ over.sort{(-_[0],_[1])}.map{"{_[1]} over by {money(_[0])} (spent {money(_[2])} of {money(_[3])})"}

@@ -1,0 +1,10 @@
+use cli
+use std.path
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+# Bug: GAP was measured from the car in the row above, not from the leader.
+g=path.join("fixtures","gaps.csv")
+check(cli.run(["table",g])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Alpha           1 1:11.425 1:11.425 1:11.425        -\n  2 Bravo           1 1:11.900 1:11.900 1:11.900   +0.475\n  3 Charlie         1 1:12.100 1:12.100 1:12.100   +0.675")
+# Bug: seconds below ten lost their leading zero, in every command that prints times.
+s=path.join("fixtures","secs.csv")
+check(cli.run(["table",s])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            2 1:05.123 1:07.561 1:07.561        -")
+check(cli.run(["car",s,"Vega"])?,"Vega: 2 laps, best 1:05.123 on lap 1\n  1 1:05.123 best\n  2 1:10.000 +4.877")

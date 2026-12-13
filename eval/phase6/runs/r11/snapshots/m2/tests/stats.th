@@ -1,0 +1,8 @@
+use stats
+check(got:int,want:int)=if got!=want:panic("got {got}, want {want}")
+check(stats.median([5]),5)
+check(stats.median([9,1,5]),5)
+check(stats.median([4,2]),3)
+check(stats.median([1,2]),1)
+check(stats.median([10,1,4,7]),5)
+check(stats.median([3,3,4,4]),3)

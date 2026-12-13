@@ -1,0 +1,15 @@
+use cli
+use timefmt
+use std.path
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+# seconds below ten keep their leading zero (was 1:5.123)
+for ms,want in [(65123,"1:05.123"),(5000,"0:05.000"),(9999,"0:09.999"),(60000,"1:00.000"),(69999,"1:09.999"),(125009,"2:05.009"),(599999,"9:59.999"),(600000,"10:00.000"),(86400000,"1440:00.000")]:check(timefmt.clock(ms),want)
+for ms,want in [(475,"+0.475"),(675,"+0.675"),(0,"+0.000"),(1005,"+1.005"),(65123,"+65.123")]:check(timefmt.gap(ms),want)
+# GAP is measured from the leader, not from the car ahead (was +0.475, +0.200)
+g=path.join("fixtures","gaps.csv")
+hd="POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP"
+check(cli.run(["table",g])?,hd+"\n  1 Alfa            1 1:11.425 1:11.425 1:11.425        -\n  2 Beta            1 1:11.900 1:11.900 1:11.900   +0.475\n  3 Cole            1 1:12.100 1:12.100 1:12.100   +0.675")
+# seconds below ten in the commands that print times: car and table
+t=path.join("fixtures","times.csv")
+check(cli.run(["car",t,"Dune"])?,"Dune: 4 laps, best 1:00.000 on lap 3\n  1 1:05.123 +5.123\n  2 2:05.009 +65.009\n  3 1:00.000 best\n  4 1:09.999 +9.999")
+check(cli.run(["table",t])?,hd+"\n  1 Dune            4 1:00.000 1:20.032 1:07.561        -")

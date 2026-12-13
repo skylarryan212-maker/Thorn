@@ -1,0 +1,52 @@
+{
+ "run": "r01",
+ "project": "laps",
+ "language": "thorn",
+ "model": "sonnet",
+ "reference": "full",
+ "dir": "%TEMP%/p6/r01",
+ "sessions": [
+  "2481f203-d94f-480e-adbe-e550b9eca98a",
+  "2481f203-d94f-480e-adbe-e550b9eca98a",
+  "2481f203-d94f-480e-adbe-e550b9eca98a",
+  "2481f203-d94f-480e-adbe-e550b9eca98a"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 90.0,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 13,
+   "reply": "DONE",
+   "session": "2481f203-d94f-480e-adbe-e550b9eca98a"
+  },
+  "2": {
+   "seconds": 71.7,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 7,
+   "reply": "d `fixtures/short.csv`). The gaps test uses your 1:11.425 / 1:11.900 / 1:12.100 example, and the other tests cover seconds below ten in `table` and `car`. With both bugs put back, `commands.th`, `gaps.th` and `timefmt.th` all fail. I then restored the fixes and listed the new fixtures in the README.",
+   "session": "2481f203-d94f-480e-adbe-e550b9eca98a"
+  },
+  "3": {
+   "seconds": 112.4,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 8,
+   "reply": "DONE",
+   "session": "2481f203-d94f-480e-adbe-e550b9eca98a"
+  },
+  "4": {
+   "seconds": 82.6,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 9,
+   "reply": "DONE",
+   "session": "2481f203-d94f-480e-adbe-e550b9eca98a"
+  }
+ }
+}

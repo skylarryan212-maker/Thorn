@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 3,
+ "duration_ms": 15335,
+ "duration_api_ms": 62218,
+ "result": "DONE\n\nCauses:\n- **GAP:** `table` in `src/report.rs` subtracted the previous row's best lap, so it showed the gap to the car ahead. It now subtracts the leader's best lap.\n- **Seconds:** `clock` in `src/timefmt.rs` printed seconds with `{}`, so 5 came out as `5`. It now uses `{:02}`, which gives `1:05.123`. That fixes every command that prints times.\n\nI added two tests in `tests/laps.rs`:\n- **`gap_is_from_the_leader`:** uses your three best laps and a fourth car tied with the third. It expects `+0.475`, `+0.675` and `+0.675`.\n- **`seconds_are_zero_padded_everywhere`:** checks `0:09.999`, `1:05.123` and `1:00.000` in both `table` and `car`.\n\nAll 13 tests pass and clippy is clean.",
+ "total_cost_usd": 0.2131256,
+ "usage": {
+  "input_tokens": 8,
+  "cache_creation_input_tokens": 2694,
+  "cache_read_input_tokens": 80250,
+  "output_tokens": 1868,
+  "output_tokens_details": {
+   "thinking_tokens": 155
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 2694,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 332,
+    "cache_read_input_tokens": 28069,
+    "cache_creation_input_tokens": 588,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 588
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-sonnet-5-5": {
+   "inputTokens": 22,
+   "outputTokens": 10614,
+   "thinkingTokens": 1524,
+   "cacheReadInputTokens": 183176,
+   "cacheCreationInputTokens": 22156,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 22156,
+   "webSearchRequests": 0,
+   "costUSD": 0.2131256,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "canonicalModel": "claude-sonnet-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 15.9
+}

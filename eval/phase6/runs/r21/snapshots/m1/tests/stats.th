@@ -1,0 +1,19 @@
+use model
+use stats
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+laps=[model.Lap("Vega",1,73200),model.Lap("Vega",2,71425),model.Lap("Vega",3,72120),model.Lap("Comet",1,73010),model.Lap("Comet",2,72460),model.Lap("Comet",3,72190),model.Lap("Even",1,70000),model.Lap("Even",2,80000),model.Lap("Even",3,71001),model.Lap("Even",4,90000),model.Lap("Solo",1,69000)]
+names(rs:[model.CarStats]):str=rs.map{_.car}.join(",")
+# the minimum number of laps filters cars out before the ordering
+check(names(stats.standings(laps,1)),"Solo,Even,Vega,Comet")
+check(names(stats.standings(laps,2)),"Even,Vega,Comet")
+check(names(stats.standings(laps,4)),"Even")
+check(names(stats.standings(laps,5)),"")
+# an even count: the median is the mean of the two middle times, rounded down
+rs=stats.standings(laps,1)
+e=rs[1]
+check("{e.car} {e.laps} {e.best} {e.mean} {e.median}","Even 4 70000 77750 75500")
+# one lap: the median is that lap
+check("{rs[0].car} {rs[0].median}","Solo 69000")
+v=stats.standings(laps,3)
+check(names(v),"Even,Vega,Comet")
+check("{v[1].car} {v[1].median} {v[2].car} {v[2].median}","Vega 72120 Comet 72460")

@@ -1,0 +1,42 @@
+{
+ "run": "r32",
+ "project": "budget",
+ "language": "python",
+ "model": "sonnet",
+ "reference": null,
+ "dir": "%TEMP%/p6/r32",
+ "sessions": [
+  "54aaa5ad-3136-40eb-85a2-9c73f8b9f448",
+  "54aaa5ad-3136-40eb-85a2-9c73f8b9f448",
+  "54aaa5ad-3136-40eb-85a2-9c73f8b9f448"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 65.0,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 11,
+   "reply": "DONE",
+   "session": "54aaa5ad-3136-40eb-85a2-9c73f8b9f448"
+  },
+  "2": {
+   "seconds": 94.1,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 16,
+   "reply": "arent folder. The scratch directory and temp files are deleted, and nothing else outside the project was changed.\n\nAll 36 tests pass, and `budget check fixtures/budget.txt fixtures/limits.txt 2026-03` prints the README's example output. I added `fixtures/limits.txt` as the example limits file.\n\nDONE",
+   "session": "54aaa5ad-3136-40eb-85a2-9c73f8b9f448"
+  },
+  "3": {
+   "seconds": 73.6,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 21,
+   "reply": "DONE",
+   "session": "54aaa5ad-3136-40eb-85a2-9c73f8b9f448"
+  }
+ }
+}

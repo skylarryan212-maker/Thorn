@@ -1,0 +1,12 @@
+14:46:19 m1 start (resume None)
+14:48:16 m1 done in 117.6 s, exit 0, success, turns 19, reply: 'r.\n\n**Note:** early on I wrote a scratch file to `/tmp/s.out`, which is outside the project. I deleted it straight away.'
+14:48:18 m1 graded 14/14
+14:48:18 m2 start (resume 2621345c-d538-4932-9ff8-7325ddcc22a4)
+14:49:33 m2 done in 75.2 s, exit 0, success, turns 14, reply: 'README.md`: states that seconds always have two digits, as in `1:05.123`.\n- `target/laps.exe` is rebuilt with the fixes.'
+14:49:35 m2 graded 10/10
+14:49:35 m3 start (resume 2621345c-d538-4932-9ff8-7325ddcc22a4)
+14:51:46 m3 done in 130.9 s, exit 0, success, turns 17, reply: 'time problem first.\n\nThe suite passes (5 test files), `thorn fmt --check` is clean, and the spec examples match exactly.'
+14:51:48 m3 graded 17/17
+14:51:48 m4 start (resume 2621345c-d538-4932-9ff8-7325ddcc22a4)
+14:53:20 m4 done in 91.8 s, exit 0, success, turns 19, reply: 'arch of the source and tests finds "car" only in the `car` alias, the old-header support, and the tests that cover them.'
+14:53:23 m4 graded 18/18

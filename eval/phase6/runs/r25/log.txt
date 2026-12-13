@@ -1,0 +1,12 @@
+14:53:29 m1 start (resume None)
+14:55:46 m1 done in 137.4 s, exit 0, success, turns 33, reply: 'aces and 10-digit values are usage errors.\n- `--min-laps` is an option only for `summary` and `table`. `car` rejects it.'
+14:55:47 m1 graded 14/14
+14:55:47 m2 start (resume 9cb8df10-8aa2-41ad-bd51-42d22bca87e9)
+14:56:18 m2 done in 30.8 s, exit 0, success, turns 6, reply: ': four tests failed, and with the fixes restored all 23 pass. Clippy reports no warnings and `cargo fmt --check` passes.'
+14:56:19 m2 graded 10/10
+14:56:19 m3 start (resume 9cb8df10-8aa2-41ad-bd51-42d22bca87e9)
+14:57:58 m3 done in 99.0 s, exit 0, success, turns 22, reply: 'e first one from the left.\n- `tyres` output is separated by single spaces, as in your example, not aligned into columns.'
+14:57:59 m3 graded 17/17
+14:57:59 m4 start (resume 9cb8df10-8aa2-41ad-bd51-42d22bca87e9)
+14:59:29 m4 done in 89.9 s, exit 0, success, turns 20, reply: '`, because a single argument after `summary` is treated as a file name. Tell me if you want a usage error for that case.'
+14:59:31 m4 graded 18/18

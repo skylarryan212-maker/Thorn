@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 38,
+ "duration_ms": 270566,
+ "duration_api_ms": 217028,
+ "result": "DONE\n\nMilestone 1 is finished: `budget summary` and `budget month` are implemented, with tests, and `thorn test` passes all 3 test files. `thorn fmt --check` and `thorn check` are clean.\n\nWhat's in place:\n- **Code:** `src/main.th` (entry point), `src/cli.th` (argument handling and usage errors), `src/ledger.th` (parsing and validation), `src/report.th` (summary, month, money formatting). The greeting files are removed.\n- **Tests:** `tests/ledger.th`, `tests/report.th`, `tests/cli.th`, covering the rules and error cases, including the first-bad-line order and the spec's example outputs.\n- **Fixtures:** `fixtures/bad.txt` added for the bad-line error case.\n- **README:** rewritten to document the file format, commands, errors, layout, and build/run/test.\n\nI also built the binary and checked it end to end: stdout is empty on errors, and exit status is 1. The summary and March output match the spec examples.\n\nChoices you should know about:\n- **Error prefix:** Thorn v1 has no stderr function, so errors go through a top-level `?`. That prints the message after the source location, e.g. `C:/.../src/main.th:2: error: line 2: bad amount`. The spec allows a prefix, but this one is longer than `error: `. If you want the bare message, that needs a different mechanism.\n- **CRLF:** Windows line endings are accepted. The line splitter drops the `\\r`, so CRLF files parse the same as LF files. The spec doesn't cover this.\n- **Tabs:** only spaces separate fields, as specified. A tab-only line is not treated as blank.\n- **Argument checks first:** usage is checked before the file is read, so `budget month nope.txt 2026-13` reports usage, not \"cannot read\".\n- **Zero totals:** a category whose entries cancel to `0.00` still appears in the month report.",
+ "total_cost_usd": 0.05554981,
+ "usage": {
+  "input_tokens": 68,
+  "cache_creation_input_tokens": 65466,
+  "cache_read_input_tokens": 1754081,
+  "output_tokens": 49818,
+  "output_tokens_details": {
+   "thinking_tokens": 33363
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 65466,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 644,
+    "cache_read_input_tokens": 72458,
+    "cache_creation_input_tokens": 312,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 312
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 68,
+   "outputTokens": 49818,
+   "cacheReadInputTokens": 1754081,
+   "cacheCreationInputTokens": 65466,
+   "webSearchRequests": 0,
+   "costUSD": 0.05554981,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "thinkingTokens": 33363,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 65466,
+   "canonicalModel": "claude-haiku-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 271.1
+}

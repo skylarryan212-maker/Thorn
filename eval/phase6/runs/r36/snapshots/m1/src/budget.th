@@ -1,0 +1,99 @@
+# budget file parsing and reports; amounts are integer cents
+type Entry(date:str,cents:int,cat:str)
+
+usage="usage: budget summary FILE | budget month FILE YYYY-MM"
+
+digits(s)=s.len>0&&s.chars.all{ord(_)>=48&&ord(_)<=57}
+leap(y)=y%4==0&&(y%100!=0||y%400==0)
+dim(y,m)=m==2?(leap(y)?29:28):(m==4||m==6||m==9||m==11?30:31)
+
+# YYYY-MM-DD naming a real day of 2000..2099
+date_ok(s)=
+ if s.len!=10||s[4:5]!="-"||s[7:8]!="-":return false
+ ys=s[0:4]
+ ms=s[5:7]
+ ds=s[8:10]
+ if !(digits(ys)&&digits(ms)&&digits(ds)):return false
+ y=int(ys)??0
+ m=int(ms)??0
+ d=int(ds)??0
+ y>=2000&&y<=2099&&m>=1&&m<=12&&d>=1&&d<=dim(y,m)
+
+# YYYY-MM with a year of 2000..2099
+month_ok(s)=
+ if s.len!=7||s[4:5]!="-":return false
+ ys=s[0:4]
+ ms=s[5:7]
+ if !(digits(ys)&&digits(ms)):return false
+ y=int(ys)??0
+ m=int(ms)??0
+ y>=2000&&y<=2099&&m>=1&&m<=12
+
+# cents of a valid amount, or 0 when the text is not one (a valid amount is never zero)
+cents(s)=
+ neg=s.starts("-")
+ t=(neg||s.starts("+"))?s[1:]:s
+ n=t.len
+ if n<4||n>10||t[n-3:n-2]!=".":return 0
+ ip=t[0:n-3]
+ fp=t[n-2:n]
+ if !(digits(ip)&&digits(fp)):return 0
+ v=(int(ip)??0)*100+(int(fp)??0)
+ neg?-v:v
+
+cat_ok(s)=s.len>=1&&s.len<=20&&s.chars.all{(ord(_)>=97&&ord(_)<=122)||(ord(_)>=48&&ord(_)<=57)||_=="-"}
+
+# the entries of a budget file, or "line N: PROBLEM" for the first bad line
+parse(text:str):[Entry]!str=
+ es:[Entry]=[]
+ prev=""
+ for i,line in text.lines.enumerate:
+  f=line.split(" ").filter{_.len>0}
+  if f.len==0||f[0].starts("#"):continue
+  at="line {i+1}: "
+  if f.len<3:return Err(at+"expected DATE AMOUNT CATEGORY")
+  if !date_ok(f[0]):return Err(at+"bad date")
+  c=cents(f[1])
+  if c==0:return Err(at+"bad amount")
+  if !cat_ok(f[2]):return Err(at+"bad category")
+  if f[0]<prev:return Err(at+"out of date order")
+  prev=f[0]
+  es.push(Entry(f[0],c,f[2]))
+ es
+
+# cents as text: at least one digit before the point, two after, "-" when negative
+money(c:int):str=
+ a=abs(c)
+ sign=c<0?"-":""
+ "{sign}{a//100}.{a%100:02}"
+
+summary(es:[Entry]):str=
+ inc=es.filter{_.cents>0}.sum{_.cents}
+ spend=-es.filter{_.cents<0}.sum{_.cents}
+ "entries {es.len}\nincome {money(inc)}\nspending {money(spend)}\nbalance {money(inc-spend)}"
+
+row(name:str,c:int):str="{name:<20} {money(c):>10}"
+
+month(es:[Entry],ym:str):str=
+ tot:{str:int}={}
+ all=0
+ for e in es:
+  if e.date[0:7]==ym:
+   tot[e.cat]+=e.cents
+   all+=e.cents
+ rows=tot.items.sort{(_[1],_[0])}.map{row(_[0],_[1])}
+ (rows+[row("TOTAL",all)]).join("\n")
+
+# the text a command prints, or its error message
+run(argv:[str]):str!str=
+ match argv:
+  ["summary",f]:
+   match read(f):
+    Ok(t):Ok(summary(parse(t)?))
+    Err(_):Err("cannot read {f}")
+  ["month",f,ym]:
+   if !month_ok(ym):return Err(usage)
+   match read(f):
+    Ok(t):Ok(month(parse(t)?,ym))
+    Err(_):Err("cannot read {f}")
+  _:Err(usage)

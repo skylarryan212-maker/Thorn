@@ -1,0 +1,54 @@
+use ledger
+
+# got must equal want
+same(got,want)=if got!=want:panic("got {got}, want {want}")
+
+usage="usage: budget summary FILE | budget month FILE YYYY-MM | budget check FILE LIMITS YYYY-MM"
+fixture="fixtures/budget.txt"
+limits="fixtures/limits.txt"
+
+# unknown commands and wrong argument counts
+same(ledger.run([]),Err(usage))
+same(ledger.run(["summary"]),Err(usage))
+same(ledger.run(["summary",fixture,"x"]),Err(usage))
+same(ledger.run(["Summary",fixture]),Err(usage))
+same(ledger.run(["report",fixture]),Err(usage))
+same(ledger.run(["month",fixture]),Err(usage))
+same(ledger.run(["month",fixture,"2026-03","x"]),Err(usage))
+same(ledger.run(["check",fixture,"2026-03"]),Err(usage))
+same(ledger.run(["check",fixture,limits]),Err(usage))
+same(ledger.run(["check",fixture,limits,"2026-03","x"]),Err(usage))
+
+# a month that is not YYYY-MM with a year from 2000 to 2099 and a month from 01 to 12
+same(ledger.run(["month",fixture,"2026-3"]),Err(usage))
+same(ledger.run(["month",fixture,"2026-00"]),Err(usage))
+same(ledger.run(["month",fixture,"2026-13"]),Err(usage))
+same(ledger.run(["month",fixture,"1999-12"]),Err(usage))
+same(ledger.run(["month",fixture,"2100-01"]),Err(usage))
+same(ledger.run(["month",fixture,"2026-03-01"]),Err(usage))
+same(ledger.run(["month",fixture,"2026/03"]),Err(usage))
+same(ledger.run(["month",fixture,"march"]),Err(usage))
+same(ledger.run(["check",fixture,limits,"2026-3"]),Err(usage))
+same(ledger.run(["check",fixture,limits,"2100-01"]),Err(usage))
+
+# a file that cannot be read is named as given
+same(ledger.run(["summary","nope/missing.txt"]),Err("cannot read nope/missing.txt"))
+same(ledger.run(["month","nope/missing.txt","2026-03"]),Err("cannot read nope/missing.txt"))
+same(ledger.run(["check","nope/missing.txt",limits,"2026-03"]),Err("cannot read nope/missing.txt"))
+same(ledger.run(["check",fixture,"nope/limits.txt","2026-03"]),Err("cannot read nope/limits.txt"))
+
+# the arguments are checked before the file is read
+same(ledger.run(["month","nope/missing.txt","2026-3"]),Err(usage))
+same(ledger.run(["check","nope/missing.txt",limits,"2026-3"]),Err(usage))
+
+# a file with a bad line is reported by line number, for both commands
+write("target/bad-budget.txt","2026-03-01 -1.00 food\n2026-03-02 -2.00 Food\n")?
+same(ledger.run(["summary","target/bad-budget.txt"]),Err("line 2: bad category"))
+same(ledger.run(["month","target/bad-budget.txt","2026-03"]),Err("line 2: bad category"))
+
+# check reads the budget file first, then the limits file, and reports the first error
+write("target/bad-limits.txt","food 200.00\nfood 100.00\n")?
+same(ledger.run(["check",fixture,"target/bad-limits.txt","2026-03"]),Err("limits line 2: duplicate category"))
+same(ledger.run(["check","target/bad-budget.txt","target/bad-limits.txt","2026-03"]),Err("line 2: bad category"))
+same(ledger.run(["check","target/bad-budget.txt","nope/limits.txt","2026-03"]),Err("line 2: bad category"))
+same(ledger.run(["check",fixture,"nope/limits.txt","2026-03"]),Err("cannot read nope/limits.txt"))

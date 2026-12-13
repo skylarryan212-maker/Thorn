@@ -1,0 +1,2 @@
+use cli
+print(cli.run(args)?)

@@ -1,0 +1,2 @@
+use greeting
+if greeting.hello("Thorn")!="Hello, Thorn!":panic("unexpected greeting")

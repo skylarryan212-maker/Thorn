@@ -1,0 +1,72 @@
+use budget
+chk(name:str,got,want)=if got!=want:panic("{name}: got {got}, want {want}")
+bad(name:str,text:str,want:str)=
+ match budget.parse_limits(text):
+  Ok(_):panic("{name}: accepted")
+  Err(e):chk(name,e,want)
+good(name:str,text:str,n:int)=
+ match budget.parse_limits(text):
+  Ok(m):chk(name,m.len,n)
+  Err(e):panic("{name}: {e}")
+ok(argv:[str]):str=
+ match budget.run(argv):
+  Ok(s):s
+  Err(e):panic("unexpected error {e}")
+err(argv:[str]):str=
+ match budget.run(argv):
+  Ok(s):panic("accepted: {s}")
+  Err(e):e
+ents(text:str)=budget.parse(text)??[]
+lims(text:str)=budget.parse_limits(text)??{}
+
+fx="fixtures/budget.txt"
+lf="fixtures/limits.txt"
+
+good("empty","",0)
+good("comments","\n  \n# c\n  # d\n",0)
+good("two limits","food 200.00\nrent 950.00",2)
+good("limits","a 0.01\nb 9999999.99\n  c   1.50  \n",3)
+bad("one field","food","limits line 1: expected CATEGORY AMOUNT")
+bad("three fields","food 1.00 note","limits line 1: expected CATEGORY AMOUNT")
+bad("line number","# c\n\nfood 1.00\nrent","limits line 4: expected CATEGORY AMOUNT")
+bad("fields before category","A","limits line 1: expected CATEGORY AMOUNT")
+for c in ["A","a_b","abcdefghijklmnopqrstu","é"]:
+ bad("category "+c,"{c} 1.00","limits line 1: bad category")
+for a in ["0.00","+1.00","-1.00","1","1.0","1.000","12345678.00",".50","x","1,00"]:
+ bad("amount "+a,"food {a}","limits line 1: bad amount")
+bad("duplicate","food 1.00\nrent 1.00\nfood 2.00","limits line 3: duplicate category")
+bad("order","A 0\nfood 1.00","limits line 1: bad category")
+bad("order amount","food x\nfood 1.00\nfood","limits line 1: bad amount")
+bad("order dup","a 1.00\na 0.00","limits line 2: bad amount")
+bad("first bad","a 1.00\nb\na 1.00","limits line 2: expected CATEGORY AMOUNT")
+
+chk("usage",budget.usage,"usage: budget summary FILE | budget month FILE YYYY-MM | budget check FILE LIMITS YYYY-MM")
+chk("fixture march",ok(["check",fx,lf,"2026-03"]),"food over by 54.20 (spent 254.20 of 200.00)")
+chk("fixture april",ok(["check",fx,lf,"2026-04"]),"within limits")
+chk("fixture empty month",ok(["check",fx,lf,"2026-05"]),"within limits")
+
+es=ents("2026-01-01 -60.00 a\n2026-01-02 +99.00 a\n2026-01-03 -5.50 b\n2026-01-04 -10.00 c\n2026-01-05 -11.00 d\n2026-01-06 -10.00 e\n2026-02-01 -99.00 b")
+ls=lims("a 50.00\nb 5.50\nc 5.00\nd 5.00\ne 5.00\nunused 1.00")
+chk("order",budget.check(es,ls,"2026-01"),"a over by 10.00 (spent 60.00 of 50.00)\nd over by 6.00 (spent 11.00 of 5.00)\nc over by 5.00 (spent 10.00 of 5.00)\ne over by 5.00 (spent 10.00 of 5.00)")
+chk("order sorted",budget.check(es,lims("e 5.00\nc 5.00\na 50.00"),"2026-01"),"a over by 10.00 (spent 60.00 of 50.00)\nc over by 5.00 (spent 10.00 of 5.00)\ne over by 5.00 (spent 10.00 of 5.00)")
+chk("exactly at limit",budget.check(es,lims("b 5.50"),"2026-01"),"within limits")
+chk("income ignored",budget.check(ents("2026-01-01 +500.00 a"),lims("a 1.00"),"2026-01"),"within limits")
+chk("income not netted",budget.check(es,lims("a 1.00"),"2026-01"),"a over by 59.00 (spent 60.00 of 1.00)")
+chk("other month",budget.check(es,lims("b 5.00"),"2026-02"),"b over by 94.00 (spent 99.00 of 5.00)")
+chk("month without spending",budget.check(es,lims("b 5.00"),"2026-03"),"within limits")
+chk("no limits",budget.check(es,{},"2026-01"),"within limits")
+chk("no entries",budget.check([],lims("a 1.00"),"2026-01"),"within limits")
+
+u=budget.usage
+chk("no args",err(["check"]),u)
+chk("check few",err(["check",fx,lf]),u)
+chk("check extra",err(["check",fx,lf,"2026-03","x"]),u)
+for m in ["2026-3","2026-13","2026-00","1999-12","2100-01","2026-03-01",""]:
+ chk("month "+m,err(["check",fx,lf,m]),u)
+chk("usage before read",err(["check","none.txt","none2.txt","bad"]),u)
+chk("cannot read file",err(["check","none.txt",lf,"2026-03"]),"cannot read none.txt")
+chk("cannot read limits",err(["check",fx,"none2.txt","2026-03"]),"cannot read none2.txt")
+chk("file read first",err(["check","none.txt","none2.txt","2026-03"]),"cannot read none.txt")
+chk("directory limits",err(["check",fx,"fixtures","2026-03"]),"cannot read fixtures")
+chk("limits file is not a budget file",err(["check",lf,fx,"2026-03"]),"line 2: expected DATE AMOUNT CATEGORY")
+chk("budget file is not a limits file",err(["check",fx,fx,"2026-03"]),"limits line 2: expected CATEGORY AMOUNT")

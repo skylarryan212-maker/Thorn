@@ -1,0 +1,52 @@
+{
+ "run": "r15",
+ "project": "laps",
+ "language": "thorn",
+ "model": "sonnet",
+ "reference": "quick",
+ "dir": "%TEMP%/p6/r15",
+ "sessions": [
+  "8b857cea-0278-4a6d-9c32-0b436abe244b",
+  "8b857cea-0278-4a6d-9c32-0b436abe244b",
+  "8b857cea-0278-4a6d-9c32-0b436abe244b",
+  "8b857cea-0278-4a6d-9c32-0b436abe244b"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 130.6,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 19,
+   "reply": "DONE",
+   "session": "8b857cea-0278-4a6d-9c32-0b436abe244b"
+  },
+  "2": {
+   "seconds": 59.1,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 7,
+   "reply": "and `+0.675`.\n  - `tests/commands.th` also gains `car` and `table` checks on the new `fixtures/short.csv`, which has laps with seconds below ten.\n  - With the padding reverted, two of the three test files fail. All three pass with the fix.\n- **README:** the fixture list now covers the two new files.",
+   "session": "8b857cea-0278-4a6d-9c32-0b436abe244b"
+  },
+  "3": {
+   "seconds": 85.2,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 11,
+   "reply": "DONE",
+   "session": "8b857cea-0278-4a6d-9c32-0b436abe244b"
+  },
+  "4": {
+   "seconds": 76.2,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 9,
+   "reply": "DONE",
+   "session": "8b857cea-0278-4a6d-9c32-0b436abe244b"
+  }
+ }
+}

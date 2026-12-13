@@ -1,0 +1,52 @@
+{
+ "run": "r22",
+ "project": "laps",
+ "language": "rust",
+ "model": "haiku",
+ "reference": null,
+ "dir": "%TEMP%/p6/r22",
+ "sessions": [
+  "1b706466-79d9-4a1b-99c4-a3fd1c7ad5bc",
+  "1b706466-79d9-4a1b-99c4-a3fd1c7ad5bc",
+  "1b706466-79d9-4a1b-99c4-a3fd1c7ad5bc",
+  "1b706466-79d9-4a1b-99c4-a3fd1c7ad5bc"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 120.9,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 20,
+   "reply": "ts` is clean, and `cargo fmt --check` passes after I ran `cargo fmt`, which rewrote some lines in `cli.rs`, `parse.rs` and `tests/laps.rs`. The two spec examples match byte for byte. The README covers the new JSON field, the MEDIAN column, the `--min-laps` section, the usage line and the error list.",
+   "session": "1b706466-79d9-4a1b-99c4-a3fd1c7ad5bc"
+  },
+  "2": {
+   "seconds": 36.7,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 6,
+   "reply": ".\n- `clock_format` now also checks 65,123, 9,999 and 10,000 ms.\n\nTo confirm the tests would have caught the bugs, I reintroduced both in a scratch copy of the sources. Five tests failed. I then restored the fixes, and all 16 tests pass. `cargo fmt --check` and `cargo clippy --all-targets` are clean.",
+   "session": "1b706466-79d9-4a1b-99c4-a3fd1c7ad5bc"
+  },
+  "3": {
+   "seconds": 778.6,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 1,
+   "reply": "mand that was stopped is the mangled heredoc attempt from milestone 3. It never applied any edits. I redid all of that work with the file tools and verified it afterward: 22 tests pass, the spec outputs match, and fmt and clippy are clean. So nothing needs restarting. Milestone 3 stands as reported.",
+   "session": "1b706466-79d9-4a1b-99c4-a3fd1c7ad5bc"
+  },
+  "4": {
+   "seconds": 101.7,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 25,
+   "reply": " is a judgment call; say if you want it renamed too.\n- **Checks:** `cargo test` passes all 24 tests, and `cargo fmt --check` and `cargo clippy --all-targets` are clean. I also checked the binary against the spec: the usage line, the `DRIVER` header, the `car` alias, and the error messages all match.",
+   "session": "1b706466-79d9-4a1b-99c4-a3fd1c7ad5bc"
+  }
+ }
+}

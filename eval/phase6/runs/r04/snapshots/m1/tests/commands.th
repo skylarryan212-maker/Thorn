@@ -1,0 +1,22 @@
+use cli
+use std.path
+f=path.join("fixtures","laps.csv")
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+check(cli.run(["summary",f])?,"{\"file\":\"laps.csv\",\"results\":[{\"car\":\"Vega\",\"laps\":3,\"best_ms\":71425,\"mean_ms\":72248,\"median_ms\":72120},{\"car\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460}]}")
+check(cli.run(["table",f])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            3 1:11.425 1:12.248 1:12.120        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765")
+check(cli.run(["car",f,"Vega"])?,"Vega: 3 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775\n  2 1:11.425 best\n  3 1:12.120 +0.695")
+fails(a:[str],want:str)=
+ match cli.run(a):
+  Ok(_):panic("accepted {a}")
+  Err(e):check(e,want)
+fails(["car",f,"Zed"],"no such car: Zed")
+fails(["summary","missing.csv"],"cannot read missing.csv")
+for a in [[],["summary"],["table","a","b"],["lap",f]]:fails(a,cli.usage)
+# --min-laps
+check(cli.run(["table","--min-laps","3",f])?,cli.run(["table",f])?)
+check(cli.run(["summary","--min-laps","1",f])?,cli.run(["summary",f])?)
+check(cli.run(["summary","--min-laps","4",f])?,"{\"file\":\"laps.csv\",\"results\":[]}")
+check(cli.run(["table","--min-laps","004",f])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP")
+check(cli.run(["table","--min-laps","999999999",f])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP")
+for a in [["summary","--min-laps","0",f],["table","--min-laps","",f],["table","--min-laps","-1",f],["table","--min-laps","+1",f],["table","--min-laps","1.5",f],["table","--min-laps","x",f],["table","--min-laps","1000000000",f],["table","--min-laps","1"],["table","--min-laps",f],["car","--min-laps","1",f],["table",f,"--min-laps","1"],["table","--min-laps","0","missing.csv"]]:fails(a,cli.usage)
+fails(["table","--min-laps","1","missing.csv"],"cannot read missing.csv")
