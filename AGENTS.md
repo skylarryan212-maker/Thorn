@@ -479,3 +479,22 @@ python eval/phase6/regrade.py                      # grade every published Phase
 ```
 
 Thorn needs a C compiler: `clang` or `gcc` on PATH, or `python -m ziglang cc` from the benchmark requirements. `THORN_CC` picks one explicitly, and on Unix `THORN_CACHE` selects the parent of the private build cache. Windows builds use private temporary workspaces.
+
+### Replaying the signed arithmetic property test
+
+[Issue #59](https://github.com/skylarryan212-maker/Thorn/issues/59) adds one
+hosted family alongside `bench/guardfuzz`. Run
+`cargo test --locked -p thorn --test signed_divmod -- --nocapture`
+or the usual workspace suite. The [test](compiler/tests/signed_divmod.rs)
+uses the normal Thorn CLI and C toolchain, replaying seeds 23, 59 and
+20261213 against a widened integer model of `//` and `%`. Divisors are
+nonzero and the unrepresentable quotient `i64::MIN // -1` is excluded.
+
+A wrong numeric answer has to reproduce with the same quotient and remainder
+error directions before the test writes a temporary `.th` / `.in` / `.out`
+fixture. The reducer tries a single row and smaller operands. If removing
+other rows loses the failure, it keeps the original batch. Review the
+three files before copying them to `tests/run/`.
+The expected file comes from the model. Build, process and I/O failures
+fail the test separately and are not reduced. The truncation control is a
+deliberate mock mismatch, not a compiler change or a reported defect.

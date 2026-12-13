@@ -1,0 +1,4 @@
+# panic: split separator is empty
+s="x"
+d=""
+for i,w in s.split(d).enumerate:print(i,w)

@@ -6,24 +6,31 @@ _car(fields:{str:json.Value}):str!str=
  car=json.text(fields["car"]?)?
  if !car||car.len>128:return Err("invalid car name")
  car
-_ms(v:json.Value):int!str=
- ms=int(v.raw)?
+_ms(raw:str):int!str=
+ ms=int(raw)?
  if ms<=0||ms>86400000:return Err("invalid lap time")
  ms
 _lap(text:str):str!str=
  data=json.fields(json.parse(text)?)?
  car=_car(data)?
- ms=_ms(data["ms"]?)?
+ ms=_ms(data["ms"]?.raw)?
  "{\"car\":"+json.quote(car)+",\"ms\":{ms}}"
 _stint(text:str):str!str=
- data=json.fields(json.parse(text)?)?
+ # fields validates the entire raw document and the actual root type,
+ # including duplicate keys. Avoid validating the same request twice.
+ data=json.fields(json.Value("object",text))?
  car=_car(data)?
- laps=json.elements(data["laps_ms"]?)?
- if !laps||laps.len>4096:return Err("expected 1 to 4096 laps")
+ # This member comes only from a validated JSON object. Every allowed
+ # element is an integer, so it has no embedded commas. A string or
+ # nested value fails integer conversion at its opening delimiter.
+ laps=data["laps_ms"]?
+ if laps.kind!="array":return Err("expected JSON array")
  times:[int]=[]
- for lap in laps:
+ for raw in laps.raw[1:-1].split(","):
+  if times.len>=4096:return Err("expected 1 to 4096 laps")
   if tasks.cancelled():return Err("deadline")
-  times.push(_ms(lap)?)
+  times.push(_ms(raw)?)
+ if !times:return Err("expected 1 to 4096 laps")
  sorted=times.sort
  n=times.len
  # The nearest-rank 90th percentile; ties keep their input order.
