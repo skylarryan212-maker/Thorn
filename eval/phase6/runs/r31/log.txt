@@ -1,0 +1,9 @@
+15:08:03 m1 start (resume None)
+15:16:08 m1 done in 484.9 s, exit 0, success, turns 1, reply: 'd. Its perl edit had no effect, because I had already fixed the test by hand and the full suite passed afterwards.\n\nDONE'
+15:16:09 m1 graded 34/34
+15:16:09 m2 start (resume f9c2a980-345f-46eb-9dcd-02f8bba173e3)
+15:16:46 m2 done in 37.0 s, exit 0, success, turns 4, reply: 'DONE'
+15:16:47 m2 graded 18/18
+15:16:47 m3 start (resume f9c2a980-345f-46eb-9dcd-02f8bba173e3)
+15:18:08 m3 done in 80.8 s, exit 0, success, turns 17, reply: 'DONE'
+15:18:09 m3 graded 21/21

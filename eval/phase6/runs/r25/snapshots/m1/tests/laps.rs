@@ -1,0 +1,279 @@
+use laps::cli::{run, USAGE};
+use laps::parse::parse_laps;
+use laps::stats::standings;
+
+fn fixture() -> String {
+    format!("{}/fixtures/laps.csv", env!("CARGO_MANIFEST_DIR"))
+}
+
+fn uneven() -> String {
+    format!("{}/fixtures/uneven.csv", env!("CARGO_MANIFEST_DIR"))
+}
+
+fn run_args(args: &[&str]) -> Result<String, String> {
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    run(&args).map_err(|e| e.to_string())
+}
+
+#[test]
+fn summary() {
+    assert_eq!(
+        run_args(&["summary", &fixture()]).unwrap(),
+        concat!(
+            r#"{"file":"laps.csv","results":["#,
+            r#"{"car":"Vega","laps":3,"best_ms":71425,"mean_ms":72248,"median_ms":72120},"#,
+            r#"{"car":"Comet","laps":3,"best_ms":72190,"mean_ms":72553,"median_ms":72460}]}"#
+        )
+    );
+}
+
+#[test]
+fn table() {
+    assert_eq!(
+        run_args(&["table", &fixture()]).unwrap(),
+        "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n\
+         \x20 1 Vega            3 1:11.425 1:12.248 1:12.120        -\n\
+         \x20 2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765"
+    );
+}
+
+#[test]
+fn car() {
+    assert_eq!(
+        run_args(&["car", &fixture(), "Vega"]).unwrap(),
+        "Vega: 3 laps, best 1:11.425 on lap 2\n\
+         \x20 1 1:13.200 +1.775\n\
+         \x20 2 1:11.425 best\n\
+         \x20 3 1:12.120 +0.695"
+    );
+}
+
+#[test]
+fn unknown_car() {
+    assert_eq!(
+        run_args(&["car", &fixture(), "Zed"]).unwrap_err(),
+        "no such car: Zed"
+    );
+}
+
+#[test]
+fn usage() {
+    let fixture = fixture();
+    for args in [
+        &[][..],
+        &["summary"][..],
+        &["table", "a", "b"][..],
+        &["lap", &fixture][..],
+    ] {
+        assert_eq!(run_args(args).unwrap_err(), USAGE, "{args:?}");
+    }
+}
+
+#[test]
+fn usage_message() {
+    assert_eq!(
+        USAGE,
+        "usage: laps summary [--min-laps N] FILE | laps table [--min-laps N] FILE | laps car FILE CAR"
+    );
+}
+
+#[test]
+fn unreadable_file() {
+    assert_eq!(
+        run_args(&["summary", "missing.csv"]).unwrap_err(),
+        "cannot read missing.csv"
+    );
+    assert_eq!(
+        run_args(&["table", "--min-laps", "2", "missing.csv"]).unwrap_err(),
+        "cannot read missing.csv"
+    );
+}
+
+#[test]
+fn header_only() {
+    assert_eq!(parse_laps("car,lap,ms\n").unwrap(), vec![]);
+}
+
+#[test]
+fn invalid_input() {
+    let cases = [
+        ("", "line 1: expected car,lap,ms"),
+        ("car,lap\nVega,1,2\n", "line 1: expected car,lap,ms"),
+        ("car,lap,ms\nVega,1\n", "line 2: expected car,lap,ms"),
+        (
+            "car,lap,ms\nVega,1,70000\n\n",
+            "line 3: expected car,lap,ms",
+        ),
+        ("car,lap,ms\nVe ga,1,70000\n", "line 2: bad car"),
+        ("car,lap,ms\nVega,one,70000\n", "line 2: bad lap"),
+        ("car,lap,ms\nVega,1,-5\n", "line 2: bad time"),
+        (
+            "car,lap,ms\nVega,0,70000\n",
+            "line 2: lap or time out of range",
+        ),
+        (
+            "car,lap,ms\nVega,1,86400001\n",
+            "line 2: lap or time out of range",
+        ),
+        (
+            "car,lap,ms\nVega,2,70000\nVega,2,71000\n",
+            "line 3: lap out of order",
+        ),
+    ];
+    for (text, message) in cases {
+        assert_eq!(
+            parse_laps(text).unwrap_err().to_string(),
+            message,
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn clock_always_writes_two_second_digits() {
+    assert_eq!(laps::timefmt::clock(9_500), "0:09.500");
+    assert_eq!(laps::timefmt::clock(60_000), "1:00.000");
+    assert_eq!(laps::timefmt::clock(65_005), "1:05.005");
+}
+
+#[test]
+fn median_of_one_lap_is_that_lap() {
+    let laps = parse_laps("car,lap,ms\nSolo,1,500\n").unwrap();
+    assert_eq!(standings(&laps)[0].median_ms, 500);
+}
+
+#[test]
+fn median_of_two_laps_rounds_down() {
+    // (70000 + 70003) / 2 = 70001.5, rounded down.
+    let laps = parse_laps("car,lap,ms\nDuo,1,70000\nDuo,2,70003\n").unwrap();
+    assert_eq!(standings(&laps)[0].median_ms, 70001);
+}
+
+#[test]
+fn median_of_even_count_is_mean_of_middle_pair() {
+    // Sorted: 1, 2, 3, 100. Middle pair 2 and 3 gives 2.5, so 2; the mean is 26.
+    let laps = parse_laps("car,lap,ms\nQuad,1,100\nQuad,2,3\nQuad,3,1\nQuad,4,2\n").unwrap();
+    let quad = &standings(&laps)[0];
+    assert_eq!(quad.median_ms, 2);
+    assert_eq!(quad.mean_ms, 26);
+}
+
+#[test]
+fn summary_with_min_laps_omits_cars_with_fewer_laps() {
+    assert_eq!(
+        run_args(&["summary", "--min-laps", "2", &uneven()]).unwrap(),
+        concat!(
+            r#"{"file":"uneven.csv","results":["#,
+            r#"{"car":"Vega","laps":3,"best_ms":71425,"mean_ms":72248,"median_ms":72120},"#,
+            r#"{"car":"Comet","laps":3,"best_ms":72190,"mean_ms":72553,"median_ms":72460}]}"#
+        )
+    );
+}
+
+#[test]
+fn summary_without_min_laps_includes_every_car() {
+    assert_eq!(
+        run_args(&["summary", &uneven()]).unwrap(),
+        concat!(
+            r#"{"file":"uneven.csv","results":["#,
+            r#"{"car":"Ghost","laps":1,"best_ms":60000,"mean_ms":60000,"median_ms":60000},"#,
+            r#"{"car":"Vega","laps":3,"best_ms":71425,"mean_ms":72248,"median_ms":72120},"#,
+            r#"{"car":"Comet","laps":3,"best_ms":72190,"mean_ms":72553,"median_ms":72460}]}"#
+        )
+    );
+}
+
+#[test]
+fn table_without_min_laps_includes_every_car() {
+    assert_eq!(
+        run_args(&["table", &uneven()]).unwrap(),
+        "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n\
+         \x20 1 Ghost           1 1:00.000 1:00.000 1:00.000        -\n\
+         \x20 2 Vega            3 1:11.425 1:12.248 1:12.120  +11.425\n\
+         \x20 3 Comet           3 1:12.190 1:12.553 1:12.460  +12.190"
+    );
+}
+
+#[test]
+fn table_with_min_laps_makes_the_quickest_remaining_car_the_leader() {
+    let expected = "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n\
+                    \x20 1 Vega            3 1:11.425 1:12.248 1:12.120        -\n\
+                    \x20 2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765";
+    assert_eq!(
+        run_args(&["table", "--min-laps", "2", &uneven()]).unwrap(),
+        expected
+    );
+    assert_eq!(
+        run_args(&["table", "--min-laps", "3", &fixture()]).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn min_laps_above_every_car_gives_no_results() {
+    assert_eq!(
+        run_args(&["summary", "--min-laps", "4", &uneven()]).unwrap(),
+        r#"{"file":"uneven.csv","results":[]}"#
+    );
+    assert_eq!(
+        run_args(&["table", "--min-laps", "4", &uneven()]).unwrap(),
+        "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP"
+    );
+}
+
+#[test]
+fn min_laps_accepts_one_to_nine_digits() {
+    // "03" is written with two digits and means 3.
+    assert_eq!(
+        run_args(&["summary", "--min-laps", "03", &uneven()]).unwrap(),
+        run_args(&["summary", "--min-laps", "3", &uneven()]).unwrap()
+    );
+    assert_eq!(
+        run_args(&["summary", "--min-laps", "999999999", &fixture()]).unwrap(),
+        r#"{"file":"laps.csv","results":[]}"#
+    );
+}
+
+#[test]
+fn min_laps_rejects_anything_but_a_whole_number_from_one() {
+    for count in [
+        "0",
+        "00",
+        "-1",
+        "+1",
+        "1.5",
+        "",
+        " 1",
+        "1 ",
+        "x",
+        "1000000000",
+        "0000000001",
+    ] {
+        assert_eq!(
+            run_args(&["summary", "--min-laps", count, &fixture()]).unwrap_err(),
+            USAGE,
+            "summary {count:?}"
+        );
+        assert_eq!(
+            run_args(&["table", "--min-laps", count, &fixture()]).unwrap_err(),
+            USAGE,
+            "table {count:?}"
+        );
+    }
+}
+
+#[test]
+fn min_laps_usage_errors() {
+    let fixture = fixture();
+    for args in [
+        &["summary", "--min-laps"][..],
+        &["summary", "--min-laps", "2"][..],
+        &["table", "--min-laps"][..],
+        &["table", "--min-laps", "3"][..],
+        &["summary", &fixture, "--min-laps", "2"][..],
+        &["table", "--min-laps", "3", &fixture, "extra"][..],
+        &["car", "--min-laps", "2", &fixture, "Vega"][..],
+    ] {
+        assert_eq!(run_args(args).unwrap_err(), USAGE, "{args:?}");
+    }
+}

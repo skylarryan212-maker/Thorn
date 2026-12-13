@@ -1,0 +1,92 @@
+use ledger
+
+expect(got,want)=if got!=want:panic("expected {want}, got {got}")
+
+# the error text of a budget text, or "ok"
+msg(text:str)=match ledger.parse(text):
+ Ok(_):"ok"
+ Err(e):e
+
+# the fixture parses to nine entries with the expected fields
+fixture=read("fixtures/budget.txt")?
+es=ledger.parse(fixture)?
+expect(len(es),9)
+expect(es[0].date,"2026-03-01")
+expect(es[0].cents,250000)
+expect(es[0].cat,"salary")
+expect(es[2].cents,-5420)
+expect(es[8].cat,"transport")
+expect(es[8].date,"2026-04-03")
+
+# comments, blank lines, spaces and notes are ignored; fields may be separated by several spaces
+notes=ledger.parse("\n   \n# x\n  # indented\n2026-01-01    1.00   a  note here\n2026-01-01 -0.50 b-2 # not a comment\n")?
+expect(len(notes),2)
+expect(notes[0].cat,"a")
+expect(notes[0].cents,100)
+expect(notes[1].cat,"b-2")
+expect(notes[1].cents,-50)
+expect(len(ledger.parse("")?),0)
+expect(len(ledger.parse("# only a comment\n")?),0)
+
+# entries may share a date, and the amount may carry a sign and 7 digits
+expect(msg("2026-03-01 -1.00 a\n2026-03-01 -1.00 b"),"ok")
+expect(msg("2026-03-01 +1234567.00 a"),"ok")
+expect(msg("2026-03-01 0012.50 a"),"ok")
+expect(msg("2026-03-01 -0.05 a"),"ok")
+small=ledger.parse("2026-03-01 -0.05 a\n2026-03-01 +7.99 a")?
+expect(small[0].cents,-5)
+expect(small[1].cents,799)
+
+# dates: real dates only, years 2000 to 2099
+expect(msg("2024-02-29 -1.00 a"),"ok")
+expect(msg("2000-02-29 -1.00 a"),"ok")
+expect(msg("2026-02-29 -1.00 a"),"line 1: bad date")
+expect(msg("2026-04-31 -1.00 a"),"line 1: bad date")
+expect(msg("2026-13-01 -1.00 a"),"line 1: bad date")
+expect(msg("2026-00-10 -1.00 a"),"line 1: bad date")
+expect(msg("2026-01-00 -1.00 a"),"line 1: bad date")
+expect(msg("1999-12-31 -1.00 a"),"line 1: bad date")
+expect(msg("2100-01-01 -1.00 a"),"line 1: bad date")
+expect(msg("2026-3-01 -1.00 a"),"line 1: bad date")
+expect(msg("20260301 -1.00 a"),"line 1: bad date")
+expect(msg("2026-03-01x -1.00 a"),"line 1: bad date")
+expect(msg("2026/03/01 -1.00 a"),"line 1: bad date")
+
+# amounts: optional sign, 1 to 7 digits, a point, exactly two digits, not zero
+expect(msg("2026-03-01 5 a"),"line 1: bad amount")
+expect(msg("2026-03-01 5.5 a"),"line 1: bad amount")
+expect(msg("2026-03-01 5.500 a"),"line 1: bad amount")
+expect(msg("2026-03-01 .50 a"),"line 1: bad amount")
+expect(msg("2026-03-01 5. a"),"line 1: bad amount")
+expect(msg("2026-03-01 - a"),"line 1: bad amount")
+expect(msg("2026-03-01 --1.00 a"),"line 1: bad amount")
+expect(msg("2026-03-01 1,000.00 a"),"line 1: bad amount")
+expect(msg("2026-03-01 12345678.00 a"),"line 1: bad amount")
+expect(msg("2026-03-01 0.00 a"),"line 1: bad amount")
+expect(msg("2026-03-01 +0.00 a"),"line 1: bad amount")
+expect(msg("2026-03-01 -0.00 a"),"line 1: bad amount")
+expect(msg("2026-03-01 1.2e2 a"),"line 1: bad amount")
+
+# categories: 1 to 20 characters of lowercase letters, digits and -
+expect(msg("2026-03-01 -1.00 Food"),"line 1: bad category")
+expect(msg("2026-03-01 -1.00 food_1"),"line 1: bad category")
+expect(msg("2026-03-01 -1.00 café"),"line 1: bad category")
+expect(msg("2026-03-01 -1.00 a.b"),"line 1: bad category")
+expect(msg("2026-03-01 -1.00 abcdefghijklmnopqrst"),"ok")
+expect(msg("2026-03-01 -1.00 abcdefghijklmnopqrstu"),"line 1: bad category")
+expect(msg("2026-03-01 -1.00 0-9"),"ok")
+
+# fewer than three fields
+expect(msg("2026-03-01 -1.00"),"line 1: expected DATE AMOUNT CATEGORY")
+expect(msg("2026-03-01"),"line 1: expected DATE AMOUNT CATEGORY")
+
+# entries must be in date order
+expect(msg("2026-03-02 -1.00 a\n2026-03-01 -1.00 a"),"line 2: out of date order")
+expect(msg("2026-03-02 -1.00 a\n# c\n\n2026-03-01 -1.00 a"),"line 4: out of date order")
+
+# the first bad line is reported, checking the rules in order
+expect(msg("2026-03-01 -1.00 a\n\nbad\n2026-03-02 x"),"line 3: expected DATE AMOUNT CATEGORY")
+expect(msg("2026-03-02 -1.00 a\n2026-03-01 x y"),"line 2: bad amount")
+expect(msg("2026-03-02 -1.00 a\n2026-03-01 -1.00 A"),"line 2: bad category")
+expect(msg("2026-03-02 -1.00 a\n2026-02-30 -1.00 A"),"line 2: bad date")
+expect(msg("2026-03-02 -1.00 A\n2026-03-01 -1.00 a"),"line 1: bad category")

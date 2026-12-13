@@ -1,0 +1,6 @@
+# Published evidence: keep every byte as it was hashed, graded and run. Some files have CRLF
+# line endings, and the SHA-256 manifests cover them as they are.
+laps/** -text
+budget/** -text
+refdocs/** -text
+runs/** -text

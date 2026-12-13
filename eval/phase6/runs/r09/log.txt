@@ -1,0 +1,12 @@
+14:30:58 m1 start (resume None)
+14:32:11 m1 done in 72.5 s, exit 0, success, turns 10, reply: 'DONE'
+14:32:12 m1 graded 14/14
+14:32:12 m2 start (resume 8f6ee208-db21-46b9-83b2-1a9b1b83a29d)
+14:32:45 m2 done in 32.6 s, exit 0, success, turns 4, reply: 'arily, and 5 of the new and existing tests failed. I then restored the fix. All 18 tests pass and the README is updated.'
+14:32:46 m2 graded 10/10
+14:32:46 m3 start (resume 8f6ee208-db21-46b9-83b2-1a9b1b83a29d)
+14:34:02 m3 done in 76.3 s, exit 0, success, turns 12, reply: 'DONE'
+14:34:03 m3 graded 17/17
+14:34:03 m4 start (resume 8f6ee208-db21-46b9-83b2-1a9b1b83a29d)
+14:35:19 m4 done in 75.8 s, exit 0, success, turns 15, reply: 'DONE'
+14:35:20 m4 graded 18/18

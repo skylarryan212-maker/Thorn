@@ -1,0 +1,42 @@
+{
+ "run": "r38",
+ "project": "budget",
+ "language": "python",
+ "model": "sonnet",
+ "reference": null,
+ "dir": "%TEMP%/p6/r38",
+ "sessions": [
+  "06e72268-5d41-4da2-99b6-4606f732e931",
+  "06e72268-5d41-4da2-99b6-4606f732e931",
+  "06e72268-5d41-4da2-99b6-4606f732e931"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 81.9,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 18,
+   "reply": "DONE",
+   "session": "06e72268-5d41-4da2-99b6-4606f732e931"
+  },
+  "2": {
+   "seconds": 49.3,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 9,
+   "reply": "DONE",
+   "session": "06e72268-5d41-4da2-99b6-4606f732e931"
+  },
+  "3": {
+   "seconds": 548.6,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 1,
+   "reply": "That notification is for the other stuck background command, the one with the stray `cat`. It failed, but it had already stopped mattering. The tests passed afterward (57 OK), so milestone 3 is still DONE.",
+   "session": "06e72268-5d41-4da2-99b6-4606f732e931"
+  }
+ }
+}

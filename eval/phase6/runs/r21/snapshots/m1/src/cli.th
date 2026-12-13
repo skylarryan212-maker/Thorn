@@ -1,0 +1,26 @@
+use std.files
+use std.path
+use model
+use parse
+use stats
+use report
+usage="usage: laps summary [--min-laps N] FILE | laps table [--min-laps N] FILE | laps car FILE CAR"
+# Runs one command and returns its output.
+run(a:[str]):str!str=
+ match a:
+  ["summary",p]:_summary(p,1)
+  ["summary","--min-laps",n,p]:_summary(p,_min(n)?)
+  ["table",p]:_table(p,1)
+  ["table","--min-laps",n,p]:_table(p,_min(n)?)
+  ["car",p,c]:report.car_report(_load(p)?,c)?
+  _:Err(usage)
+_summary(p:str,minlaps:int):str!str=report.summary(path.name(p),stats.standings(_load(p)?,minlaps))
+_table(p:str,minlaps:int):str!str=report.table(stats.standings(_load(p)?,minlaps))
+# The N of --min-laps: 1 to 9 digits, a whole number from 1.
+_min(s:str):int!str=
+ if s.len<1||s.len>9||!s.chars.all{"0"<=_&&_<="9"}:return Err(usage)
+ n=int(s)
+ n<1?Err(usage):n
+_load(p:str):[model.Lap]!str=
+ t=files.text(p)??return Err("cannot read {p}")
+ parse.laps(t)

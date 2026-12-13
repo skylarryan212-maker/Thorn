@@ -1,0 +1,29 @@
+use cli
+use std.path
+f=path.join("fixtures","laps.csv")
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+check(cli.run(["summary",f])?,"{\"file\":\"laps.csv\",\"results\":[{\"car\":\"Vega\",\"laps\":3,\"best_ms\":71425,\"mean_ms\":72248,\"median_ms\":72120},{\"car\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460}]}")
+check(cli.run(["table",f])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            3 1:11.425 1:12.248 1:12.120        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765")
+check(cli.run(["car",f,"Vega"])?,"Vega: 3 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775\n  2 1:11.425 best\n  3 1:12.120 +0.695")
+fails(a:[str],want:str)=
+ match cli.run(a):
+  Ok(_):panic("accepted {a}")
+  Err(e):check(e,want)
+fails(["car",f,"Zed"],"no such car: Zed")
+fails(["summary","missing.csv"],"cannot read missing.csv")
+for a in [[],["summary"],["table","a","b"],["lap",f],["table","--min-laps",f],["table",f,"--min-laps","2"],["summary","--min-laps","0",f],["summary","--min-laps","",f],["table","--min-laps","-1",f],["table","--min-laps","+1",f],["table","--min-laps","1.5",f],["table","--min-laps","x",f],["table","--min-laps","1234567890",f],["table","--min-laps","0","missing.csv"]]:fails(a,cli.usage)
+fails(["table","--min-laps","2","missing.csv"],"cannot read missing.csv")
+
+# --min-laps: fixture has 3 laps per car
+check(cli.run(["table","--min-laps","3",f])?,cli.run(["table",f])?)
+check(cli.run(["summary","--min-laps","123456789",f])?,"{\"file\":\"laps.csv\",\"results\":[]}")
+check(cli.run(["table","--min-laps","4",f])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP")
+check(cli.run(["table","--min-laps","1",f])?,cli.run(["table",f])?)
+# a second file: Ace has 1 lap, Bo 4 (even median), Cy 2, Di 3
+g=path.join("fixtures","min_laps.csv")
+check(cli.run(["table",g])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Ace             1 1:00.000 1:00.000 1:00.000        -\n  2 Bo              4 1:01.000 1:02.500 1:02.500   +1.000\n  3 Cy              2 1:02.001 1:02.002 1:02.002   +2.001\n  4 Di              3 1:03.000 1:05.000 1:04.000   +3.000")
+check(cli.run(["table","--min-laps","2",g])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Bo              4 1:01.000 1:02.500 1:02.500        -\n  2 Cy              2 1:02.001 1:02.002 1:02.002   +1.001\n  3 Di              3 1:03.000 1:05.000 1:04.000   +2.000")
+check(cli.run(["summary","--min-laps","3",g])?,"{\"file\":\"min_laps.csv\",\"results\":[{\"car\":\"Bo\",\"laps\":4,\"best_ms\":61000,\"mean_ms\":62500,\"median_ms\":62500},{\"car\":\"Di\",\"laps\":3,\"best_ms\":63000,\"mean_ms\":65000,\"median_ms\":64000}]}")
+# GAP is the difference from the leader's best lap, not from the row above
+q=path.join("fixtures","gaps.csv")
+check(cli.run(["table",q])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Alfa            1 1:11.425 1:11.425 1:11.425        -\n  2 Beta            1 1:11.900 1:11.900 1:11.900   +0.475\n  3 Gamma           1 1:12.100 1:12.100 1:12.100   +0.675")

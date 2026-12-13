@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 14,
+ "duration_ms": 90086,
+ "duration_api_ms": 294699,
+ "result": "DONE\n\n\"car\" is now \"driver\" throughout: output keys and headers, the `laps driver` command, messages, code identifiers and files, README and tests. All 53 tests pass, and the usage message matches the spec exactly.\n\nWhat I kept on purpose:\n- **Old headers and alias:** `car,lap,ms` and `car,lap,ms,tyre` are still accepted, and `laps car` still works as an alias. Those are the only \"car\" words left in the code and README.\n- **Fixtures:** `fixtures/laps.csv` and `fixtures/tyres.csv` still have `car` headers, so the old-header path stays tested end to end. Say if you want them renamed.\n- **Messages:** as the spec says, record-level errors quote the new headers, even for files with the old headers.",
+ "total_cost_usd": 0.16827656,
+ "usage": {
+  "input_tokens": 14,
+  "cache_creation_input_tokens": 46413,
+  "cache_read_input_tokens": 722129,
+  "output_tokens": 25101,
+  "output_tokens_details": {
+   "thinking_tokens": 7202
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 46413,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 485,
+    "cache_read_input_tokens": 125441,
+    "cache_creation_input_tokens": 4520,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 4520
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 80,
+   "outputTokens": 78515,
+   "thinkingTokens": 30516,
+   "cacheReadInputTokens": 2178730,
+   "cacheCreationInputTokens": 122657,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 122657,
+   "webSearchRequests": 0,
+   "costUSD": 0.16827656,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "canonicalModel": "claude-haiku-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 90.7
+}

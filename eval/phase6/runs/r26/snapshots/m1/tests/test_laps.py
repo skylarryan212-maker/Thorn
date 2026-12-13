@@ -1,0 +1,214 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from laps.cli import USAGE, run
+from laps.model import Lap, LapsError
+from laps.parse import parse_laps
+from laps.stats import standings
+
+FIXTURE = str(Path(__file__).resolve().parent.parent / "fixtures" / "laps.csv")
+HEADER = "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP"
+
+# Ace has one lap; Bee and Cee have more. Bee's best is the quickest of the
+# cars with at least two laps, so it leads once Ace is filtered out.
+MIXED = (
+    "car,lap,ms\n"
+    "Ace,1,60000\n"
+    "Bee,1,70000\n"
+    "Cee,1,72000\n"
+    "Bee,2,71001\n"
+    "Cee,2,73000\n"
+    "Cee,3,74002\n"
+)
+
+
+class CommandTest(unittest.TestCase):
+    def test_summary(self):
+        self.assertEqual(
+            run(["summary", FIXTURE]),
+            '{"file":"laps.csv","results":['
+            '{"car":"Vega","laps":3,"best_ms":71425,"mean_ms":72248,"median_ms":72120},'
+            '{"car":"Comet","laps":3,"best_ms":72190,"mean_ms":72553,"median_ms":72460}]}',
+        )
+
+    def test_table(self):
+        self.assertEqual(
+            run(["table", FIXTURE]),
+            f"{HEADER}\n"
+            "  1 Vega            3 1:11.425 1:12.248 1:12.120        -\n"
+            "  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765",
+        )
+
+    def test_car(self):
+        self.assertEqual(
+            run(["car", FIXTURE, "Vega"]),
+            "Vega: 3 laps, best 1:11.425 on lap 2\n"
+            "  1 1:13.200 +1.775\n"
+            "  2 1:11.425 best\n"
+            "  3 1:12.120 +0.695",
+        )
+
+    def test_unknown_car(self):
+        with self.assertRaisesRegex(LapsError, "^no such car: Zed$"):
+            run(["car", FIXTURE, "Zed"])
+
+    def test_usage(self):
+        for argv in ([], ["summary"], ["table", "a", "b"], ["lap", FIXTURE]):
+            with self.subTest(argv=argv), self.assertRaises(LapsError) as caught:
+                run(argv)
+            self.assertEqual(str(caught.exception), USAGE)
+
+    def test_usage_message(self):
+        self.assertEqual(
+            USAGE,
+            "usage: laps summary [--min-laps N] FILE | laps table [--min-laps N] FILE "
+            "| laps car FILE CAR",
+        )
+
+    def test_unreadable_file(self):
+        with self.assertRaisesRegex(LapsError, "^cannot read missing.csv$"):
+            run(["summary", "missing.csv"])
+
+
+class MinLapsTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.mixed = str(Path(directory.name) / "mixed.csv")
+        Path(self.mixed).write_text(MIXED, encoding="utf-8")
+
+    def test_one_lap_keeps_every_car(self):
+        self.assertEqual(run(["table", "--min-laps", "1", self.mixed]), run(["table", self.mixed]))
+        self.assertEqual(run(["summary", "--min-laps", "1", self.mixed]), run(["summary", self.mixed]))
+
+    def test_filter_summary(self):
+        self.assertEqual(
+            run(["summary", "--min-laps", "2", self.mixed]),
+            '{"file":"mixed.csv","results":['
+            '{"car":"Bee","laps":2,"best_ms":70000,"mean_ms":70500,"median_ms":70500},'
+            '{"car":"Cee","laps":3,"best_ms":72000,"mean_ms":73000,"median_ms":73000}]}',
+        )
+
+    def test_filter_table_recomputes_leader(self):
+        self.assertEqual(
+            run(["table", "--min-laps", "2", self.mixed]),
+            f"{HEADER}\n"
+            "  1 Bee             2 1:10.000 1:10.500 1:10.500        -\n"
+            "  2 Cee             3 1:12.000 1:13.000 1:13.000   +2.000",
+        )
+
+    def test_filter_table_with_one_car_left(self):
+        self.assertEqual(
+            run(["table", "--min-laps", "3", self.mixed]),
+            f"{HEADER}\n"
+            "  1 Cee             3 1:12.000 1:13.000 1:13.000        -",
+        )
+
+    def test_no_car_has_enough_laps(self):
+        self.assertEqual(
+            run(["summary", "--min-laps", "4", self.mixed]),
+            '{"file":"mixed.csv","results":[]}',
+        )
+        self.assertEqual(run(["table", "--min-laps", "4", self.mixed]), HEADER)
+
+    def test_fixture_is_unchanged_when_all_cars_qualify(self):
+        self.assertEqual(run(["table", "--min-laps", "3", FIXTURE]), run(["table", FIXTURE]))
+        self.assertEqual(run(["summary", "--min-laps", "3", FIXTURE]), run(["summary", FIXTURE]))
+
+    def test_valid_counts_are_accepted(self):
+        for count in ("1", "01", "3", "999999999"):
+            with self.subTest(count=count):
+                run(["summary", "--min-laps", count, FIXTURE])
+                run(["table", "--min-laps", count, FIXTURE])
+        self.assertEqual(run(["table", "--min-laps", "999999999", FIXTURE]), HEADER)
+
+    def test_invalid_counts_are_usage_errors(self):
+        for count in ("0", "00", "000000000", "-1", "+1", "1.5", "1e2", "abc", "", " 1", "1 ",
+                      "1000000000", "9999999999"):
+            for command in ("summary", "table"):
+                argv = [command, "--min-laps", count, FIXTURE]
+                with self.subTest(argv=argv), self.assertRaises(LapsError) as caught:
+                    run(argv)
+                self.assertEqual(str(caught.exception), USAGE)
+
+    def test_option_must_come_before_file_and_be_used_once(self):
+        argv_list = [
+            ["summary", FIXTURE, "--min-laps", "3"],
+            ["table", FIXTURE, "--min-laps", "3"],
+            ["summary", "--min-laps", "3", "--min-laps", "3", FIXTURE],
+            ["summary", "--min-laps", FIXTURE],
+            ["table", "--min-laps", "3"],
+            ["summary", "--min-laps"],
+            ["summary", "--min-laps", "3", "--min-laps"],
+            ["summary", "--min-laps", "3", "--min-laps", "3", "--min-laps", "3", FIXTURE],
+        ]
+        for argv in argv_list:
+            with self.subTest(argv=argv), self.assertRaises(LapsError) as caught:
+                run(argv)
+            self.assertEqual(str(caught.exception), USAGE)
+
+    def test_car_takes_no_option(self):
+        with self.assertRaises(LapsError) as caught:
+            run(["car", "--min-laps", "1", FIXTURE, "Vega"])
+        self.assertEqual(str(caught.exception), USAGE)
+
+    def test_usage_error_comes_before_file_is_read(self):
+        with self.assertRaises(LapsError) as caught:
+            run(["summary", "--min-laps", "0", "missing.csv"])
+        self.assertEqual(str(caught.exception), USAGE)
+
+
+class StatsTest(unittest.TestCase):
+    def laps_of(self, car, times):
+        return [Lap(car, number, ms) for number, ms in enumerate(times, start=1)]
+
+    def test_median_of_odd_count_is_middle_time(self):
+        (result,) = standings(self.laps_of("A", [73000, 71000, 72000]))
+        self.assertEqual(result.median_ms, 72000)
+
+    def test_median_of_even_count_rounds_down(self):
+        (result,) = standings(self.laps_of("A", [70002, 70001]))
+        self.assertEqual(result.median_ms, 70001)
+        (result,) = standings(self.laps_of("A", [1, 2, 3, 4]))
+        self.assertEqual(result.median_ms, 2)
+
+    def test_median_of_single_lap(self):
+        (result,) = standings(self.laps_of("A", [70123]))
+        self.assertEqual(result.median_ms, 70123)
+
+    def test_median_ignores_lap_order(self):
+        (result,) = standings(self.laps_of("A", [90000, 60000, 80000, 70000]))
+        self.assertEqual(result.median_ms, 75000)
+
+    def test_min_laps_leaves_out_short_cars(self):
+        laps = self.laps_of("A", [60000]) + self.laps_of("B", [70000, 71000])
+        self.assertEqual([r.car for r in standings(laps)], ["A", "B"])
+        self.assertEqual([r.car for r in standings(laps, 2)], ["B"])
+
+
+class ParseTest(unittest.TestCase):
+    def test_header_only(self):
+        self.assertEqual(parse_laps("car,lap,ms\n"), [])
+
+    def test_invalid_input(self):
+        cases = {
+            "": "line 1: expected car,lap,ms",
+            "car,lap\nVega,1,2\n": "line 1: expected car,lap,ms",
+            "car,lap,ms\nVega,1\n": "line 2: expected car,lap,ms",
+            "car,lap,ms\nVega,1,70000\n\n": "line 3: expected car,lap,ms",
+            "car,lap,ms\nVe ga,1,70000\n": "line 2: bad car",
+            "car,lap,ms\nVega,one,70000\n": "line 2: bad lap",
+            "car,lap,ms\nVega,1,-5\n": "line 2: bad time",
+            "car,lap,ms\nVega,0,70000\n": "line 2: lap or time out of range",
+            "car,lap,ms\nVega,1,86400001\n": "line 2: lap or time out of range",
+            "car,lap,ms\nVega,2,70000\nVega,2,71000\n": "line 3: lap out of order",
+        }
+        for text, message in cases.items():
+            with self.subTest(text=text), self.assertRaises(LapsError) as caught:
+                parse_laps(text)
+            self.assertEqual(str(caught.exception), message)
+
+
+if __name__ == "__main__":
+    unittest.main()

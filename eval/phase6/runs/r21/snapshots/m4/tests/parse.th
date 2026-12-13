@@ -1,0 +1,31 @@
+use parse
+if parse.laps("driver,lap,ms\n")?.len!=0:panic("a file with only the header has no laps")
+cases=[("","line 1: expected driver,lap,ms"),("driver,lap\nVega,1,2\n","line 1: expected driver,lap,ms"),("driver,lap,ms\nVega,1\n","line 2: expected driver,lap,ms"),("driver,lap,ms\nVega,1,70000\n\n","line 3: expected driver,lap,ms"),("driver,lap,ms\nVe ga,1,70000\n","line 2: bad driver"),("driver,lap,ms\nVega,one,70000\n","line 2: bad lap"),("driver,lap,ms\nVega,1,-5\n","line 2: bad time"),("driver,lap,ms\nVega,0,70000\n","line 2: lap or time out of range"),("driver,lap,ms\nVega,1,86400001\n","line 2: lap or time out of range"),("driver,lap,ms\nVega,2,70000\nVega,2,71000\n","line 3: lap out of order")]
+for text,want in cases:
+ match parse.laps(text):
+  Ok(_):panic("accepted {text}")
+  Err(e):
+   if e!=want:panic("{text}: got {e}, want {want}")
+# the older header, car, is still read; its messages quote the new header
+old=[("car,lap\nVega,1,2\n","line 1: expected driver,lap,ms"),("car,lap,ms\nVega,1\n","line 2: expected driver,lap,ms"),("car,lap,ms\nVe ga,1,70000\n","line 2: bad driver"),("car,lap,ms\nVega,2,70000\nVega,2,71000\n","line 3: lap out of order")]
+for text,want in old:
+ match parse.laps(text):
+  Ok(_):panic("accepted {text}")
+  Err(e):
+   if e!=want:panic("{text}: got {e}, want {want}")
+oldhead=parse.laps("car,lap,ms\nVega,1,70000\n")?
+if oldhead[0].driver!="Vega":panic("the car header was not read")
+# files with tyres: the header driver,lap,ms,tyre and a tyre on every record
+if parse.laps("driver,lap,ms,tyre\n")?.len!=0:panic("a tyre file with only the header has no laps")
+tyred=parse.laps("driver,lap,ms,tyre\nVega,1,70000,S\nVega,2,71000,H\n")?
+if tyred[0].tyre!="S"||tyred[1].tyre!="H":panic("tyres not read: {tyred}")
+oldtyred=parse.laps("car,lap,ms,tyre\nVega,1,70000,M\n")?
+if oldtyred[0].tyre!="M":panic("the car,...,tyre header was not read")
+plain=parse.laps("driver,lap,ms\nVega,1,70000\n")?
+if plain[0].tyre!="":panic("a file without tyres gave a tyre")
+tyre_cases=[("driver,lap,ms,tyre\nVega,1,70000\n","line 2: expected driver,lap,ms,tyre"),("driver,lap,ms,tyre\nVega,1,70000,S,x\n","line 2: expected driver,lap,ms,tyre"),("driver,lap,ms,tyre\nVega,1,70000,S\n\n","line 3: expected driver,lap,ms,tyre"),("driver,lap,ms,tyre\nVega,1,70000,s\n","line 2: bad tyre"),("driver,lap,ms,tyre\nVega,1,70000,\n","line 2: bad tyre"),("driver,lap,ms,tyre\nVega,1,70000,SS\n","line 2: bad tyre"),("driver,lap,ms,tyre\nVe ga,1,70000,S\n","line 2: bad driver"),("driver,lap,ms,tyre\nVega,1,0,S\n","line 2: lap or time out of range"),("driver,lap,ms,tyre\nVega,2,70000,S\nVega,2,71000,M\n","line 3: lap out of order"),("driver,lap,ms\nVega,1,70000,S\n","line 2: expected driver,lap,ms"),("driver,lap,ms,tyres\nVega,1,70000,S\n","line 1: expected driver,lap,ms"),("driver,lap,ms,tyre,x\nVega,1,70000,S\n","line 1: expected driver,lap,ms"),("car,lap,ms,tyre\nVega,1,70000\n","line 2: expected driver,lap,ms,tyre"),("car,lap,ms\nVega,1,70000,S\n","line 2: expected driver,lap,ms")]
+for text,want in tyre_cases:
+ match parse.laps(text):
+  Ok(_):panic("accepted {text}")
+  Err(e):
+   if e!=want:panic("{text}: got {e}, want {want}")

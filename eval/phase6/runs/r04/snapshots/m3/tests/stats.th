@@ -1,0 +1,24 @@
+use stats
+use model
+check(got,want)=if got!=want:panic("got {got}, want {want}")
+check(stats.median([5]),5)
+check(stats.median([9,1,5]),5)
+check(stats.median([4,1]),2)
+check(stats.median([1,2]),1)
+check(stats.median([10,40,20,30]),25)
+check(stats.median([3,2,1,100000,86400000,5]),4)
+check(stats.median([7,7,7,7]),7)
+# --min-laps filter: the leader is the quickest remaining car
+ls=[model.Lap("A",1,50,""),model.Lap("B",1,60,""),model.Lap("B",2,70,""),model.Lap("B",3,65,""),model.Lap("C",1,55,""),model.Lap("C",2,58,"")]
+check(stats.standings(ls,1).map{_.car},["A","C","B"])
+check(stats.standings(ls,2).map{_.car},["C","B"])
+check(stats.standings(ls,3).map{_.car},["B"])
+check(stats.standings(ls,4).len,0)
+check(stats.standings(ls,3)[0].median,65)
+check(stats.standings(ls,2)[0].median,56)
+# tyres
+tl=[model.Lap("A",1,50,"H"),model.Lap("A",2,60,"S"),model.Lap("A",3,55,"H"),model.Lap("B",1,52,"M")]
+check(stats.standings(tl,1).map{_.tyres},[["S","H"],["M"]])
+ts=stats.tyre_stats(tl)
+check(ts.map{(_.car,_.tyre,_.laps,_.best,_.mean)},[("A","S",1,60,60),("A","H",2,50,52),("B","M",1,52,52)])
+check(stats.tyre_stats([model.Lap("A",1,50,"")]).len,0)

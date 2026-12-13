@@ -1,0 +1,10 @@
+{
+ "suite": "m3.json",
+ "language": "rust",
+ "built": true,
+ "build_seconds": 0.8,
+ "build_log": "",
+ "cases": 21,
+ "passed": 21,
+ "failures": {}
+}

@@ -2,7 +2,7 @@
 
 All 62 original ideas have a stable catalogue ID below. IDs in the first column are **not GitHub issue numbers**. This is a placement index, not a list of active assignments. A phase link gives the capability milestone; an issue link gives the implementation or research tracker. Where both appear, scope a concrete deliverable in the issue before coding. Research entries do not become phase gates without evidence and review.
 
-Phase 6's existing baseline is tracked in [#56](https://github.com/skylarryan212-maker/Thorn/issues/56) and [#12](https://github.com/skylarryan212-maker/Thorn/issues/12). The two tooling prototypes below are separate treatments, not conditions for finishing that baseline. Measure correctness and total session tokens before treating a prototype as an AI-efficiency gain. See the [capability roadmap](roadmap.md) for Phases 7–24. The [Phases 13–24 plan](roadmap-13-24.md#cross-cutting-gates-and-sequencing) shows where later milestones can draw on these ideas. The existing issue homes and all 62 IDs stay unchanged.
+Phase 6's existing baseline is tracked in [#56](https://github.com/skylarryan212-maker/Thorn/issues/56) and [#12](https://github.com/skylarryan212-maker/Thorn/issues/12); its first study is [reported](../bench/report/phase6-long-sessions.md). The two tooling prototypes below are separate treatments, not conditions for finishing that baseline. Measure correctness and total session tokens before treating a prototype as an AI-efficiency gain. See the [capability roadmap](roadmap.md) for Phases 7–24. The [Phases 13–24 plan](roadmap-13-24.md#cross-cutting-gates-and-sequencing) shows where later milestones can draw on these ideas. The existing issue homes and all 62 IDs stay unchanged.
 
 ## Agent interface
 

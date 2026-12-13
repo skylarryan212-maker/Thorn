@@ -1,0 +1,34 @@
+use cli
+use stats
+use std.path
+f=path.join("fixtures","laps.csv")
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+head="POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP"
+check(cli.run(["summary",f])?,"{\"file\":\"laps.csv\",\"results\":[{\"car\":\"Vega\",\"laps\":3,\"best_ms\":71425,\"mean_ms\":72248,\"median_ms\":72120},{\"car\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460}]}")
+check(cli.run(["table",f])?,head+"\n  1 Vega            3 1:11.425 1:12.248 1:12.120        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765")
+check(cli.run(["car",f,"Vega"])?,"Vega: 3 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775\n  2 1:11.425 best\n  3 1:12.120 +0.695")
+fails(a:[str],want:str)=
+ match cli.run(a):
+  Ok(_):panic("accepted {a}")
+  Err(e):check(e,want)
+fails(["car",f,"Zed"],"no such car: Zed")
+fails(["summary","missing.csv"],"cannot read missing.csv")
+fails(["table","--min-laps","2","missing.csv"],"cannot read missing.csv")
+for a in [[],["summary"],["table","a","b"],["lap",f],["table","--min-laps",f],["table","--min-laps","3"],["table",f,"--min-laps","3"],["table","--min-laps","0",f],["table","--min-laps","-1",f],["table","--min-laps","+1",f],["table","--min-laps","x",f],["table","--min-laps","",f],["summary","--min-laps","1234567890",f],["summary","--min-laps","--min-laps"],["table","--min-laps"],["car","--min-laps","1",f,"Vega"]]:fails(a,cli.usage)
+# --min-laps
+check(cli.run(["table","--min-laps","1",f])?,cli.run(["table",f])?)
+check(cli.run(["table","--min-laps","3",f])?,cli.run(["table",f])?)
+check(cli.run(["table","--min-laps","4",f])?,head)
+check(cli.run(["summary","--min-laps","4",f])?,"{\"file\":\"laps.csv\",\"results\":[]}")
+check(cli.run(["summary","--min-laps","999999999",f])?,"{\"file\":\"laps.csv\",\"results\":[]}")
+# three cars with 1, 3 and 4 laps (an even count, and a mean that differs from the median)
+g=path.join("fixtures","mixed.csv")
+check(cli.run(["table",g])?,head+"\n  1 Ace             1 1:00.000 1:00.000 1:00.000        -\n  2 Cat             3 1:05.000 1:13.666 1:06.000   +5.000\n  3 Bee             4 1:09.000 1:10.500 1:10.500   +9.000")
+check(cli.run(["table","--min-laps","2",g])?,head+"\n  1 Cat             3 1:05.000 1:13.666 1:06.000        -\n  2 Bee             4 1:09.000 1:10.500 1:10.500   +4.000")
+check(cli.run(["summary","--min-laps","4",g])?,"{\"file\":\"mixed.csv\",\"results\":[{\"car\":\"Bee\",\"laps\":4,\"best_ms\":69000,\"mean_ms\":70500,\"median_ms\":70500}]}")
+check(str(stats.median([5])),"5")
+check(str(stats.median([9,1,5])),"5")
+check(str(stats.median([4,1])),"2")
+check(str(stats.median([1,2])),"1")
+check(str(stats.median([1,2,4,100])),"3")
+check(str(stats.median([3,1,2,10,5,4])),"3")

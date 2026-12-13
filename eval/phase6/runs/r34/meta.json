@@ -1,0 +1,42 @@
+{
+ "run": "r34",
+ "project": "budget",
+ "language": "rust",
+ "model": "sonnet",
+ "reference": null,
+ "dir": "%TEMP%/p6/r34",
+ "sessions": [
+  "f5d1b2a9-b509-4a75-bb04-c0b0f2addf25",
+  "f5d1b2a9-b509-4a75-bb04-c0b0f2addf25",
+  "f5d1b2a9-b509-4a75-bb04-c0b0f2addf25"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 255.5,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 8,
+   "reply": "DONE",
+   "session": "f5d1b2a9-b509-4a75-bb04-c0b0f2addf25"
+  },
+  "2": {
+   "seconds": 43.7,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 5,
+   "reply": "DONE",
+   "session": "f5d1b2a9-b509-4a75-bb04-c0b0f2addf25"
+  },
+  "3": {
+   "seconds": 55.6,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 8,
+   "reply": "DONE",
+   "session": "f5d1b2a9-b509-4a75-bb04-c0b0f2addf25"
+  }
+ }
+}

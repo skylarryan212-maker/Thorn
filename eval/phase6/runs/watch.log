@@ -1,0 +1,5 @@
+15:15:58 stopped python 45024 of r31, started 15:08:57 (by hand)
+15:15:58 stopped python 37200 of r34, started 15:13:05 (by hand)
+15:22:34 stopped python 46108 of r36, started 15:19:10
+15:28:07 stopped python 50628 of r38, started 15:24:59
+15:31:10 stopped shell 57644 of r38, started 15:22:53 (by hand: its `cat >> /dev/null` read a stdin that never closed; the agent had already replied)

@@ -1,0 +1,32 @@
+use cli
+use std.path
+f=path.join("fixtures","laps.csv")
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+vega="{\"driver\":\"Vega\",\"laps\":3,\"best_ms\":71425,\"mean_ms\":72248,\"median_ms\":72120,\"tyres\":[]}"
+comet="{\"driver\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460,\"tyres\":[]}"
+head="POS DRIVER       LAPS     BEST     MEAN   MEDIAN      GAP"
+all_summary="{\"file\":\"laps.csv\",\"results\":["+vega+","+comet+"]}"
+all_table=head+"\n  1 Vega            3 1:11.425 1:12.248 1:12.120        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765"
+check(cli.run(["summary",f])?,all_summary)
+check(cli.run(["table",f])?,all_table)
+check(cli.run(["driver",f,"Vega"])?,"Vega: 3 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775\n  2 1:11.425 best\n  3 1:12.120 +0.695")
+# --min-laps: drivers with fewer laps are left out; both fixture drivers have 3 laps.
+check(cli.run(["summary","--min-laps","3",f])?,all_summary)
+check(cli.run(["table","--min-laps","3",f])?,all_table)
+check(cli.run(["summary","--min-laps","03",f])?,all_summary)
+check(cli.run(["summary","--min-laps","4",f])?,"{\"file\":\"laps.csv\",\"results\":[]}")
+check(cli.run(["table","--min-laps","4",f])?,head)
+check(cli.run(["table","--min-laps","999999999",f])?,head)
+fails(a:[str],want:str)=
+ match cli.run(a):
+  Ok(_):panic("accepted {a}")
+  Err(e):check(e,want)
+fails(["driver",f,"Zed"],"no such driver: Zed")
+# car is the former name of the driver command and still works.
+check(cli.run(["car",f,"Vega"])?,"Vega: 3 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775\n  2 1:11.425 best\n  3 1:12.120 +0.695")
+fails(["car",f,"Zed"],"no such driver: Zed")
+fails(["summary","missing.csv"],"cannot read missing.csv")
+fails(["table","--min-laps","4","missing.csv"],"cannot read missing.csv")
+for a in [[],["summary"],["table","a","b"],["lap",f],["summary","--min-laps","3"],["table","--min-laps",f],["driver","--min-laps","3",f,"Vega"],["table","--min-laps","3","--min-laps","3",f]]:fails(a,cli.usage)
+for n in ["0","00","-1","+1","1.5"," 3","","1000000000","x3"]:fails(["table","--min-laps",n,f],cli.usage)
+fails(["summary","--min-laps","0","missing.csv"],cli.usage)

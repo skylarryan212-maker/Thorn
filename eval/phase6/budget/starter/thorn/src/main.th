@@ -1,0 +1,2 @@
+use greeting
+print(greeting.hello(args[0]??"world"))

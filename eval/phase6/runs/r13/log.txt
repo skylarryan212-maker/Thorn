@@ -1,0 +1,12 @@
+14:36:38 m1 start (resume None)
+14:37:35 m1 done in 57.1 s, exit 0, success, turns 8, reply: 'DONE'
+14:37:37 m1 graded 14/14
+14:37:37 m2 start (resume 5ff243a8-c870-4428-a4b0-ad3b576fc813)
+14:37:53 m2 done in 15.9 s, exit 0, success, turns 3, reply: 'here`:** checks `0:09.999`, `1:05.123` and `1:00.000` in both `table` and `car`.\n\nAll 13 tests pass and clippy is clean.'
+14:37:54 m2 graded 10/10
+14:37:54 m3 start (resume 5ff243a8-c870-4428-a4b0-ad3b576fc813)
+14:39:10 m3 done in 75.3 s, exit 0, success, turns 10, reply: 'DONE'
+14:39:11 m3 graded 17/17
+14:39:11 m4 start (resume 5ff243a8-c870-4428-a4b0-ad3b576fc813)
+14:39:52 m4 done in 41.2 s, exit 0, success, turns 7, reply: 'DONE'
+14:39:53 m4 graded 18/18

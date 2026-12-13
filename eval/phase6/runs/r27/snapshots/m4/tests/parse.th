@@ -1,0 +1,19 @@
+use parse
+if parse.laps("driver,lap,ms\n")?.len!=0:panic("a file with only the header has no laps")
+cases=[("","line 1: expected driver,lap,ms"),("driver,lap\nVega,1,2\n","line 1: expected driver,lap,ms"),("driver,lap,ms\nVega,1\n","line 2: expected driver,lap,ms"),("driver,lap,ms\nVega,1,70000\n\n","line 3: expected driver,lap,ms"),("driver,lap,ms\nVe ga,1,70000\n","line 2: bad driver"),("driver,lap,ms\nVega,one,70000\n","line 2: bad lap"),("driver,lap,ms\nVega,1,-5\n","line 2: bad time"),("driver,lap,ms\nVega,0,70000\n","line 2: lap or time out of range"),("driver,lap,ms\nVega,1,86400001\n","line 2: lap or time out of range"),("driver,lap,ms\nVega,2,70000\nVega,2,71000\n","line 3: lap out of order"),("driver,lap,ms,tyre\nVega,1,70000\n","line 2: expected driver,lap,ms,tyre"),("driver,lap,ms,tyre\nVega,1,70000,S,x\n","line 2: expected driver,lap,ms,tyre"),("driver,lap,ms,tyre\nVega,1,70000,S\n\n","line 3: expected driver,lap,ms,tyre"),("driver,lap,ms,tyre\nVega,1,70000,X\n","line 2: bad tyre"),("driver,lap,ms,tyre\nVega,1,70000,s\n","line 2: bad tyre"),("driver,lap,ms,tyre\nVega,1,70000,\n","line 2: bad tyre"),("driver,lap,ms,tyre\nVega,1,0,S\n","line 2: lap or time out of range"),("driver,lap,ms,tyre\nVega,1,70000,S\nVega,1,71000,M\n","line 3: lap out of order"),("driver,lap,ms\nVega,1,70000,S\n","line 2: expected driver,lap,ms"),("driver,lap,ms,tyres\nVega,1,70000,S\n","line 1: expected driver,lap,ms"),("driver,lap,ms,tyre,x\nVega,1,70000,S\n","line 1: expected driver,lap,ms"),("car,lap,ms\nVe ga,1,70000\n","line 2: bad driver"),("car,lap,ms\nVega,1,70000,S\n","line 2: expected driver,lap,ms"),("car,lap,ms,tyre\nVega,1,70000\n","line 2: expected driver,lap,ms,tyre"),("car,lap,ms,tyre\nVega,1,70000,X\n","line 2: bad tyre"),("car,lap,ms,tyre\nVega,1,70000,S\nVega,1,71000,M\n","line 3: lap out of order"),("Driver,lap,ms\nVega,1,70000\n","line 1: expected driver,lap,ms"),("car,lap,ms,drivers\nVega,1,70000\n","line 1: expected driver,lap,ms")]
+for text,want in cases:
+ match parse.laps(text):
+  Ok(_):panic("accepted {text}")
+  Err(e):
+   if e!=want:panic("{text}: got {e}, want {want}")
+# Both header names are accepted, with and without tyres.
+old=parse.laps("car,lap,ms\nVega,1,70000\n")?
+if old[0].driver!="Vega":panic("car header: driver")
+new=parse.laps("driver,lap,ms\nVega,1,70000\n")?
+if new[0].driver!="Vega":panic("driver header: driver")
+oldtyre=parse.laps("car,lap,ms,tyre\nVega,1,70000,S\n")?
+if oldtyre[0].tyre!="S":panic("car,tyre header: tyre")
+newtyre=parse.laps("driver,lap,ms,tyre\nVega,1,70000,S\n")?
+if newtyre[0].tyre!="S":panic("driver,tyre header: tyre")
+if parse.laps("car,lap,ms\n")?.len!=0:panic("car header only: no laps")
+if parse.laps("driver,lap,ms,tyre\n")?.len!=0:panic("driver,tyre header only: no laps")

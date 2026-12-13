@@ -1,0 +1,16 @@
+use std.files
+use entries
+use report
+use dates
+usage="usage: budget summary FILE | budget month FILE YYYY-MM"
+run(a:[str]):str!str=
+ match a:
+  ["summary",p]:report.summary(_load(p)?)
+  ["month",p,m]:
+   if !dates.month_ok(m):return Err(usage)
+   report.month(_load(p)?,m)
+  _:Err(usage)
+_read(p:str):str!str=
+ t=files.text(p)??return Err("cannot read {p}")
+ t
+_load(p:str):[entries.Entry]!str=entries.parse(_read(p)?)

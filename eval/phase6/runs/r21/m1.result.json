@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 19,
+ "duration_ms": 117130,
+ "duration_api_ms": 85560,
+ "result": "DONE\n\nMilestone 1 is finished. `thorn test` passes all 3 test files, and the built `target/laps.exe` gives the spec's output.\n\n**What changed**\n- `src/model.th`: `CarStats` gains a `median` field.\n- `src/stats.th`: computes the median and takes a minimum-laps argument that filters cars before ordering, so the leader is the quickest remaining car.\n- `src/report.th`: `summary` adds `\"median_ms\"` after `\"mean_ms\"`. `table` adds a `MEDIAN` column between `MEAN` and `GAP`, 8 wide.\n- `src/cli.th`: accepts `summary|table [--min-laps N] FILE`, with the new usage message. The N check runs before the file is read, so a bad N is a usage error even if the file is missing.\n- `tests/commands.th`: updated expected output, plus checks for the filter and for usage errors.\n- `tests/stats.th` (new): unit tests for the even and odd median, rounding down, a single lap, and filtering that changes the leader.\n- `README.md`: documents the median, the option, the new usage line, and the empty-result behaviour.\n\n**Choices I made**\n- Leading zeros in N are accepted, matching how `lap` and `ms` are parsed. So `007` means 7, and `0` is rejected.\n- `--min-laps` is accepted only for `summary` and `table`, as the usage line says. `car` with the option is a usage error.\n- With every car filtered out, `summary` prints `\"results\":[]` and `table` prints only the header.\n\n**Note:** early on I wrote a scratch file to `/tmp/s.out`, which is outside the project. I deleted it straight away.",
+ "total_cost_usd": 0.02234167,
+ "usage": {
+  "input_tokens": 26,
+  "cache_creation_input_tokens": 38514,
+  "cache_read_input_tokens": 410677,
+  "output_tokens": 21059,
+  "output_tokens_details": {
+   "thinking_tokens": 13368
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 38514,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 562,
+    "cache_read_input_tokens": 45201,
+    "cache_creation_input_tokens": 617,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 617
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 26,
+   "outputTokens": 21059,
+   "cacheReadInputTokens": 410677,
+   "cacheCreationInputTokens": 38514,
+   "webSearchRequests": 0,
+   "costUSD": 0.02234167,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "thinkingTokens": 13368,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 38514,
+   "canonicalModel": "claude-haiku-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 117.6
+}

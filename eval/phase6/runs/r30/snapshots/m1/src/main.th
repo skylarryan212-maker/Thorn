@@ -1,0 +1,3 @@
+use ledger
+out=ledger.run(args)?
+print(out.join("\n"))

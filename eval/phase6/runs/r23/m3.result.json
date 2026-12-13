@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 13,
+ "duration_ms": 76487,
+ "duration_api_ms": 199778,
+ "result": "DONE\n\nNotes on the choices:\n\n- **Validation order:** for a tyre record, the tyre check runs after the car, lap and time checks and before the range check. So `Vega,0,70000,X` reports `lap or time out of range`.\n- **Empty output:** `__main__` now skips printing an empty result, so `laps tyres` on a file without tyres prints nothing at all, not a blank line. A test checks stdout and stderr through a subprocess.\n- **Fixture:** `fixtures/tyres.csv` is the example file from the spec. The README and tests use it.\n\nThe outputs match the spec exactly: the `tyres` command, `car` with tyre suffixes, and `summary` with `\"tyres\":[\"S\",\"M\",\"H\"]` for Vega and `[\"S\",\"M\"]` for Comet. The suite passes with 36 tests, up from 25.",
+ "total_cost_usd": 0.05275252,
+ "usage": {
+  "input_tokens": 22,
+  "cache_creation_input_tokens": 26382,
+  "cache_read_input_tokens": 696112,
+  "output_tokens": 19707,
+  "output_tokens_details": {
+   "thinking_tokens": 8674
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 26382,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 768,
+    "cache_read_input_tokens": 74021,
+    "cache_creation_input_tokens": 2607,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 2607
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 66,
+   "outputTokens": 50448,
+   "thinkingTokens": 22532,
+   "cacheReadInputTokens": 1365712,
+   "cacheCreationInputTokens": 69324,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 69324,
+   "webSearchRequests": 0,
+   "costUSD": 0.05275252,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "canonicalModel": "claude-haiku-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 77.0
+}

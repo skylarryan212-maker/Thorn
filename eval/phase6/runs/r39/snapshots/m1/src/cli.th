@@ -1,0 +1,19 @@
+# The command line of budget: run(args) gives the text to print, or the error to report.
+use ledger
+use report
+
+usage="usage: budget summary FILE | budget month FILE YYYY-MM"
+
+# true when ym is YYYY-MM with a year from 2000 to 2099 and a month from 01 to 12
+month_ok(ym)=len(ym)==7&&ledger.date_ok(ym+"-01")
+
+# the entries of the file at path; a file that cannot be read is named in the error
+load(path:str)=
+ match read(path):
+  Ok(t):ledger.parse(t)
+  Err(_):Err("cannot read {path}")
+
+run(a:[str]):str!str=
+ if len(a)==2&&a[0]=="summary":return report.summary(load(a[1])?)
+ if len(a)==3&&a[0]=="month"&&month_ok(a[2]):return report.month(load(a[1])?,a[2])
+ Err(usage)

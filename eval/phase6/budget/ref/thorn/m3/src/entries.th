@@ -1,0 +1,21 @@
+use money
+use dates
+type Entry(date:str,cents:int,category:str)
+# Parses and validates a budget file.
+parse(text:str,name:str):[Entry]!str=
+ out:[Entry]=[]
+ prev=""
+ for i,line in text.split("\n").enumerate:
+  f=line.split
+  if !f||f[0].starts("#"):continue
+  n=i+1
+  if f.len<3:return Err("{name} line {n}: expected DATE AMOUNT CATEGORY")
+  if !dates.date_ok(f[0]):return Err("{name} line {n}: bad date")
+  c=money.cents(f[1],true)??0
+  if c==0:return Err("{name} line {n}: bad amount")
+  if !category_ok(f[2]):return Err("{name} line {n}: bad category")
+  if f[0]<prev:return Err("{name} line {n}: out of date order")
+  prev=f[0]
+  out.push(Entry(f[0],c,f[2]))
+ out
+category_ok(s:str)=s.len>=1&&s.len<=20&&s.chars.all{"a"<=_&&_<="z"||"0"<=_&&_<="9"||_=="-"}

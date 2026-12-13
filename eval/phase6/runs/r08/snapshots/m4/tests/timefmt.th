@@ -1,0 +1,19 @@
+use timefmt
+use cli
+use std.path
+check(got:str,want:str)=if got!=want:panic("got {got}, want {want}")
+# seconds below ten keep their leading zero
+check(timefmt.clock(65123),"1:05.123")
+check(timefmt.clock(60000),"1:00.000")
+check(timefmt.clock(69999),"1:09.999")
+check(timefmt.clock(9999),"0:09.999")
+check(timefmt.clock(1),"0:00.001")
+check(timefmt.clock(71425),"1:11.425")
+check(timefmt.clock(3600000),"60:00.000")
+check(timefmt.gap(475),"+0.475")
+check(timefmt.gap(675),"+0.675")
+check(timefmt.gap(12005),"+12.005")
+# every command that prints times
+p=path.join("fixtures","pad.csv")
+check(cli.run(["table",p])?,"POS DRIVER       LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Zed             4 1:00.000 15:48.780 1:07.561        -")
+check(cli.run(["driver",p,"Zed"])?,"Zed: 4 laps, best 1:00.000 on lap 2\n  1 1:05.123 +5.123\n  2 1:00.000 best\n  3 1:09.999 +9.999\n  4 60:00.000 +3540.000")

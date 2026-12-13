@@ -1,0 +1,62 @@
+use cli
+use parse
+use std.path
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+fails(a:[str],want:str)=
+ match cli.run(a):
+  Ok(_):panic("accepted {a}")
+  Err(e):check(e,want)
+old=path.join("fixtures","laps.csv")
+new=path.join("fixtures","mixed.csv")
+ty=path.join("fixtures","tyres.csv")
+check(cli.usage,"usage: laps summary [--min-laps N] FILE | laps table [--min-laps N] FILE | laps driver FILE DRIVER | laps tyres FILE")
+# the driver command, and car as an alias of it
+want="Vega: 3 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775\n  2 1:11.425 best\n  3 1:12.120 +0.695"
+check(cli.run(["driver",old,"Vega"])?,want)
+check(cli.run(["car",old,"Vega"])?,want)
+check(cli.run(["driver",ty,"Comet"])?,cli.run(["car",ty,"Comet"])?)
+check(cli.run(["driver",new,"Bob"])?,"Bob: 4 laps, best 1:09.000 on lap 2\n  1 1:20.000 +11.000\n  2 1:09.000 best\n  3 1:15.000 +6.000\n  4 1:11.000 +2.000")
+for c in ["driver","car"]:
+ fails([c,old,"Zed"],"no such driver: Zed")
+ fails([c,"missing.csv","Zed"],"cannot read missing.csv")
+ for a in [[c],[c,old],[c,old,"Vega","x"],[c,"--min-laps","1",old,"Vega"]]:fails(a,cli.usage)
+# output uses driver, whichever header the file has
+check(cli.run(["summary",old])?,"{\"file\":\"laps.csv\",\"results\":[{\"driver\":\"Vega\",\"laps\":3,\"best_ms\":71425,\"mean_ms\":72248,\"median_ms\":72120,\"tyres\":[]},{\"driver\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460,\"tyres\":[]}]}")
+check(cli.run(["table",old])?,"POS DRIVER       LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            3 1:11.425 1:12.248 1:12.120        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765")
+check(cli.run(["table",new])?.split("\n")[0],"POS DRIVER       LAPS     BEST     MEAN   MEDIAN      GAP")
+check(cli.run(["tyres",ty])?,"Vega S 2 1:11.425 1:11.662\nVega M 1 1:13.200 1:13.200\nVega H 1 1:12.120 1:12.120\nComet S 2 1:12.460 1:12.735\nComet M 1 1:12.190 1:12.190")
+# both headers give the same laps
+body="Vega,1,73200\nVega,2,71425\nBob,1,70000\n"
+check("{parse.laps("driver,lap,ms\n"+body)?}","{parse.laps("car,lap,ms\n"+body)?}")
+tbody="Vega,1,73200,M\nBob,1,70000,H\n"
+check("{parse.laps("driver,lap,ms,tyre\n"+tbody)?}","{parse.laps("car,lap,ms,tyre\n"+tbody)?}")
+check("{parse.laps("driver,lap,ms,tyre\n"+tbody)?.map{_.tyre}}","['M', 'H']")
+check("{parse.laps("driver,lap,ms\n"+body)?.map{_.tyre}}","['', '', '']")
+if parse.laps("driver,lap,ms\n")?.len!=0||parse.laps("driver,lap,ms,tyre\n")?.len!=0:panic("a file with only the header has no laps")
+# errors quote the new header, matching whether the file has tyres
+cases=[
+ ("","line 1: expected driver,lap,ms"),
+ ("Driver,lap,ms\n","line 1: expected driver,lap,ms"),
+ ("CAR,lap,ms\n","line 1: expected driver,lap,ms"),
+ ("driver,lap\n","line 1: expected driver,lap,ms"),
+ ("driver,lap,ms,tyres\n","line 1: expected driver,lap,ms"),
+ ("drivers,lap,ms\n","line 1: expected driver,lap,ms"),
+ ("driver,lap,ms\nVega,1\n","line 2: expected driver,lap,ms"),
+ ("driver,lap,ms\nVega,1,2,S\n","line 2: expected driver,lap,ms"),
+ ("car,lap,ms\nVega,1\n","line 2: expected driver,lap,ms"),
+ ("car,lap,ms\nVega,1,2,S\n","line 2: expected driver,lap,ms"),
+ ("driver,lap,ms,tyre\nVega,1,2\n","line 2: expected driver,lap,ms,tyre"),
+ ("driver,lap,ms,tyre\nVega,1,2,S,S\n","line 2: expected driver,lap,ms,tyre"),
+ ("car,lap,ms,tyre\nVega,1,2\n","line 2: expected driver,lap,ms,tyre"),
+ ("car,lap,ms,tyre\nVega,1,2,S,S\n","line 2: expected driver,lap,ms,tyre"),
+ ("driver,lap,ms\nVe ga,1,2\n","line 2: bad driver"),
+ ("driver,lap,ms\n,1,2\n","line 2: bad driver"),
+ ("car,lap,ms\nVe ga,1,2\n","line 2: bad driver"),
+ ("driver,lap,ms,tyre\nVe ga,1,2,S\n","line 2: bad driver"),
+ ("driver,lap,ms,tyre\nVega,1,2,X\n","line 2: bad tyre"),
+ ("driver,lap,ms\nVega,2,70000\nVega,2,71000\n","line 3: lap out of order")]
+for text,w in cases:
+ match parse.laps(text):
+  Ok(_):panic("accepted {text}")
+  Err(e):
+   if e!=w:panic("{text}: got {e}, want {w}")

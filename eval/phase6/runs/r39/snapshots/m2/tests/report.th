@@ -1,0 +1,64 @@
+use ledger
+use limits
+use report
+
+expect(got,want)=if got!=want:panic("expected {want}, got {got}")
+
+fixture=read("fixtures/budget.txt")?
+es=ledger.parse(fixture)?
+
+# amounts: two decimals, a minus sign only when negative
+expect(report.money(0),"0.00")
+expect(report.money(5),"0.05")
+expect(report.money(-5),"-0.05")
+expect(report.money(-100),"-1.00")
+expect(report.money(250000),"2500.00")
+expect(report.money(123456789),"1234567.89")
+
+# summary of the fixture, and of no entries
+expect(report.summary(es),"entries 9\nincome 5000.00\nspending 2189.70\nbalance 2810.30")
+expect(report.summary(es[0:0]),"entries 0\nincome 0.00\nspending 0.00\nbalance 0.00")
+
+# a negative balance
+expect(report.summary(ledger.parse("2026-03-01 -5.00 a")?),"entries 1\nincome 0.00\nspending 5.00\nbalance -5.00")
+
+# month of the fixture: category totals lowest first, then TOTAL; names 20 wide, amounts 10 wide
+march="rent"+" "*20+"-950.00\nfood"+" "*20+"-254.20\ntransport"+" "*16+"-23.00\nsalary"+" "*18+"2500.00\nTOTAL"+" "*19+"1272.80"
+expect(report.month(es,"2026-03"),march)
+for l in report.month(es,"2026-03").split("\n"):expect(len(l),31)
+
+april="rent"+" "*20+"-950.00\ntransport"+" "*16+"-12.50\nsalary"+" "*18+"2500.00\nTOTAL"+" "*19+"1537.50"
+expect(report.month(es,"2026-04"),april)
+
+# a month without entries prints only TOTAL, with 0.00
+expect(report.month(es,"2026-05"),"TOTAL"+" "*22+"0.00")
+
+# equal totals are ordered by name; a category whose entries cancel still prints
+ties=ledger.parse("2026-03-01 -1.00 b\n2026-03-01 -1.00 a\n2026-03-01 +1.00 food\n2026-03-01 -1.00 food")?
+expect(report.month(ties,"2026-03"),"a"+" "*25+"-1.00\nb"+" "*25+"-1.00\nfood"+" "*23+"0.00\nTOTAL"+" "*21+"-2.00")
+
+# the month is matched exactly: entries of other months and of the same day count only in their month
+other=ledger.parse("2026-03-31 -1.00 a\n2026-04-01 -2.00 a")?
+expect(report.month(other,"2026-03"),"a"+" "*25+"-1.00\nTOTAL"+" "*21+"-1.00")
+
+# checks against limits: only spending counts, equal to the limit is within it, categories
+# without a limit are not checked
+limit_list=limits.parse_limits(read("fixtures/limits.txt")?)?
+expect(report.check(es,limit_list,"2026-03"),"food over by 54.20 (spent 254.20 of 200.00)")
+expect(report.check(es,limit_list,"2026-04"),"within limits")
+expect(report.check(es,limit_list,"2026-05"),"within limits")
+expect(report.check(es[0:0],limit_list,"2026-03"),"within limits")
+
+# the largest excess first, equal excesses by name
+pair=limits.parse_limits("b 10.00\na 10.00\nfood 1.00")?
+spend=ledger.parse("2026-03-01 -20.00 b\n2026-03-01 -20.00 a\n2026-03-02 -21.00 food\n2026-03-02 -9.00 food")?
+expect(report.check(spend,pair,"2026-03"),"food over by 29.00 (spent 30.00 of 1.00)\na over by 10.00 (spent 20.00 of 10.00)\nb over by 10.00 (spent 20.00 of 10.00)")
+
+# income does not count towards spending, and a category over only with income is within
+income=ledger.parse("2026-03-01 +100.00 food\n2026-03-02 -5.00 food")?
+expect(report.check(income,limits.parse_limits("food 5.00")?,"2026-03"),"within limits")
+expect(report.check(income,limits.parse_limits("food 4.99")?,"2026-03"),"food over by 0.01 (spent 5.00 of 4.99)")
+
+# only the month's own entries count
+span=ledger.parse("2026-03-31 -6.00 food\n2026-04-01 -6.00 food")?
+expect(report.check(span,limits.parse_limits("food 5.00")?,"2026-03"),"food over by 1.00 (spent 6.00 of 5.00)")

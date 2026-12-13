@@ -1,0 +1,17 @@
+use money
+_days=[31,28,31,30,31,30,31,31,30,31,30,31]
+date_ok(s:str)=
+ p=s.split("-")
+ if p.len!=3||p[0].len!=4||p[1].len!=2||p[2].len!=2||!money.digits(p[0]+p[1]+p[2]):return false
+ y=int(p[0])
+ m=int(p[1])
+ d=int(p[2])
+ if y<2000||y>2099||m<1||m>12:return false
+ n=m==2&&y%4==0?29:_days[m-1]
+ d>=1&&d<=n
+month_ok(s:str)=
+ p=s.split("-")
+ if p.len!=2||p[0].len!=4||p[1].len!=2||!money.digits(p[0]+p[1]):return false
+ y=int(p[0])
+ m=int(p[1])
+ y>=2000&&y<=2099&&m>=1&&m<=12

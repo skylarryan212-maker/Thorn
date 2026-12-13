@@ -1,0 +1,68 @@
+use budget
+chk(name:str,got,want)=if got!=want:panic("{name}: got {got}, want {want}")
+ok(argv:[str]):str=
+ match budget.run(argv):
+  Ok(s):s
+  Err(e):panic("unexpected error {e}")
+err(argv:[str]):str=
+ match budget.run(argv):
+  Ok(s):panic("accepted: {s}")
+  Err(e):e
+fx="fixtures/budget.txt"
+u=budget.usage
+ex="fixtures/extra.txt"
+un="fixtures/unordered.txt"
+bc="fixtures/badcat.txt"
+lf="fixtures/limits.txt"
+
+chk("money","{budget.money(0)} {budget.money(5)} {budget.money(-5)} {budget.money(123456)} {budget.money(-99999999)}","0.00 0.05 -0.05 1234.56 -999999.99")
+
+es=budget.parse("2026-01-01 +1.00 b\n2026-01-02 -1.00 a\n2026-01-03 +1.00 a\n2026-01-04 +1.00 c\n2026-02-01 5.00 z\n")??[]
+chk("no entries",budget.summary([]),"entries 0\nincome 0.00\nspending 0.00\nbalance 0.00")
+chk("ties by name",budget.month(es,"2026-01"),"a                          0.00\nb                          1.00\nc                          1.00\nTOTAL                      2.00")
+chk("negative balance",budget.summary(budget.parse("2026-01-01 -1.05 a\n2026-01-02 +0.05 b")??[]),"entries 2\nincome 0.05\nspending 1.05\nbalance -1.00")
+big=budget.parse("2026-01-01 -9999999.99 averyveryverylongnam\n")??[]
+chk("long name",budget.month(big,"2026-01"),"averyveryverylongnam -9999999.99\nTOTAL                -9999999.99")
+
+chk("usage text",u,"usage: budget summary FILE... | budget month YYYY-MM FILE... | budget check LIMITS YYYY-MM FILE...")
+chk("summary",ok(["summary",fx]),"entries 9\nincome 5000.00\nspending 2189.70\nbalance 2810.30")
+chk("month march",ok(["month","2026-03",fx]),"rent                    -950.00\nfood                    -254.20\ntransport                -23.00\nsalary                  2500.00\nTOTAL                   1272.80")
+chk("month april",ok(["month","2026-04",fx]),"rent                    -950.00\ntransport                -12.50\nsalary                  2500.00\nTOTAL                   1537.50")
+chk("month empty",ok(["month","2026-05",fx]),"TOTAL                      0.00")
+chk("month other year",ok(["month","2025-03",fx]),"TOTAL                      0.00")
+
+chk("no args",err([]),u)
+chk("unknown",err(["foo"]),u)
+chk("unknown with files",err(["foo",fx]),u)
+chk("summary no file",err(["summary"]),u)
+chk("month no file",err(["month","2026-03"]),u)
+chk("month nothing",err(["month"]),u)
+chk("check no file",err(["check",lf,"2026-03"]),u)
+chk("check no month",err(["check",lf]),u)
+for m in ["2026-3","2026-13","2026-00","1999-12","2100-01","2026-03-01","2026/03","abcd-ef","","+026-03","2026-0a"]:
+ chk("month "+m,err(["month",m,fx]),u)
+ chk("check month "+m,err(["check",lf,m,fx]),u)
+chk("old month order",err(["month",fx,"2026-03"]),u)
+chk("old check order",err(["check",fx,lf,"2026-03"]),u)
+chk("usage before read",err(["month","bad","nonexistent.txt"]),u)
+chk("usage before read check",err(["check","none.txt","bad","none2.txt"]),u)
+chk("cannot read",err(["summary","nonexistent.txt"]),"cannot read nonexistent.txt")
+chk("cannot read month",err(["month","2026-03","dir/none.txt"]),"cannot read dir/none.txt")
+chk("directory",err(["summary","fixtures"]),"cannot read fixtures")
+
+# several files
+chk("summary two",ok(["summary",fx,ex]),"entries 12\nincome 5000.00\nspending 2334.80\nbalance 2665.20")
+chk("summary same file twice",ok(["summary",ex,ex]),"entries 6\nincome 0.00\nspending 290.20\nbalance -290.20")
+chk("month two",ok(["month","2026-03",fx,ex]),"rent                    -950.00\nfood                    -279.30\nfun                      -40.00\ntransport                -23.00\nsalary                  2500.00\nTOTAL                   1207.70")
+chk("month two reversed",ok(["month","2026-03",ex,fx]),"rent                    -950.00\nfood                    -279.30\nfun                      -40.00\ntransport                -23.00\nsalary                  2500.00\nTOTAL                   1207.70")
+chk("month april two",ok(["month","2026-04",fx,ex]),"rent                    -950.00\nfun                      -80.00\ntransport                -12.50\nsalary                  2500.00\nTOTAL                   1457.50")
+chk("month only second",ok(["month","2026-03",ex]),"fun                      -40.00\nfood                     -25.10\nTOTAL                    -65.10")
+chk("same file between",ok(["summary",fx,ex,fx]),"entries 21\nincome 10000.00\nspending 4524.50\nbalance 5475.50")
+chk("errors name the file",err(["summary",fx,un]),"fixtures/unordered.txt line 2: out of date order")
+chk("error in first file",err(["summary",un,"nonexistent.txt"]),"fixtures/unordered.txt line 2: out of date order")
+chk("error in second file",err(["month","2026-03",fx,bc,un]),"fixtures/badcat.txt line 3: bad category")
+chk("unreadable after bad",err(["month","2026-03",un,"nonexistent.txt"]),"fixtures/unordered.txt line 2: out of date order")
+chk("unreadable before bad",err(["month","2026-03","nonexistent.txt",un]),"cannot read nonexistent.txt")
+chk("file path as given",err(["summary","./fixtures/../fixtures/unordered.txt"]),"./fixtures/../fixtures/unordered.txt line 2: out of date order")
+chk("order is per file",err(["summary",ex,"fixtures/unordered.txt",fx]),"fixtures/unordered.txt line 2: out of date order")
+chk("limits file as budget file",err(["summary",lf]),"fixtures/limits.txt line 2: expected DATE AMOUNT CATEGORY")

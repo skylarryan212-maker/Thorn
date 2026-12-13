@@ -1,0 +1,53 @@
+# Budget text: one entry per line, `DATE AMOUNT CATEGORY [note]`.
+# An entry holds its date as text (YYYY-MM-DD, so text order is date order),
+# its amount in cents (negative is spending) and its category.
+type Entry(date:str,cents:int,cat:str)
+
+# true when t is one or more ASCII digits
+digits(t)=len(t)>0&&t.chars.all{ord(_)>=48&&ord(_)<=57}
+
+# days in month m of year y
+days_in(y,m)=m==2?(y%4==0?29:28):(m==4||m==6||m==9||m==11?30:31)
+
+# true when d is a real date written YYYY-MM-DD with a year from 2000 to 2099
+date_ok(d)=
+ if len(d)!=10||d[4]!="-"||d[7]!="-"||!digits(d[0:4])||!digits(d[5:7])||!digits(d[8:10]):return false
+ y=int(d[0:4]);m=int(d[5:7]);dd=int(d[8:10])
+ y>=2000&&y<=2099&&m>=1&&m<=12&&dd>=1&&dd<=days_in(y,m)
+
+# the amount without its optional sign
+unsigned(a)=a[0]=="+"||a[0]=="-"?a[1:]:a
+
+# true when a is an optional sign, 1 to 7 digits, a point, exactly two digits, and not zero
+amount_ok(a)=
+ p=unsigned(a).split(".")
+ len(p)==2&&len(p[0])>=1&&len(p[0])<=7&&digits(p[0])&&len(p[1])==2&&digits(p[1])&&(int(p[0])>0||int(p[1])>0)
+
+# the cents of an amount that amount_ok accepted
+cents_of(a)=
+ p=unsigned(a).split(".")
+ v=int(p[0])*100+int(p[1])
+ a[0]=="-"?-v:v
+
+# one character allowed in a category
+cat_char(o)=(o>=97&&o<=122)||(o>=48&&o<=57)||o==45
+
+# true when c is 1 to 20 characters, each a lowercase letter, a digit or -
+cat_ok(c)=len(c)>=1&&len(c)<=20&&c.chars.all{cat_char(ord(_))}
+
+# the entries of a budget text; an error names the first bad line
+parse(text:str):[Entry]!str=
+ es:[Entry]=[]
+ n=0
+ for raw in text.lines:
+  n+=1
+  f=raw.split(" ").filter{_!=""}
+  if len(f)==0||f[0].starts("#"):continue
+  if len(f)<3:return Err("line {n}: expected DATE AMOUNT CATEGORY")
+  d=f[0];a=f[1];c=f[2]
+  if !date_ok(d):return Err("line {n}: bad date")
+  if !amount_ok(a):return Err("line {n}: bad amount")
+  if !cat_ok(c):return Err("line {n}: bad category")
+  if len(es)>0&&d<es[-1].date:return Err("line {n}: out of date order")
+  es.push(Entry(d,cents_of(a),c))
+ es

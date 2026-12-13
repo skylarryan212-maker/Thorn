@@ -1,0 +1,35 @@
+use cli
+use parse
+use report
+use stats
+use std.path
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+fails(a:[str],want:str)=
+ match cli.run(a):
+  Ok(_):panic("accepted {a}")
+  Err(e):check(e,want)
+f=path.join("fixtures","tyres.csv")
+head="POS DRIVER       LAPS     BEST     MEAN   MEDIAN      GAP"
+check(cli.run(["summary",f])?,"{\"file\":\"tyres.csv\",\"results\":[{\"driver\":\"Vega\",\"laps\":4,\"best_ms\":71425,\"mean_ms\":72161,\"median_ms\":72010,\"tyres\":[\"S\",\"M\",\"H\"]},{\"driver\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460,\"tyres\":[\"S\",\"M\"]}]}")
+check(cli.run(["table",f])?,head+"\n  1 Vega            4 1:11.425 1:12.161 1:12.010        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765")
+check(cli.run(["driver",f,"Vega"])?,"Vega: 4 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775 M\n  2 1:11.425 best S\n  3 1:12.120 +0.695 H\n  4 1:11.900 +0.475 S")
+check(cli.run(["tyres",f])?,"Vega S 2 1:11.425 1:11.662\nVega M 1 1:13.200 1:13.200\nVega H 1 1:12.120 1:12.120\nComet S 2 1:12.460 1:12.735\nComet M 1 1:12.190 1:12.190")
+# A file without tyres: no tyre lines in summary, no tyre column in driver, and no tyres output.
+laps=path.join("fixtures","laps.csv")
+check(cli.run(["tyres",laps])?,"")
+check(cli.run(["driver",laps,"Comet"])?,"Comet: 3 laps, best 1:12.190 on lap 3\n  1 1:13.010 +0.820\n  2 1:12.460 +0.270\n  3 1:12.190 best")
+fails(["tyres","missing.csv"],"cannot read missing.csv")
+fails(["tyres"],cli.usage)
+fails(["tyres",f,"x"],cli.usage)
+fails(["tyres","--min-laps","1",f],cli.usage)
+# A driver that used one tyre lists only that tyre.
+one=parse.laps("driver,lap,ms,tyre\nA,1,100000,M\nA,2,90000,M\n")?
+check(report.summary("x.csv",stats.standings(one,0)),"{\"file\":\"x.csv\",\"results\":[{\"driver\":\"A\",\"laps\":2,\"best_ms\":90000,\"mean_ms\":95000,\"median_ms\":95000,\"tyres\":[\"M\"]}]}")
+check(report.tyres(one,stats.standings(one,0)),"A M 2 1:30.000 1:35.000")
+# Tyres are kept on the laps: a driver on S and H lists both, in S, M, H order.
+sh=parse.laps("driver,lap,ms,tyre\nB,1,100000,H\nB,2,90000,S\n")?
+check(report.summary("x.csv",stats.standings(sh,0)),"{\"file\":\"x.csv\",\"results\":[{\"driver\":\"B\",\"laps\":2,\"best_ms\":90000,\"mean_ms\":95000,\"median_ms\":95000,\"tyres\":[\"S\",\"H\"]}]}")
+withtyre=parse.laps("driver,lap,ms,tyre\nVega,1,70000,H\n")?
+check(withtyre[0].tyre,"H")
+notyre=parse.laps("driver,lap,ms\nVega,1,70000\n")?
+check(notyre[0].tyre,"")

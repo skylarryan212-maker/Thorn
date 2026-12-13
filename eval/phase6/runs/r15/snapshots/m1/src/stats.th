@@ -1,0 +1,13 @@
+use model
+# Each car's results, quickest best lap first, ties broken by car name.
+standings(laps:[model.Lap]):[model.CarStats]=
+ times:{str:[int]}={}
+ for l in laps:times[l.car].push(l.ms)
+ rs=times.items.map{model.CarStats(_[0],_[1].len,_[1].min,_[1].sum//_[1].len,_median(_[1]))}
+ rs.sort{(_.best,_.car)}
+# The cars with at least n laps, in the same order.
+at_least(rs:[model.CarStats],n:int)=rs.filter{_.laps>=n}
+# The middle time; for an even count, the mean of the two middle times rounded down.
+_median(ts:[int])=
+ s=ts.sort
+ (s[(s.len-1)//2]+s[s.len//2])//2
