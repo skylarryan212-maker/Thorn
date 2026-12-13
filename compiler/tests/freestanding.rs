@@ -106,6 +106,30 @@ fn reject_bad_abi_and_unsupported_constructs() {
 }
 
 #[test]
+fn explicit_returns_are_control_flow_but_every_arm_is_checked() {
+    let entry = "no_alloc step(a:int,b:int):int=\n";
+    for body in [
+        " if a>0:return b\n else:return -b\n",
+        " if a>0:\n  if b>0:return a\n  else:return b\n else:a\n",
+    ] {
+        let source = format!("{entry}{body}");
+        compile(&source).unwrap();
+        let mut hosted = Source::new("host.th", format!("{source}print(step(1,2))\n"));
+        thorn::compile_to_c(&mut hosted, thorn::Options { v1: true }).unwrap();
+    }
+    for body in [
+        " if a>0:return b\n else:\n  xs=[a]\n  return xs[0]\n",
+        " if a>0:return b\n else:\n  print(a)\n  return a\n",
+    ] {
+        let err = compile(&format!("{entry}{body}")).unwrap_err();
+        assert!(err.contains("no_alloc cannot verify"), "{err}");
+    }
+    let loop_arm = " if a>0:return b\n else:\n  while b>0:b-=1\n  return b\n";
+    let err = compile(&format!("{entry}{loop_arm}")).unwrap_err();
+    assert!(err.contains("unsupported rv64im operation"), "{err}");
+}
+
+#[test]
 fn bound_program_size_independently_of_host_resources() {
     let entry = "no_alloc step(x:int,y:int):int=\n";
     let mut locals = String::new();

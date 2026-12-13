@@ -70,8 +70,9 @@ line and leaves only previously completed outputs. This isn't an ABI for
 an arbitrary chip or an interrupt-safe driver.
 
 The verifier checks the complete output against an independent integer model,
-untouched output bytes and allowed writes, 16-byte stack alignment, a
-100,000-instruction cap and the actual stack high-water mark. A 16-byte
-stack budget deliberately fails in the monitor. This is a **host assertion**,
+untouched output bytes, allowed mailbox reads and writes, stack writes,
+16-byte stack alignment, a 100,000-instruction cap and the observed stack
+high-water mark. A 16-byte stack budget deliberately fails in the monitor.
+This is a **host assertion**,
 not automatic on-device recovery. The instruction cap is not a cycle count.
 See [target measurements and limitations](../../docs/decisions/phase-12.md).

@@ -10,7 +10,8 @@ import tempfile
 
 from elftools.elf.elffile import ELFFile
 from unicorn import (Uc, UC_ARCH_RISCV, UC_MODE_RISCV64, UC_HOOK_CODE,
-                     UC_HOOK_MEM_WRITE, UC_PROT_READ, UC_PROT_EXEC, UC_PROT_WRITE)
+                     UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_PROT_READ, UC_PROT_EXEC,
+                     UC_PROT_WRITE)
 from unicorn.riscv_const import UC_RISCV_REG_SP, UC_RISCV_REG_PC
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,6 +77,14 @@ def run(code, values, initial, *, declared=None, stack_limit=4096):
                 raise StackExceeded("emulated stack budget exceeded")
             low = min(low, sp)
 
+    def read(m, _, address, size, value, data):
+        if MAIL <= address < MAIL + 4096:
+            # An invalid count must halt before reading even the first sample.
+            valid = (address == MAIL or
+                     count <= CAP and MAIL + 32 <= address < MAIL + 40 + 8 * count)
+            require(valid and size == 8 and address % 8 == 0,
+                    f"unexpected mailbox read at {address:x}")
+
     def write(m, _, address, size, value, data):
         nonlocal low
         if STACK <= address and address + size <= END:
@@ -90,6 +99,7 @@ def run(code, values, initial, *, declared=None, stack_limit=4096):
                 f"unexpected write to {address:x}")
 
     machine.hook_add(UC_HOOK_CODE, step)
+    machine.hook_add(UC_HOOK_MEM_READ, read)
     machine.hook_add(UC_HOOK_MEM_WRITE, write)
     machine.emu_start(FLASH, FLASH + 16, count=100000)
     require(machine.reg_read(UC_RISCV_REG_PC) == FLASH + 16, "did not halt in budget")
@@ -134,6 +144,9 @@ def arithmetic(thorn, zig, output):
         ("b!=0&&a//b>0?1:0", lambda a, b: int(b != 0 and quotient(a, b) > 0), 1),
         ("b==0||a%b==0?1:0", lambda a, b: int(b == 0 or a % b == 0), 1),
         ("a<b?a:b", min, 0),
+        ("\n if a>0:return b\n else:return -b", lambda a, b: b if a > 0 else -b, 3),
+        ("\n if a>0:\n  if b>0:return a\n  else:return b\n else:a",
+         lambda a, b: b if a > 0 and b <= 0 else a, 0),
         ("a>=b?b:a", min, 0),
         ("\n x=a\n x+=b\n x", lambda a, b: a + b, 3),
         ("\n x=a\n x-=b\n x", lambda a, b: a - b, 3),
@@ -175,6 +188,8 @@ def verify(thorn, zig, output):
     rng = random.Random(12)
     samples = [MIN, -1, 4096, MAX, 4095, 4094, 40, 0, 20]
     cases = [([], 0, None), (samples, 512, None), ([0], MIN, None),
+             # Commit one valid result, then fault before the next store.
+             ([0, 4095, 12], MIN + 1, None),
              ([], 0, CAP + 1), ([], 0, 2**64 - 1)]
     for n in [1, 3, 8, 64, CAP]:
         for initial in [0, 1, 2047, 4095, MAX]:

@@ -19,7 +19,7 @@ This is the handoff file for anyone who works on Thorn, AI agent or person. It c
 | 9. Predictable numerical kernels | [Fixed-step simulation and audio](examples/realtime) | [Implemented, measured on Linux and independently reviewed](docs/decisions/phase-9.md#independent-review) |
 | 10. Accelerated compute | [Heat grid](examples/heat_grid) | [Implemented, measured on Windows and independently reviewed](docs/decisions/phase-10.md#independent-review) |
 | 11. Self-hosting | [Standalone compiler](bootstrap) | [Experimental: Linux x86-64 with GCC](docs/decisions/phase-11.md) |
-| 12. Constrained and freestanding targets | [RV64IM sensor filter](examples/sensor) | [Emulator: no OS or heap](docs/decisions/phase-12.md) |
+| 12. Constrained and freestanding targets | [RV64IM sensor filter](examples/sensor) | [Emulated without OS or heap; independently reviewed](docs/decisions/phase-12.md#independent-review) |
 
 **Phase status:** [Phase 5](#phase-5-usable-for-real-software) is complete. [Phase 6](#phase-6-ai-learnability-at-scale) is ready to start, but no study has been launched; coordinate the pilot in [#12](https://github.com/skylarryan212-maker/Thorn/issues/12). Phase 4 stays open as continuous work: [#38](https://github.com/skylarryan212-maker/Thorn/issues/38) tracks performance. [#39](https://github.com/skylarryan212-maker/Thorn/issues/39) added a configurable Unix build cache budget. Keep the independent Phase 4 architecture and optimization reviews separate ([#24](https://github.com/skylarryan212-maker/Thorn/issues/24), [#34](https://github.com/skylarryan212-maker/Thorn/issues/34)).
 

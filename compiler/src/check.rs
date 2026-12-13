@@ -1476,6 +1476,19 @@ impl<'p> Checker<'p> {
                     match &e.kind {
                         ExprKind::If { arms, els } => {
                             match self.if_expr(cx, arms, els.as_ref(), e.span, true)? {
+                                // A final if whose branches all leave the block is
+                                // control flow, not a non-scalar value for no_alloc
+                                // or the freestanding target to reject. Keep every
+                                // branch visible to the normal effect checks.
+                                Ok(TExpr {
+                                    ty: Ty::NEVER,
+                                    kind: TExprKind::If(arms, other),
+                                    ..
+                                }) if arms.iter().all(|(_, b)| block_diverges(b))
+                                    && block_diverges(&other) =>
+                                {
+                                    out.stmts.push(TStmt::If(arms, Some(other)));
+                                }
                                 Ok(v) => out.value = Some(Box::new(v)),
                                 Err(stmt) => out.stmts.push(stmt),
                             }

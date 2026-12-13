@@ -41,23 +41,55 @@ and pyelftools 0.32, run the commands in the example:
   SHA-256 `a11465bce5567b076be957d94243c2c39fcb7ad6ccaf9f0e44d52c425d87dad9`.
   No writable globals, heap region or allocator. The mailbox is 2,088
   bytes in a 4 KiB page; the stack has its own 4 KiB page.
-- Across 30 runs, 1,029 completed output samples matched an independent
+- Across 31 runs, 1,030 completed output samples matched an independent
   Python model exactly. Peak **observed** stack use was **80 bytes**, including
   startup and adapter, from the minimum aligned stack pointer or written
-  address. Largest observed path: 5,609 instructions. Other programs,
+  address. Longest path in this suite: 5,609 instructions. Other programs,
   optimization levels and boards need independent measurements.
 - The full 128-sample capacity succeeded. Declared counts 129 and
   2⁶⁴ − 1 returned status 2, zero completed and an untouched output
   region. Arithmetic overflow returned status 3, recorded line 4 and
-  committed no partial value. A failing 16-byte stack-monitor budget was
-  observed separately. This is not a general assertion that hardware
-  will catch an arbitrary stack overrun.
-- Twenty-two additional generated images passed 1,078 checks against exact
+  kept the first result when the second sample failed. The emulator also
+  caught the deliberately short 16-byte stack budget. This does not mean
+  hardware will catch an arbitrary stack overrun.
+- Twenty-four additional generated images passed 1,176 checks against exact
   integer arithmetic, including both signs, signed limits, zero divisors,
-  short-circuiting, compound assignments, early returns and required faults. The oversize program and unsupported
-  syntax gates run in the portable CLI tests, without the emulator.
+  short-circuiting, compound assignments, early returns and required
+  faults. The oversize program and unsupported syntax gates run in the
+  portable CLI tests, without the emulator.
 
 These measurements describe an emulated single-core lab board, not hardware
 timing. A different board needs its own memory map, reset/boot behavior,
 peripherals and validation. Nested calls, loops, interrupts, additional ISAs,
 an OS, inline assembly and heap support remain outside this milestone.
+
+## Independent review
+
+A separate review found that an all-return final conditional was rejected
+as a non-scalar expression. The default compiler already had this issue
+at `09adb7fa`; the experimental stage 2 accepted it. For example:
+
+```thorn
+no_alloc step(a:int,b:int):int=
+ if a>0:return b
+ else:return -b
+```
+
+A trailing conditional whose arms all exit now stays a control-flow
+statement. No arm is skipped by the effect or target checks. The portable
+tests cover explicit and mixed returns and still reject a list, I/O or a
+loop in a branch. Two extra target images exercise both forms, including a
+checked negation fault. Five independent hosted branch examples gave the
+same answers as stage 2. Against the parent, hosted `emit-c` output,
+diagnostics and exit codes matched for every tracked Thorn source in both
+modes (557 files, 1,114 comparisons). This is corpus evidence, not proof of
+equivalence on arbitrary programs.
+
+A separate emulator harness compared the whole 4 KiB mailbox and traced
+its reads and writes across 425 sensor runs, including signed limits,
+excess counts and a fault on the second sample. All 12,229 completed values
+matched an integer model. The largest of those paths used 5,662 instructions
+and the observed stack peak remained 80 bytes. In temporary linker controls,
+a 256-byte flash region rejected the image by 116 bytes; a live writable
+global triggered the linker's assertion. Neither experiment altered the
+board contract or tested physical hardware.
