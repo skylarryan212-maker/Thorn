@@ -63,6 +63,9 @@ to share a pinned library and build offline.
 [Native bridge and dependencies](examples/bridge) ·
 [Measured comparisons](examples/compare) · [Design and limits](docs/decisions/phase-5.md)
 
+For numerical code, try the [500 Hz simulation and 48 kHz audio project](examples/realtime)
+with [checked no-allocation kernels](docs/decisions/phase-9.md).
+
 ### Checking library exports
 
 Use `thorn check --v1 --library lib.th` to check a file without a caller. You can
