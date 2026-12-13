@@ -1,0 +1,29 @@
+# One 2 ms step of a damped, fixed-end chain with unit masses.
+# Kick then drift. Read every neighbour before changing positions.
+no_alloc step(&x:[float],&velocity:[float]):bool=
+ n=x.len
+ if n<3||velocity.len!=n:return false
+ for i in range(1,n-1):
+  force=400.0*(x[i-1]-2.0*x[i]+x[i+1])-0.4*velocity[i]
+  velocity[i]+=0.002*force
+ for i in range(1,n-1):x[i]+=0.002*velocity[i]
+ true
+
+# Audio input and output share one preallocated mono f32 buffer.
+# Carry the DC blocker and low-pass states across block boundaries.
+_limit(x:float)=x/(1.0+abs(x))
+no_alloc process(&samples:[f32],&state:[float]):bool=
+ if state.len!=3:return false
+ last=state[0]
+ high=state[1]
+ low=state[2]
+ for i in range(samples.len):
+  x=float(samples[i])
+  high=x-last+0.995*high
+  low+=0.18*(high-low)
+  samples[i]=f32(_limit(1.5*low))
+  last=x
+ state[0]=last
+ state[1]=high
+ state[2]=low
+ true

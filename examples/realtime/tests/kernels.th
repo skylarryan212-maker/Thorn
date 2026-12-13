@@ -1,0 +1,17 @@
+use kernels
+x=[0.0,1.0,0.0]
+v=[0.0]*3
+if !kernels.step(&x,&v):panic("step")
+if abs(v[1]+1.6)>1e-12||abs(x[1]-0.9968)>1e-12:panic("integration")
+short=[1.0]
+if kernels.step(&x,&short)||x[1]!=0.9968:panic("shape")
+samples:[f32]=[1.0,0.0]
+if kernels.process(&samples,&short)||samples[0]!=1.0:panic("state")
+state=[0.0]*3
+if !kernels.process(&samples,&state):panic("process")
+if abs(float(samples[0])-0.27/1.27)>1e-6:panic("filter")
+a:[f32]=[1.0]
+b:[f32]=[0.0]
+separate=[0.0]*3
+if !kernels.process(&a,&separate)||!kernels.process(&b,&separate):panic("blocks")
+if a[0]!=samples[0]||b[0]!=samples[1]||state!=separate:panic("continuity")
