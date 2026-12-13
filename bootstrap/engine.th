@@ -1831,6 +1831,10 @@ callnode(&g:G,&s:Scope,id:int,hint:str):str=
   s.types[dest.id]=ts[0]
   g.ns[n.cs[0]].ty=ts[0]
   if !s.function&&!s.lambda&&dest.key in g.globals:g.globaltypes[dest.key]=ts[0]
+ # A user method can reach this fallback on the wrong arity. Do not give it
+ # map advice, even if receiver dispatch cleared the local lookup key.
+ if name=="get"&&ts.len!=3&&!(q in g.defs)&&!(qual(unit,name) in g.defs):
+  suggest(n,quoted(name)+" takes 3 argument(s) but got "+str(ts.len),"write `m.get(key, default)` or `get(m, key, default)`")
  if name=="len"&&ts.len==1&&ts[0].starts("?"):suggest(g.ns[n.cs[first]],"cannot infer the type of this expression","write the type where the value starts, e.g. `xs:[int]=[]` or `f(xs:[str])=...`")
  if name in ["push","pop","insert","heappush","heappop","add","remove"]&&(first!=0||!assignable(g,n.cs[0])):
   if n.cs.len>0:readonlyaccess(g,n.cs[0],false)
