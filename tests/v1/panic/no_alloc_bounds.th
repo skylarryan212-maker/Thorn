@@ -1,0 +1,4 @@
+# panic: index
+no_alloc tick(&xs,i)=xs[i]+=1
+xs=[1]
+tick(&xs,2)

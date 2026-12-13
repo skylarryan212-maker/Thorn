@@ -1,0 +1,4 @@
+# error: no_alloc cannot verify
+no_alloc bad(&xs)=xs.push(2)
+xs=[1]
+bad(&xs)

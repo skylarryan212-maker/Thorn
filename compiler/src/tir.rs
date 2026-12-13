@@ -19,6 +19,7 @@ pub struct TProgram {
 }
 
 pub struct TFn {
+    pub no_alloc: bool,
     /// Unique C-safe name for this instance.
     pub name: String,
     pub params: Vec<LocalId>,

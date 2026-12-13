@@ -10,6 +10,7 @@ pub mod format;
 pub mod lexer;
 pub mod modules;
 pub mod native;
+mod no_alloc;
 pub mod parser;
 // Only the Unix build path splits a program in two files; the unit tests run everywhere.
 #[cfg_attr(not(unix), allow(dead_code))]

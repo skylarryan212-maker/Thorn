@@ -36,6 +36,7 @@ pub struct Use {
 
 #[derive(Debug, Clone)]
 pub struct FnDef {
+    pub no_alloc: bool,
     pub name: String,
     pub span: Span,
     pub params: Vec<Param>,
