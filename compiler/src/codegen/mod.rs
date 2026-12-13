@@ -7291,6 +7291,47 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         }
     }
 
+    /// An integer extremum depends only on the value, never on the winning index.
+    /// Take an ordinary snapshot for a slice while computing its bounds. Finish
+    /// the read and drop that snapshot before a later operand can mutate the list.
+    fn int_extreme(
+        &mut self,
+        fx: &mut Fx<'a>,
+        item: &'a TExpr,
+        want_max: bool,
+        line: usize,
+    ) -> Val {
+        let (op, mode) = if want_max { (">", "max") } else { ("<", "min") };
+        let key = self.key(item.ty);
+        let helper = format!("int_{mode}_{key}");
+        if self.lazy_done.insert(helper.clone()) {
+            self.helpers += &fill(
+                templates::INT_EXTREME,
+                &[
+                    ("$L", &self.cty(item.ty)),
+                    ("$NAME", &helper),
+                    ("$MODE", mode),
+                    ("$OP", op),
+                ],
+            );
+        }
+        let result = fx.tmp_plain("int64_t".into());
+        fx.frames.push(vec![]);
+        let (list, lo, hi) =
+            if let Some(Seq::Slice { list, lo, hi }) = self.slice_in_place(fx, item) {
+                (list, lo, hi)
+            } else {
+                // In particular, keep sorted-prefix lowering and materialization.
+                let value = self.expr(fx, item);
+                let list = self.stable(fx, value, item.ty).c;
+                let end = format!("len_{key}({list})");
+                (list, "0".to_string(), end)
+            };
+        fx.line(&format!("{result} = {helper}({list}, {lo}, {hi}, {line});"));
+        self.pop_frame(fx);
+        Val::b(result)
+    }
+
     fn builtin(
         &mut self,
         fx: &mut Fx<'a>,
@@ -7426,6 +7467,13 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                         return Val::b("");
                     }
                 }
+            }
+        }
+        if let (B::MinOf | B::MaxOf, [item]) = (b, args) {
+            if matches!(self.kind(ty), TyKind::Int)
+                && matches!(self.kind(item.ty), TyKind::List(t) if matches!(self.kind(t), TyKind::Int))
+            {
+                return self.int_extreme(fx, item, b == B::MaxOf, line);
             }
         }
         let fused = match args.first() {
