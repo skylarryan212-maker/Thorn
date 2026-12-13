@@ -4377,6 +4377,78 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         name
     }
 
+    /// A destructured, immediately consumed zip of two ordinary local integer lists does not
+    /// need its pair vector. Retain the two snapshots in the statement frame, just as a list
+    /// loop retains its sequence. No managed tuple members, effectful operands or new binders.
+    fn direct_integer_zip(
+        &mut self,
+        fx: &mut Fx<'a>,
+        vars: &ForVars,
+        list: &'a TExpr,
+        body: &'a TBlock,
+    ) -> bool {
+        let TExprKind::Builtin(Builtin::Zip, args) = &list.kind else {
+            return false;
+        };
+        let ForVars::Tuple(ids) = vars else {
+            return false;
+        };
+        let ([left, right], [x, y]) = (args.as_slice(), ids.as_slice()) else {
+            return false;
+        };
+        // An additional owner is observable at a no_alloc boundary. Also leave in-place
+        // functions and private list layouts on their ordinary path.
+        if self.has_no_alloc || !fx.inout.is_empty() {
+            return false;
+        }
+        let ordinary = |e: &TExpr| {
+            let TExprKind::Local(l) = e.kind else {
+                return None;
+            };
+            let TyKind::List(elem) = self.kind(e.ty) else {
+                return None;
+            };
+            (matches!(self.kind(elem), TyKind::Int)
+                && !fx.narrow.contains(&l)
+                && !fx.stacks.contains(&l)
+                && !fx.packed_heaps.contains(&l)
+                && !fx.int_indices.contains(&l))
+            .then_some(l)
+        };
+        let (Some(a), Some(b)) = (ordinary(left), ordinary(right)) else {
+            return false;
+        };
+        // A short zip of a long array is a particularly bad place to cause a full
+        // copy-on-write. This is a cost filter; the retained snapshots protect correctness.
+        let mut writes = false;
+        visit_block(body, &mut |node| {
+            if let Node::Place(p) = node {
+                writes |= matches!(p.root(), Root::Local(id) if id == a || id == b);
+            }
+        });
+        if writes {
+            return false;
+        }
+        let l = self.owned_tmp(fx, left);
+        let r = self.owned_tmp(fx, right);
+        let lk = self.key(left.ty);
+        let rk = self.key(right.ty);
+        let n = fx.tmp_plain("int64_t".into());
+        let i = fx.tmp_plain("int64_t".into());
+        fx.line("/* direct integer zip */");
+        fx.line(&format!(
+            "{n} = len_{lk}({l}) < len_{rk}({r}) ? len_{lk}({l}) : len_{rk}({r});"
+        ));
+        // As with the ordinary list loop, lengths are nonnegative and fit int64_t.
+        // Each read is strictly below both snapshots' fixed lengths, even on early exit.
+        fx.line(&format!("for ({i} = 0; {i} < {n}; {i}++) {{"));
+        fx.indent += 1;
+        self.assign_local(fx, *x, &format!("{l}->data[{i}]"), Ty::INT);
+        self.assign_local(fx, *y, &format!("{r}->data[{i}]"), Ty::INT);
+        self.loop_body(fx, body);
+        true
+    }
+
     fn for_stmt_stock(&mut self, fx: &mut Fx<'a>, header: &'a TFor, body: &'a TBlock) {
         let lname = |fx: &Fx<'a>, l: LocalId| fx.lv(l);
         match header {
@@ -4709,6 +4781,9 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                 self.loop_body(fx, body);
             }
             TFor::List { vars, list } => {
+                if self.direct_integer_zip(fx, vars, list, body) {
+                    return;
+                }
                 let src = self.owned_tmp(fx, list);
                 let k = self.key(list.ty);
                 let TyKind::List(elem) = self.kind(list.ty) else {

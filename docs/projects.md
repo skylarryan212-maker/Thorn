@@ -375,6 +375,8 @@ print(result?)
 - **SQLite.** Requires a [system SQLite 3 library](../examples/catalogue)
   when called. `open(path)?` can create; `existing(path)?` requests a
   file without creating one. Use plain local paths, not URI filenames.
+  For a fresh, temporary database use only `open(":memory:")`; `existing`
+  rejects that name because no previous contents can be reopened.
   Up to eight connections and 32 live statements per process. IDs
   are runtime-checked, not pointers, access controls or linear types.
   Use only trusted database files and SQL. Do not interpolate data.

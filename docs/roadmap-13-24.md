@@ -44,7 +44,7 @@ These are comparisons to ecosystems, not claims that a compiler alone supplies t
 - **Depends on:** 13–14 and Phase 8 distribution.
 
 ### 16. Build reliable data applications
-- **Status:** [Streaming and SQLite candidate](decisions/phase-16.md) under [#94](https://github.com/skylarryan212-maker/Thorn/issues/94). [Replay imports, queries and recovery](../examples/catalogue); verify independent review and the desktop matrix on the final head.
+- **Status:** [Streaming and SQLite candidate](decisions/phase-16.md) under [#94](https://github.com/skylarryan212-maker/Thorn/issues/94). [Replay imports, queries and recovery](../examples/catalogue); [independent review](decisions/phase-16.md#independent-review) complete; verify the desktop matrix on the final head.
 - **Unlock:** Programs can read large files incrementally, validate data and persist it without depending on one-off glue. Prioritize byte/text streams, CSV/JSON reader and writer APIs, explicit Unicode behavior, and a SQLite package with transactions and schema migrations. Grow other libraries from actual use.
 - **Flagship:** An offline race telemetry catalogue that imports a large log, indexes it, and answers queries after restart.
 - **Done when:** Verify identical results to an independent reference, bounded peak memory as inputs grow, clean handling of truncated input, transaction rollback on interrupted import, and migration plus downgrade/restore instructions. Test the same fixture on all supported desktops.

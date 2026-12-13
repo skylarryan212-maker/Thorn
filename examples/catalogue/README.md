@@ -68,7 +68,8 @@ not source order, quoting or whitespace.
 
 ## Recovery and schema changes
 
-Only use a dedicated, trusted local catalogue file. Pause writers before
+Only use a dedicated, trusted local catalogue file. The catalogue rejects
+`:memory:` because a fresh process could not reopen it. Pause writers before
 changing schema. Never copy an open database file or discard its journal.
 Use the SQLite backup API or, if installed, the SQLite shell to **make
 a fresh backup**. For example, using paths that do not already exist:

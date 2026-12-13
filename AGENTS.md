@@ -23,7 +23,7 @@ This is the handoff file for anyone who works on Thorn, AI agent or person. It c
 | 13. Preview toolchain | [Install, pin and debug Laps](preview/README.md) | [Independently reviewed candidate](docs/decisions/phase-13.md#independent-review); keep [#85](https://github.com/skylarryan212-maker/Thorn/issues/85) open through the [outside trial](https://github.com/skylarryan212-maker/Thorn/issues/88) |
 | 14. Reusable libraries | [Typed C exports and telemetry hosts](examples/telemetry) | [Independently reviewed](docs/decisions/phase-14.md#independent-review), merged in [#89](https://github.com/skylarryan212-maker/Thorn/pull/89) |
 | 15. Release workspaces | [Versioned telemetry dependencies](examples/workspaces) | [Independent review](docs/decisions/phase-15.md#independent-review); merged in [#92](https://github.com/skylarryan212-maker/Thorn/pull/92) |
-| 16. Reliable data applications | [Offline telemetry catalogue](examples/catalogue) | [Streaming and SQLite candidate](docs/decisions/phase-16.md) under [#94](https://github.com/skylarryan212-maker/Thorn/issues/94); require independent review and native CI |
+| 16. Reliable data applications | [Offline telemetry catalogue](examples/catalogue) | [Independently reviewed candidate](docs/decisions/phase-16.md#independent-review) under [#94](https://github.com/skylarryan212-maker/Thorn/issues/94); verify final native CI |
 
 **Phase status:** [Phase 5](#phase-5-usable-for-real-software) is complete. [Phase 6](#phase-6-ai-learnability-at-scale) has its first long-session study ([report](bench/report/phase6-long-sessions.md)), whose public evidence was independently checked in [#91](https://github.com/skylarryan212-maker/Thorn/pull/91); more models and cheaper ways to learn Thorn remain ([#56](https://github.com/skylarryan212-maker/Thorn/issues/56)). Phase 4 stays open as continuous work: [#38](https://github.com/skylarryan212-maker/Thorn/issues/38) tracks performance. [#39](https://github.com/skylarryan212-maker/Thorn/issues/39) added a configurable Unix build cache budget. Keep the independent Phase 4 architecture and optimization reviews separate ([#24](https://github.com/skylarryan212-maker/Thorn/issues/24), [#34](https://github.com/skylarryan212-maker/Thorn/issues/34)).
 
@@ -426,6 +426,7 @@ See the [capability roadmap](docs/roadmap.md) for Phases 7–24 and the [62-idea
 | 13. Preview toolchain | [Verified installs, project pinning, source debugging and rollback](preview/README.md). |
 | 14. Reusable libraries | [Generated C API and package-owned native adapter](docs/projects.md#native-library-v1). |
 | 15. Release workspaces | [Sign, discover, resolve, inspect, update and restore releases](docs/projects.md#release-workspaces). |
+| 16. Reliable data applications | [Stream, index and recover an offline telemetry catalogue](docs/decisions/phase-16.md). |
 
 - [x] Explicit task ownership, bounded queues, checked worker effects, cooperative cancellation and shutdown.
 - [x] Demonstrate multiple clients, overload, error handling, deadlines, drain and verified nginx TLS on loopback; [record throughput, tail latency and memory](docs/decisions/phase-7.md).

@@ -105,7 +105,15 @@ static ThornResult th_sql_id(void) {
 
 static ThornResult th_sql_error(sqlite3 *db,int code) {
     static char text[512];
-    snprintf(text,sizeof text,"SQLite (%d): %s",code,db ? sql_errmsg(db) : "cannot allocate database");
+    int n=snprintf(text,sizeof text,"SQLite (%d): %s",code,db ? sql_errmsg(db) : "cannot allocate database");
+    if (n<0) return problem("SQLite error");
+    if ((size_t)n>=sizeof text) {
+        /* Preserve the SQLite diagnostic when a long identifier crosses
+           the byte limit. A split UTF-8 scalar would fail the ABI check. */
+        size_t cut=sizeof text-sizeof "...";
+        while (cut && ((unsigned char)text[cut]&0xc0)==0x80) --cut;
+        memcpy(text+cut,"...",sizeof "...");
+    }
     return problem(text);
 }
 

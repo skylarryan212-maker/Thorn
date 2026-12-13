@@ -202,6 +202,7 @@ def fixture(root, app, small):
     stats = generate(root / "laps.csv", n)
     expected = sorted(source_rows(n))
     db = "laps.db"
+    command(root, app, "migrate", ":memory:", failure=True)
     command(root, app, "summary", db, failure=True)
     assert not (root / db).exists()
     command(root, app, "migrate", db)

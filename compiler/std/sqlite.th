@@ -4,7 +4,10 @@ type Database(id:int)
 type Statement(id:int)
 
 open(path:str):Database!str=Database(int(h.sql_open(path,true)?)?)
-existing(path:str):Database!str=Database(int(h.sql_open(path,false)?)?)
+existing(path:str):Database!str=
+ # SQLite always creates a new database for this name, even without CREATE.
+ if path==":memory:":return Err("expected an existing database file")
+ Database(int(h.sql_open(path,false)?)?)
 close(db:Database):()!str=
  h.sql_close(db.id)?
  ()

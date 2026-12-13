@@ -10,7 +10,14 @@ cancel(c:db.Database):int!str=
  db.exec(c,"INSERT INTO numbers VALUES(9)")?
  Err("cancel")
 
+rejected(db.existing(":memory:"))
 c=db.open(":memory:")?
+# Move a multibyte character across each possible error-buffer boundary.
+for n in range(3):
+ match db.prepare(c,"SELECT * FROM X"+"X"*n+"雪"*184):
+  Ok(_):panic("expected a missing table")
+  Err(msg):
+   if !msg.starts("SQLite ("):panic("lost the SQLite diagnostic")
 rejected(db.prepare(c,""))
 rejected(db.prepare(c,"SELECT 1; SELECT 2"))
 rejected(db.migrate(c,[["CREATE TABLE a(n)"],["CREATE TABLE a(n)"]]))

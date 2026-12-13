@@ -154,9 +154,51 @@ blocks other writers; this example prioritizes all-or-nothing recovery.
 The same [integration test](../../compiler/tests/catalogue.rs) runs on
 the existing Ubuntu/GCC, Windows/Zig and macOS/Clang CI workers. Native
 Windows and macOS, and optional Zig/Node browser checks, were not run
-locally. Confirm those CI results and independent review on the final
-revision before closure. Linux is the only measured RSS target and the
+locally. Confirm those CI results on the final revision before closure. Linux is the only measured RSS target and the
 only standalone compiler target. No claims about device power failure,
 network filesystems, public deployments, concurrency throughput or
 arbitrary database schemas. The external Phase 13 installation trial
 and Phase 7 service review remain separate.
+
+## Independent review
+
+A separate OpenAI reviewer checked [#105](https://github.com/skylarryan212-maker/Thorn/pull/105)
+at `6d562df` against `34ff605` in a fresh checkout. Two fixes followed:
+
+- SQLite diagnostics could be clipped inside a UTF-8 scalar. Two out of
+  four long, non-ASCII table names produced a generic native text error
+  instead of the missing-table diagnostic. Clipping now stops on a scalar
+  boundary and marks truncation. All four kept the SQLite code and message.
+- SQLite opens a new, empty database for `:memory:` even when creation
+  was not requested. `existing` and the persistent catalogue now reject
+  that name. Applications can still opt in with `open(":memory:")`.
+  Regressions cover both fixes in the desktop fixture.
+
+On the corrected Linux x86-64 code, the release CLI built and ran the
+walkthrough, including the 72,105 ms best lap for Vega. The 4,102-row
+fixture recovered the committed rows after interrupting the next import.
+The same growth check measured 2,184 / 2,432 / 2,432 KiB. An independent
+fixture imported 458 rows in each format and checked both exports for
+each import against the original values. It included quoted line breaks,
+control characters, combining marks, supplementary-plane characters and
+128-scalar names. A 4,096-byte JSON line passed; 4,097 bytes failed.
+Separate tests verified rollback on a deferred foreign key failure at
+commit, statement reuse after a failed step and reset, and rejection of
+stale handles and missing bindings.
+
+Before integrating #103, the corrected checkout passed formatting,
+strict Clippy and the workspace suites in batches (175 passed, one
+optional browser check ignored). The native buffer and no-allocation
+checks and 36-row catalogue replay passed with the debug allocator and
+ASan/UBSan, with leak detection off. Rebuilt stages 1–3 matched the
+hashes above. Stage 2 passed the full catalogue recovery test. Both
+compilers passed separate 65,536-byte stream, CSV and JSON Lines and
+1,024-field CSV limits with over-limit controls.
+
+Integrating main at `a64e97b` changed separate code generation lines
+and added a zip test. Applying the original Phase 16 diff to this base
+reproduced the automatic merge tree exactly, before the review fixes.
+Formatting, strict Clippy, direct zip, native bridge and catalogue tests
+were rerun on the integrated Linux code. The growth and sanitizer runs
+above were not repeated for #103. Require CI on the final revision,
+including Windows and macOS. No device power-loss or multi-writer claims.

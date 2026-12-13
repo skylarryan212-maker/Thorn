@@ -2,6 +2,7 @@ use std.sqlite as sql
 use storage
 
 run(db:sql.Database,a:[str]):()!str=
+ if a[1]==":memory:":return Err("catalogue requires a persistent database file")
  storage.setup(db)?
  cmd=a[0]
  if cmd=="migrate"&&a.len==2:print("schema",storage.migrate(db)?)
