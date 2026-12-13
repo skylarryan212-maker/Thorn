@@ -1,0 +1,43 @@
+name: Experimental Thorn bootstrap
+on:
+  pull_request:
+    paths:
+      - "compiler/**"
+      - "bootstrap/**"
+      - "tests/**"
+      - "examples/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/bootstrap.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      THORN_CC: gcc
+      PYTHONUTF8: "1"
+      RUSTUP_TOOLCHAIN: "1.92.0"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0 # read the pinned commit without checking it out
+          persist-credentials: false
+      - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: "3.13"
+      - name: Install the pinned bootstrap tools
+        run: |
+          rustup toolchain install 1.92.0 --profile minimal
+          python -m pip install --only-binary=:all: --no-deps --target "$RUNNER_TEMP/sdk" ziglang==0.17.1
+          echo "$RUNNER_TEMP/sdk/ziglang" >> "$GITHUB_PATH"
+          node --version
+          gcc --version
+      - name: Regenerate and verify fixtures
+        run: python bench/prepare_large.py
+      - name: Rebuild twice and test the standalone stage on Linux x86-64
+        run: python -u bootstrap/build.py --verify --web

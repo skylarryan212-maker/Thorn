@@ -60,6 +60,10 @@ The sequence below is proposed, not a release schedule. Later milestones can mov
 
 **Unlock:** Build and maintain Thorn's compiler in Thorn, with a reproducible bootstrap procedure.
 
+[Experimental implementation](../bootstrap/README.md) on Linux x86-64 with GCC:
+[stage identities, parity checks and compiler costs](decisions/phase-11.md).
+The regular optimizing compiler remains the default.
+
 - Port and benchmark the lexer as the first issue, then parser, diagnostics and checker/codegen pieces. Evaluate a hybrid compiler only if a port exposes an actual gap. The existing Rust compiler remains the bootstrap seed; this does not require abandoning C output or replacing the system linker.
 - **Flagship and done when:** Starting from the pinned seed, a Thorn-built compiler builds the next compiler and the resulting compiler passes the same language, diagnostic and project suites on supported platforms. Verify repeat-build identity where the toolchain allows it and explain remaining differences.
 

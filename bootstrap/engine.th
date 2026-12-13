@@ -1,0 +1,4338 @@
+# Checked, self-compiling baseline. No FFI, compiler plugin, precompiled
+# syntax trees or Rust archive. The regular optimizing compiler is separate.
+use scanner
+use grammar
+use procedures
+use diagnostics
+use numbers
+use values
+
+# One arena for the syntax and typed nodes of every module. Children and
+# resolved definitions are integer handles; no string of source is emitted
+# as C. Dates, layout addresses and file system order cannot affect IDs.
+type N(k:int,a:int,key:str,cs:[int],unit:str,line:int,ty:str,op:str,id:int,col:int,stop:int,last:int)
+type Scope(ids:{str:int},types:[str],refs:[bool],ret:str,function:bool,loop:bool,condition:bool,error:str,lambda:bool,owner:int,pending:{int:[int]})
+type Catalog(entries:[str],pending:str,seen:{str:str},active:{str:bool},pins:{str:str},modules:{str:str},allows:{str:bool})
+type G(ns:[N],done:{str:bool},defs:{str:int},imports:{str:str},order:[int],top:[int],path:str,checked:{int:Scope},declared:{int:bool},visiting:{int:bool},solved:{int:str},keys:{int:str},globals:{str:int},globaltypes:{str:str},loans:[int],root:str,file:str,library:str,v1:bool,inspect:bool,exports:bool,native:bool,cat:Catalog)
+
+issue(unit:str,line:int,col:int,stop:int,last:int,code:str,why:str,help:str):int=
+ if jsonmode():
+  print(diagnostics.diagnostic(true,diagnosticpath(unit),code,why,help,help!="","",line,col,stop,last))
+  exit(1)
+ if args.len>0&&args[0]=="check":
+  path=diagnosticpath(unit)
+  if line==0:
+   print(why)
+  else:
+   rows=(read(path)??"").lines
+   content=rows[line-1]??""
+   print(diagnostics.diagnostic(false,path,code,why,help,help!="",content,line,col,stop,last).trim)
+  exit(1)
+ lead=help==""?"":"help: "+help+chr(10)
+ panic(lead+unit+":"+str(line)+": "+why)
+ 0
+err(unit:str,line:int,why:str):int=issue(unit,line,1,line,1,unit=="thorn.toml"?"THORN_PROJECT":"THORN_TYPE",why,"")
+suggest(n:N,why:str,help:str):int=issue(n.unit,n.line,n.col,n.stop,n.last,"THORN_TYPE",why,help)
+bad(n:N,why:str):int=suggest(n,why,"")
+# Keep generated nodes attached to the user's source expression.
+originof(&g:G,id:int,node:N)=
+ g.ns[id].line=node.line
+ g.ns[id].col=node.col
+ g.ns[id].stop=node.stop
+ g.ns[id].last=node.last
+
+named(n:N):N=
+ n.stop=n.line
+ n.last=n.col+n.key.len
+ n
+
+# Keep both call and member spans: unknown names point at the identifier,
+# while an ill-typed call usually highlights the entire expression.
+member(g:G,n:N):N=
+ if n.k==11&&n.cs.len>0:return g.ns[n.cs[0]]
+ if n.k==10:
+  n.col=n.id
+  return named(n)
+ n
+
+
+addnode(&g:G,k:int,a:int,key:str,xs:[int],unit:str,line:int):int=
+ pos=g.ns.len
+ g.ns.push(N(k,a,key,xs,unit,line,"","",-1,1,line,1))
+ pos
+
+# Map scanner tokens to the parser's grammar symbols. Layout, names and
+# number spellings are retained until the consuming event has been decoded.
+tag(t:int,w:str):int=
+ if t<=4:return [29,28,27,0][t-1]
+ if t==6:return 2
+ if t==7:return 4
+ names=["true","false","if","match","break","continue","return",";",",",":",".","(",")","[","]","{{","}}","?","??","->","!","**"]
+ for j in range(names.len):
+  if w==names[j]:return 5+j
+ more=["while","for","type","elif","else","=","","use","as","no_alloc","_"]
+ for j in range(more.len):
+  if w==more[j]:return 56+j
+ if w in ["+=","-=","*=","/=","//=","%="]:return 62
+ if t==5&&w!="in":
+  c=ord(w[0])
+  return c>=65&&c<=90?67:1
+ v=0
+ for x in w.rev:v=v*256+ord(x)
+ 256+v
+
+arity(k:int,a:int):int=
+ if k in [1,7,20,32,33]:return 0
+ if k in [5,12,13,14,15,21,23,43,53]:return 1
+ if k in [8,17,18,22,25,45,48,49]:return 2
+ if k in [19,44]:return 3
+ if k==26:return a+1
+ if k==29:return abs(a)
+ if k in [2,3,24,28,34,35,36,37,47,52]:return a
+ if k==4:return a*2
+ if k==9:return 1+a%2+a//2
+ if k==10||k==11:return 1+max(a,0)
+ if k==27||k==30:return a%2
+ if k==31:return 1+a//4+a%2
+ if k==16:return a==0||a==4?2:1
+ if k==42:return a==0||a==4?1:0
+ if k==46:return 1+a
+ if k==51:return 1+2*a
+ if k==50:return abs(a)*2+(a<0?1:0)
+ -1
+
+# The scanner reports byte offsets. Thorn's string indexing uses scalar
+# positions. The optional translation table is needed only after the
+# first multibyte scalar in a source file.
+appendutf8(&buf:[u8],c:int)=
+ if c<128:
+  buf.push(u8(c))
+  return
+ if c<2048:buf.push(u8(192|(c>>6)))
+ else:
+  if c<65536:buf.push(u8(224|(c>>12)))
+  else:
+   buf.push(u8(240|(c>>18)))
+   buf.push(u8(128|((c>>12)&63)))
+  buf.push(u8(128|((c>>6)&63)))
+ buf.push(u8(128|(c&63)))
+
+# Grammar events carry a stable error code and the failing token.
+# Derive context and source spans here rather than parsing display text.
+syntaxhelp(words:[str],tags:[int],pos:int):str=
+ here=words[pos]
+ prev=pos>0?words[pos-1]:""
+ prev2=pos>1?words[pos-2]:""
+ after=pos+1<words.len?words[pos+1]:""
+ if prev==":"&&prev2=="try"||prev in ["catch","except"]||here in ["catch","except"]:return "Thorn has no `try` or `catch`: write `f(x)?` to pass an error up, `f(x)??d` to fall back to `d`, or `match f(x):` with `Ok(v)` and `Err(e)` arms"
+ if tags[pos]==1&&prev in ["def","fn","fun","func","function"]:return "Thorn defines a function as `f(x)=x*2`, or with its body on the indented lines after `f(x)=`"
+ if tags[pos]==1&&prev in ["let","var","val","const","auto"]:return "Thorn needs no `let`, `var` or `const`: a variable starts when it is first set, `x=1`"
+ if here=="?"&&pos>0&&(tags[pos-1]==1||prev in ["]",")"])||here=="|"&&after in ["None","null","nil"]:return "Thorn has no optional types: a value that can be missing is a result, `int!str`, and `x??d` gives a default"
+ if here in ["(","["]&&prev in ["fn","Fn","func","function","Callable"]:return "Thorn writes a function type as `int->int`, or `(int,str)->bool` for two parameters"
+ if here=="&"&&prev==":":return "`&` goes before the parameter's name: `f(&xs:[int])`"
+ if here in ["and","or","not"]||prev in ["and","or","not"]:return "Thorn writes `and`, `or` and `not` as `&&`, `||` and `!` (`not in` is `!in`)"
+ if here=="if":return "Thorn writes `a if c else b` as `c?a:b`"
+ if prev=="lambda":return "Thorn writes `lambda x: e` as `{{x->e}}`, or `{{_*2}}` for one argument"
+ if prev=="try":return "Thorn passes an error up with `?` after the call, `f(x)?`, or gives a fallback with `f(x)??d`"
+ if prev in ["raise","throw"]:return "Thorn returns an error as a value, `return Err(\"...\")`, from a function that returns `T!E`; `panic(msg)` stops the program for a bug"
+ if here=="as":return "Thorn converts with a call: `int(x)`, `float(x)`, `u8(x)`"
+ if prev=="mut":return "Thorn writes `&mut x` as `&x`"
+ if prev in ["import","from"]:return "Thorn writes `import geo` as `use geo`, then names its things `geo.area`"
+ if prev=="pub":return "a name is public unless it starts with `_`: remove `pub`"
+ if here==":"&&after==":":return "Thorn writes `geo::area` as `geo.area`"
+ if here=="<"&&pos>0&&tags[pos-1] in [1,66,67]:return "Thorn writes types without `<...>`: `int!str` for a result, `[int]` for a list, `{{str:int}}` for a map"
+ ""
+
+syntaxissue(code:int,words:[str],tags:[int],pos:int):str=
+ if code==7:return "empty parentheses are not a value"
+ if code==8:return "a block `if`/`match` cannot appear inside an expression"
+ if code==9:return "tuple elements are read with an index"
+ if code==11:return "slices have no step"
+ if code==13:return "comparisons cannot be chained"
+ if code==23:return "type names must start with an uppercase letter"
+ if code==25:return "variant names must start with an uppercase letter"
+ if code==29:return "this statement must start its own line"
+ if code==32:return "missing value after `=`"
+ if code==34:return "functions and types must be defined at the top level"
+ if code==48:return "unexpected indentation"
+ expected="a valid expression"
+ if code==1:expected="an expression"
+ elif code==2:expected="`)` or `,`"
+ elif code==3:expected="`]` or `,`"
+ elif code==4:expected="`}}` to close the lambda"
+ elif code==5:expected="`:` between key and value"
+ elif code==6:expected="`}}` or `,`"
+ elif code==10:expected="a field or method name after `.`"
+ elif code==12:expected="`]`"
+ elif code==14:expected="`:` in `c?a:b`"
+ elif code==15:expected="`}}`"
+ elif code==16:expected="`)`"
+ elif code==17:expected="a type"
+ elif code==18:expected="end of line"
+ elif code==19:expected="`(`"
+ elif code==20:expected="parameter name"
+ elif code==21:expected="field name"
+ elif code==22:expected="type name"
+ elif code==24:expected="variant name"
+ elif code==26:expected="`(fields)` for a record or `=` for an enum"
+ elif code==27:expected="a number after `-`"
+ elif code==28:expected="a pattern"
+ elif code==30:expected="`=` after the variable's type"
+ elif code==31:expected="`=` after the assignment targets"
+ elif code==33:expected="an indented block"
+ elif code==35:expected="`:` after the match subject"
+ elif code==36:expected="end of line (match arms go on the following indented lines)"
+ elif code==37:expected="indented match arms"
+ elif code==38:expected="`:` after the pattern"
+ elif code==39:expected="`:` after the condition"
+ elif code==40:expected="`:` after `else`"
+ elif code==41:expected="`:` after the loop condition"
+ elif code==42:expected="loop variable"
+ elif code==43:expected="`in`"
+ elif code==44:expected="`:` after the loop header"
+ elif code==45:expected="`=` before the function body"
+ elif code==46:expected="a module name after `.`"
+ elif code==47:expected="a name after `as`"
+ kind=tags[pos]
+ found=chr(96)+words[pos]+chr(96)
+ if kind==0:found="end of file"
+ elif kind==27:found="end of line"
+ elif kind==28:found="a dedent"
+ elif kind==29:found="an indent"
+ "expected "+expected+", found "+found
+
+syntaxnote(code:int,words:[str],tags:[int],pos:int):str=
+ if code==8:return "use `c?a:b`, or assign the block to a variable on its own line"
+ if code==9:return "write `t[0]` instead of `t.0`"
+ if code==11:return "reverse with `.rev`; take every k-th item with `range(lo,hi,k).map{{xs[_]}}`"
+ if code==13:return "write `a<b && b<c`"
+ if code==14:return "to pass an error up, nothing that starts a value may follow `?`: write `(f(x)?)-1` or `(xs?)[0]`"
+ syntaxhelp(words,tags,pos)
+
+parse(&g:G,unit:str,source:str,file:bool,first:int):[int]=
+ buf:[u8]=[]
+ points:[int]=[]
+ position=0
+ for c in source:
+  b=ord(c)
+  before=buf.len
+  if b>127&&points.len==0:points=range(before+1)
+  appendutf8(&buf,b)
+  if points.len!=0:
+   for j in range(1,buf.len-before):points.push(position)
+   points.push(position+1)
+  position+=1
+ raw=scanner.scan(buf,file)
+ tags:[int]=[]
+ words:[str]=[]
+ lines:[int]=[]
+ cols:[int]=[]
+ ends:[int]=[]
+ margin=0
+ at=0
+ row=first
+ for i in range(0,raw.len,3):
+  k=raw[i]
+  lo=raw[i+1]
+  hi=raw[i+2]
+  while at<lo:
+   if int(buf[at])==10:
+    row+=1
+    margin=at+1
+   at+=1
+  if k<0:err(unit,row,"invalid token")
+  w=points.len==0?source[lo:hi]:source[points[lo]:points[hi]]
+  col=1+(points.len==0?lo-margin:points[lo]-points[margin])
+  last=col+(points.len==0?hi-lo:points[hi]-points[lo])
+  if k==7&&(w.len<2||!w.ends(chr(34))):
+   reason=w.ends(chr(10))?"strings cannot span lines; use "+chr(92)+"n for a newline":""
+   issue(unit,row,col,row,last-(w.ends(chr(10))?1:0),"THORN_PARSE","unterminated string",reason)
+  words.push(w)
+  lines.push(row)
+  cols.push(col)
+  ends.push(last)
+  tags.push(tag(k,w))
+ tape=grammar.parseunit(tags,g.v1,file)
+ if tape[-4]!=0:
+  pos=min(tape[-3],lines.len-1)
+  code=-tape[-4]
+  newline=tags[pos]==27&&words[pos].ends(chr(10))
+  hint=syntaxnote(code,words,tags,pos)
+  if !g.v1&&grammar.parseunit(tags,true,file)[-4]==0:hint="this may be a v1 program: compile it with `--v1`"
+  issue(unit,lines[pos],cols[pos],lines[pos]+(newline?1:0),newline?1:ends[pos],"THORN_PARSE",syntaxissue(code,words,tags,pos),hint)
+ if !file&&tape[-3]+1!=tags.len:err(unit,first,"unexpected tokens after expression")
+ stack:[int]=[]
+ for i in range(0,tape.len-4,4):
+  k=tape[i]
+  start=tape[i+1]
+  a=tape[i+3]
+  n=arity(k,a)
+  if n<0||stack.len<n:err(unit,lines[start],"unsupported grammar event "+str(k))
+  if k==43:continue
+  if k==53:
+   stack.pop()
+   continue
+  cs=[0]*n
+  for j in range(n):cs[n-1-j]=stack.pop()
+  key=words[start]
+  if k==10||k==5&&a==1:key=words[start+1]
+  if k==5&&a==-1:key="_"
+  if k==5&&a==2:key=words[start+1]+","+words[start+3]
+  if k==45:key=words[a]
+  if k==17:key="**"
+  if k==33&&key=="-":key+=words[start+1]
+  if k==49:
+   vars:[str]=[]
+   for j in range(a):vars.push(words[start+1+j*2])
+   key=vars.join(",")
+  if k==1:a=tags[start]
+  if k==1&&a==4:
+   pieces=parts(&g,unit,key,lines[start])
+   if pieces.len>0:
+    cs=pieces
+    k=58
+  if k==20&&tape[i+2]==start+3||k==34&&tape[i+2]>=start+3&&words[start+1]==".":key+="."+words[start+2]
+  if k==32:
+   # Only the identifier tokens participate. Separators in source are
+   # never interpreted as filesystem bytes.
+   path:[str]=[]
+   for j in range(a):path.push(words[start+1+2*j])
+   key=words[tape[i+2]-1]+"="+path.join("/")
+  item=addnode(&g,k,a,key,cs,unit,lines[start])
+  ending=max(start,tape[i+2]-1)
+  g.ns[item].col=cols[start]
+  g.ns[item].stop=lines[ending]
+  g.ns[item].last=ends[ending]
+  if k==10:g.ns[item].id=cols[start+1]
+  if k in [8,9,10,11,12,17,18]&&cs.len>0:
+   g.ns[item].col=g.ns[cs[0]].col
+   g.ns[item].line=g.ns[cs[0]].line
+  stack.push(item)
+ stack
+
+# Interpolations share the same parser; position and type checks are
+# unchanged when the operand is embedded inside a string.
+parts(&g:G,unit:str,w:str,line:int):[int]=
+ out:[int]=[]
+ i=1
+ start=i
+ while i<w.len-1:
+  c=w[i]
+  if c==chr(92)&&i+2<w.len&&w[i+1]=="u"&&w[i+2]==chr(123):
+   while i<w.len&&w[i]!=chr(125):i+=1
+   i+=1
+   continue
+  if c==chr(92)||i+1<w.len&&w[i+1]==c&&c in [chr(123),chr(125)]:
+   i+=2
+   continue
+  if c!=chr(123)||i+1==w.len-1||!(w[i+1] in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789 ("+chr(9)+"[-!"):
+   i+=1
+   continue
+  if i>start:out.push(addnode(&g,1,4,chr(34)+w[start:i]+chr(34),[],unit,line))
+  end=i+1
+  sep=-1
+  nesting=0
+  ternaries=0
+  while end<w.len-1:
+   ch=w[end]
+   if ch==chr(125)&&nesting==0:break
+   if ch in ["[","(",chr(123)]:nesting+=1
+   if ch in ["]",")",chr(125)]:nesting-=1
+   if ch=="?"&&nesting==0:
+    after=end+1
+    while after<w.len-1&&w[after] in [" ",chr(9)]:after+=1
+    if after<w.len-1&&w[after]=="?":end=after
+    elif after<w.len-1&&!(w[after] in [":","+","*","/","%","<",">","&","|",chr(125)]):ternaries+=1
+   if ch==":"&&nesting==0:
+    if ternaries>0:ternaries-=1
+    elif sep<0:sep=end
+   end+=1
+  if end>=w.len-1:
+   start=i
+   break
+  inner=sep<0?w[i+1:end]:w[i+1:sep]
+  spec=sep<0?"":w[sep+1:end]
+  xs=parse(&g,unit,inner,false,line)
+  if xs.len!=1:err(unit,line,"invalid substitution")
+  out.push(addnode(&g,59,spec==""?0:1,spec,xs,unit,line))
+  i=end+1
+  start=i
+ if out.len>0&&start<w.len-1:out.push(addnode(&g,1,4,chr(34)+w[start:-1]+chr(34),[],unit,line))
+ out
+
+qual(unit:str,key:str):str=unit+"."+key
+moduletext(file:str,unit:str,origin:N):str=
+ match read(file):
+  Ok(content):content
+  Err(reason):
+   if reason.ends("No such file or directory"):
+    suggest(origin,"cannot find module "+quoted(unit.replace("/","."))+": there is no file "+file,"`use a.b` loads the file a/b.th in the main file's folder")
+   bad(origin,"cannot read module "+quoted(unit.replace("/","."))+" from "+file+": "+reason)
+   ""
+
+# Turn trusted ABI vocabulary into ordinary, typed declarations. The
+# implementation is emitted separately. No native text reaches the C
+# emitter until name, argument and result types have all been validated.
+bindings(file:str,origin:N):str=
+ source=read(file)??""
+ rows:[str]=[]
+ for raw in source.lines:
+  text=raw.split("#")[0].trim
+  if text=="":continue
+  split=text.split("):")
+  if split.len!=2:bad(origin,"invalid native signature: expected name(int,str):int")
+  head=split[0].split("(")
+  if head.len!=2||!validpackage(head[0]):bad(origin,"invalid native function name")
+  result=split[1].trim
+  if !(result in ["int","float","bool","str!str","[f32]!str"]):bad(origin,"unsupported C binding type "+result)
+  params:[str]=[]
+  if head[1].trim!="":
+   for rawtype in head[1].split(","):
+    param=rawtype.trim
+    if !(param in ["int","float","bool","str","[f32]"]):bad(origin,"unsupported C binding type "+param)
+    if params.len>=32:bad(origin,"C binding takes at most 32 arguments")
+    params.push("p"+str(params.len)+":"+param)
+  rows.push(head[0]+"("+params.join(",")+"):"+result+"=panic("+chr(34)+"external call"+chr(34)+")")
+ if rows.len==0:bad(origin,"missing or empty native signature list")
+ rows.join(chr(10))+chr(10)
+
+load(&g:G,unit:str,main:bool,stack:[str],at:int)=
+ if unit in g.done:
+  if !g.done[unit]:
+   start=0
+   while start<stack.len&&stack[start]!=unit:start+=1
+   path=(stack[start:]+[unit]).join(" uses ").replace("/",".")
+   suggest(g.ns[at],"modules use each other: "+path,"move what they share into a module that both use")
+  return
+ g.done[unit]=false
+ base=unit.starts("std/")&&g.library!=""?g.library:g.path
+ raw=""
+ external=""
+ if main&&g.library!=""&&unit in g.cat.modules:raw=g.cat.modules[unit]
+ elif main:
+  match read(g.file):
+   Ok(code):raw=code
+   Err(why):issue(unit,0,0,0,0,"THORN_READ","cannot read source: "+why,"")
+ elif unit=="native"&&g.library!="":
+  if !g.native:bad(g.ns[at],"native bridge must be declared in the package manifest")
+  raw=bindings("native/bridge.abi",g.ns[at])
+  external="usercall"
+ elif unit=="std/_host"&&g.library!="":
+  if !g.ns[at].unit.starts("std/"):bad(g.ns[at],"the standard host bridge is private")
+  raw=bindings(g.library+"std/host.abi",g.ns[at])
+  external="hostcall"
+ elif g.library!=""&&!unit.starts("std/"):
+  if !(unit in g.cat.modules):bad(g.ns[at],"cannot find project module "+unit.replace("/","."))
+  raw=g.cat.modules[unit]
+ else:raw=moduletext(base+unit+".th",unit,g.ns[at])
+ roots=parse(&g,unit,raw,true,1)
+ stack.push(unit)
+ for id in roots:
+  if external!="":g.ns[id].op=external
+  n=g.ns[id]
+  name=qual(unit,n.key)
+  if n.k==32:
+   alias,path=n.key.split("=")
+   name=qual(unit,alias)
+   if name in g.imports:bad(n,"duplicate module "+alias)
+   if g.library!="":
+    owner=unit.starts("pkg/")?unit.split("/")[1]:""
+    if path.starts("pkg/"):
+     route=path.split("/")
+     if route.len!=2||!(owner+":"+route[1] in g.cat.allows):bad(n,"expected a direct package dependency")
+    elif owner!=""&&!path.starts("std/"):
+     if path=="native":bad(n,"only the application may use the native bridge")
+     path="pkg/"+owner+(path=="lib"?"":"/"+path)
+   g.imports[name]=path
+   load(&g,path,false,stack,id)
+  elif n.k==29||n.k==31:
+   if name in g.defs:bad(n,"duplicate definition "+n.key)
+   g.defs[name]=id
+   if n.k==29&&n.a<0:
+    for j in range(n.cs.len):
+     member=n.cs[j]
+     child=g.ns[member]
+     q=qual(unit,child.key)
+     if child.key in ["Ok","Err"]:suggest(named(child),chr(96)+child.key+chr(96)+" is built in: "+chr(96)+"Ok(v)"+chr(96)+" and "+chr(96)+"Err(e)"+chr(96)+" build results","delete this definition and use the built-in results, written `T!E` in types (`f(s):int!str=...`), or rename it")
+     if child.k!=28||q in g.defs:bad(child,"duplicate variant "+child.key)
+     g.defs[q]=member
+     g.ns[member].ty="R"+str(id)
+     g.ns[member].id=j
+     g.order.push(member)
+   g.order.push(id)
+  elif main:g.top.push(id)
+  elif n.k==44||n.k==45&&n.key=="=":
+   # Hoist an imported module's initializers exactly once, in dependency
+   # order. Neither their names nor top-level locals leak across modules.
+   target=g.ns[n.cs[0]]
+   if target.k!=1:bad(n,"expected a module value")
+   g.ns[n.cs[0]].key=qual(unit,target.key)
+   g.top.push(id)
+  else:suggest(n,"a module only defines functions, types and top-level values","move this statement into a function, or into the main file")
+ g.done[unit]=true
+
+# Monomorphic type descriptors. i/u/f/b/s/v are int, byte, float, bool, str, unit.
+# L carries one descriptor; M a scalar key and a value; R points directly
+# at the checked declaration in the shared arena.
+# Stable length-prefixed element descriptors make nested tuples
+# structural: declaration order, field names and the module do not matter.
+tupletype(n:N,fields:[str]):str=
+ ty="T"
+ for t in fields:
+  if t in ["","v","!"]||"?" in t:bad(n,"tuple elements need concrete values")
+  ty+=str(t.len)+"_"+t
+ ty
+
+elements(t:str):[str]=
+ out:[str]=[]
+ i=1
+ while i<t.len:
+  j=i
+  while t[j]!="_":j+=1
+  size=int(t[i:j])
+  i=j+1
+  out.push(t[i:i+size])
+  i+=size
+ out
+
+# Numeric descriptors occupy one code point, including as map keys.
+# Their width/sign encoding is shared with the production checker.
+numeric(t:str):bool=t.len==1&&t in "iadhuwqU"
+decimal(t:str):bool=t=="f"||t=="r"
+scalar(t:str):bool=numeric(t)||decimal(t)
+keytype(t:str):bool=scalar(t)||t=="s"||t=="b"
+digitcode(t:str):str=
+ if t=="int"||t=="i64":return "i"
+ if t=="float"||t=="f64":return "f"
+ if t=="u8":return "u"
+ if t=="u16":return "w"
+ if t=="u32":return "q"
+ if t=="u64":return "U"
+ if t=="i8":return "a"
+ if t=="i16":return "d"
+ if t=="i32":return "h"
+ if t=="f32":return "r"
+ ""
+width(t:str):int=
+ if t=="u"||t=="a":return 8
+ if t=="w"||t=="d":return 16
+ if t=="q"||t=="h"||t=="r":return 32
+ 64
+unsigned(t:str):bool=t.len==1&&t in "uwqU"
+descriptor(t:str):int=width(t)*4+(unsigned(t)?0:2)+(decimal(t)?1:0)
+wider(a:str,b:str):bool=scalar(a)&&scalar(b)&&numbers.canwiden(descriptor(a),descriptor(b))
+common(a:str,b:str):str=
+ if a==b:return a
+ if wider(a,b):return b
+ if wider(b,a):return a
+ ""
+totaltype(t:str):str=decimal(t)||t=="U"?t:"i"
+numname(t:str):str=
+ if t=="i":return "int"
+ if t=="r":return "f32"
+ if t=="f":return "float"
+ (unsigned(t)?"u":"i")+str(width(t))
+narrowhelp(want:str):str=
+ if !scalar(want):return ""
+ label=typename(want)
+ "convert it with "+quoted(label+"(x)")+", which is checked at run time, or declare the variable with a type: "+quoted("x:"+label+"=...")
+
+literalhelp(ty:str,v:int):str=
+ label=numname(ty)
+ if unsigned(ty)&&v<0:
+  mag=str(v)[1:]
+  return label+" has no negative values; to wrap around, write "+quoted("0-%"+mag)
+ "a literal takes the type of the value it meets; make that value wider, e.g. "+quoted("int(x)")+", or declare a wider type than "+label
+
+fit(n:N,ty:str,v:int)=
+ if ty=="i"||ty=="U"&&v>=0:return
+ if ty=="U":suggest(n,str(v)+" does not fit in u64 (0 to 18446744073709551615)",literalhelp(ty,v))
+ size=1<<(width(ty)-(unsigned(ty)?0:1))
+ lo=unsigned(ty)?0:-size
+ if v<lo||v>=size:suggest(n,str(v)+" does not fit in "+numname(ty)+" ("+str(lo)+" to "+str(size-1)+")",literalhelp(ty,v))
+
+# Validate and canonicalize unsigned literals in two base-10 limbs.
+# Never expose source text to C, even if it overflows a signed int.
+wideword(n:N):str=
+ raw=n.key.replace("_","").lower
+ base=10
+ if raw.starts("0x"):base=16
+ if raw.starts("0b"):base=2
+ if raw.starts("0o"):base=8
+ if base!=10:raw=raw[2:]
+ if raw=="":bad(n,"expected unsigned literal")
+ hi=0;lo=0
+ for ch in raw.chars:
+  digit="0123456789abcdef".find(ch)
+  if digit<0||digit>=base:bad(n,"expected unsigned literal")
+  acc=lo*base+digit
+  hi=hi*base+acc//1000000000
+  lo=acc%1000000000
+  if hi>18446744073||hi==18446744073&&lo>709551615:bad(n,"integer literal too large")
+ if hi==0:return str(lo)
+ str(hi)+("000000000"+str(lo))[-9:]
+
+# Insert a distinct graph node rather than changing the representation of
+# the referenced local. Inout access must stay representation preserving.
+adapt(&g:G,id:int,want:str)=
+ src=g.ns[id]
+ if src.ty==want||!wider(src.ty,want):return
+ index=g.ns.len
+ g.ns.push(src)
+ g.ns[id]=N(11,0,"",[index],src.unit,src.line,want,"@"+numname(want),0,src.col,src.stop,src.last)
+
+ordered(t:str):bool=
+ if keytype(t)||decimal(t)||t.starts("K?"):return true
+ if t.starts("L"):return ordered(t[1:])
+ if !t.starts("T"):return false
+ for e in elements(t):
+  if !ordered(e):return false
+ true
+
+# Keep simple error descriptors short, but allow any concrete payload
+# (including a user-defined enum). The explicit length makes decoding
+# independent of the declaration number or internal tuple encoding.
+resulttype(failure:str,ok:str):str=
+ if failure.len==1:return "E"+failure+ok
+ "Ez"+str(failure.len)+"_"+failure+ok
+errtype(t:str):str=
+ if t[1]!="z":return t[1]
+ size=t[2:].split("_")[0]
+ start=3+size.len
+ t[start:start+int(size)]
+oktype(t:str):str=
+ if t[1]!="z":return t[2:]
+ size=t[2:].split("_")[0]
+ t[3+size.len+int(size):]
+
+# Maps and results share the same length-prefixed two-type encoding.
+# Keep the simple scalar-key form compact on this compiler's hot paths.
+maptype(key:str,item:str):str=key.len==1?"M"+key+item:"M"+resulttype(key,item)[1:]
+mapkey(t:str):str=errtype(t)
+mapitem(t:str):str=oktype(t)
+hashable(t:str):bool=
+ if keytype(t):return true
+ if !t.starts("T")||t.len==1:return false
+ for item in elements(t):
+  if !hashable(item):return false
+ true
+
+annotation(g:G,id:int):str=
+ n=g.ns[id]
+ if n.k==20:
+  code=digitcode(n.key)
+  if code!="":return code
+  if n.key=="bool":return "b"
+  if n.key=="str":return "s"
+  q=qual(n.unit,n.key)
+  if "." in n.key:
+   prefix,field=n.key.split(".")
+   origin=qual(n.unit,prefix)
+   if !(origin in g.imports)||field.starts("_"):bad(n,"unknown module type")
+   q=qual(g.imports[origin],field)
+  if q in g.defs&&g.ns[g.defs[q]].k==29:return "R"+str(g.defs[q])
+ if n.k==26:return "D"+str(id)
+ if n.k==24:
+  if n.cs.len==0:return "T"
+  fields:[str]=[]
+  for child in n.cs:fields.push(annotation(g,child))
+  return tupletype(n,fields)
+ if n.k==25:
+  fail=annotation(g,n.cs[1])
+  return resulttype(fail,annotation(g,n.cs[0]))
+ if n.k==21:return "L"+annotation(g,n.cs[0])
+ if n.k==23:
+  elem=annotation(g,n.cs[0])
+  if keytype(elem):return "J"+elem
+ if n.k==22:
+  key=annotation(g,n.cs[0])
+  if hashable(key):return maptype(key,annotation(g,n.cs[1]))
+ help=missingimport(g,n,n.key)
+ if help==""&&n.unit!=g.root:help="a type from another module is written `geo.T` after `use geo`; a module cannot use the main file's types"
+ suggest(n,"unknown type "+quoted(n.key),help)
+ ""
+
+propagates(g:G,id:int):bool=
+ n=g.ns[id]
+ if n.k==12:return true
+ if n.k==5:return false
+ for child in n.cs:
+  if propagates(g,child):return true
+ false
+
+explicitvalue(g:G,id:int):bool=
+ n=g.ns[id]
+ if n.k==42&&n.a==4:return true
+ if n.k==5:return false
+ for child in n.cs:
+  if explicitvalue(g,child):return true
+ false
+
+# Application-local signatures are resolved on demand. Imported modules
+# resolve annotations in their own namespace, even without a call.
+# Export and no_alloc roots are still checked. Generic templates enter
+# the execution order only through concrete instances.
+readsignature(&g:G,id:int):bool=
+ n=g.ns[id]
+ g.declared[id]=true
+ if n.k==29&&n.a<0:
+  g.ns[id].ty="R"+str(id)
+  return true
+ generic=false
+ count=n.k==29||n.k==28?n.a:n.a//4
+ seen:{str:bool}={}
+ for i in range(count):
+  p=n.cs[i]
+  field=g.ns[p]
+  if field.key in seen:bad(field,"duplicate parameter")
+  seen[field.key]=true
+  if field.a%2==0:
+   if n.k==31:generic=true
+   continue
+  ty=annotation(g,field.cs[0])
+  g.ns[p].ty=ty
+  if n.k==31&&ty.starts("D"):generic=true
+ ret=""
+ if n.k==28:ret=n.ty
+ elif n.k==29:ret="R"+str(id)
+ elif n.a%2==1:ret=annotation(g,n.cs[-2])
+ else:
+  body=g.ns[n.cs[-1]]
+  if body.cs.len>0&&!explicitvalue(g,n.cs[-1]):
+   last=g.ns[body.cs[-1]]
+   if last.k!=42||last.a!=0&&last.a!=4:ret="v"
+   elif g.ns[last.cs[0]].k==50&&g.ns[last.cs[0]].a>=0:ret="v"
+ g.ns[id].ty=ret
+ !generic
+
+prepare(&g:G,id:int)=
+ if !(id in g.declared)&&readsignature(&g,id):g.order.push(id)
+
+declare(&g:G)=
+ direct:[int]=[]
+ for id in g.order:
+  n=g.ns[id]
+  if n.k==31&&n.unit==g.root&&n.a%4<2&&!(g.exports&&!n.key.starts("_")):continue
+  if readsignature(&g,id):direct.push(id)
+ g.order=direct
+
+# Preserve a pristine parsed body per generic definition. A copy is
+# checked once for each exact argument shape, including checked widths
+# and input/output qualifiers. Intern BEFORE checking to close recursion.
+fresh(&g:G,id:int):int=
+ node=g.ns[id]
+ children:[int]=[]
+ for c in node.cs:children.push(fresh(&g,c))
+ node.cs=children
+ g.ns.push(node)
+ g.ns.len-1
+
+instance(&g:G,template:int,types:[str]):int=
+ fun=g.ns[template]
+ key=qual(fun.unit,fun.key)+"#"+types.join("/")
+ if key in g.defs:return g.defs[key]
+ if g.order.len>8192:bad(fun,"too many function instances")
+ id=fresh(&g,template)
+ target=g.ns[id]
+ for j in range(types.len):
+  field=target.cs[j]
+  g.ns[field].ty=types[j]
+ g.defs[key]=id
+ g.order.push(id)
+ id
+
+expect(n:N,got:str,want:str)=
+ if got!=want&&got!="!"&&!wider(got,want):
+  bad(n,"expected "+want+", got "+got+" for "+n.key)
+
+# Each unconstrained collection literal introduces one value variable.
+# References to the same empty literal must see the same eventual shape.
+# An unknown map key is tracked separately until its first lookup.
+deref(g:G,ty:str):str=
+ if !("?" in ty):return ty
+ if ty.starts("K?"):return g.keys.get(int(ty[2:]),ty)
+ if ty.starts("E"):return resulttype(deref(g,errtype(ty)),deref(g,oktype(ty)))
+ if ty.starts("L")||ty.starts("J"):return ty[0]+deref(g,ty[1:])
+ if ty.starts("M"):
+  key=mapkey(ty)
+  if key=="*":
+   handle=int(ty[3:])
+   if !(handle in g.keys):return ty
+   key=g.keys[handle]
+  return maptype(key,deref(g,mapitem(ty)))
+ id=int(ty[1:])
+ if id in g.solved:return deref(g,g.solved[id])
+ ty
+
+fixkey(&g:G,n:N,container:str,key:str)=
+ if container[1]=="*"&&key=="K"+container[2:]:return
+ if !hashable(key):bad(n,"map key must be hashable")
+ if container[1]=="*":g.keys[int(container[3:])]=key
+ else:expect(n,key,mapkey(container))
+
+# Binding never changes a checked, concrete representation. A loop such
+# as xs=[];xs.push(xs) would need an infinite type and is diagnosed.
+bind(&g:G,n:N,a:str,b:str)=
+ left=deref(g,a)
+ right=deref(g,b)
+ if left==right||left=="!"||right=="!":return
+ if left.starts("?"):
+  if right.ends(left)||right=="v"||right=="":suggest(n,"cannot infer the type of this expression","write the type where the value starts, e.g. `xs:[int]=[]` or `f(xs:[str])=...`")
+  g.solved[int(left[1:])]=right
+  return
+ if right.starts("?"):
+  bind(&g,n,right,left)
+  return
+ if left.starts("E")&&right.starts("E"):
+  bind(&g,n,oktype(left),oktype(right))
+  bind(&g,n,errtype(left),errtype(right))
+  return
+ if left.starts("L")&&right.starts("L")||left.starts("J")&&right.starts("J"):
+  bind(&g,n,left[1:],right[1:])
+  return
+ if left.starts("M")&&right.starts("M"):
+  if right[1]=="*"&&left[1]=="*":bad(n,"map key needs a type")
+  if left[1]=="*":fixkey(&g,n,left,mapkey(right))
+  else:fixkey(&g,n,right,mapkey(left))
+  bind(&g,n,mapitem(left),mapitem(right))
+  return
+ bad(n,"expected "+b+", got "+a+" for "+n.key)
+ return
+
+constrain(&g:G,n:N,got:str,want:str)=
+ if "?" in got||"?" in want:bind(&g,n,got,want)
+ else:expect(n,got,want)
+
+closed(g:G,n:N,ty:str):str=
+ t=deref(g,ty)
+ if "?" in t:suggest(n,"cannot infer the type of this expression","write the type where the value starts, e.g. `xs:[int]=[]` or `f(xs:[str])=...`")
+ t
+
+finalscope(g:G,n:N,&s:Scope)=
+ for j in range(s.types.len):
+  if "?" in s.types[j]:s.types[j]=closed(g,n,s.types[j])
+
+# An unannotated number literal may supply the type of one or more
+# copy bindings. The first operation that fixes its representation
+# removes all members of its group together.
+observe(&s:Scope,slot:int)=
+ if slot in s.pending:
+  group=s.pending.pop(slot)
+  if group.len>1:
+   for key in s.pending.keys:
+    if s.pending[key][0]==group[0]:s.pending.pop(key)
+
+track(g:G,&s:Scope,group:[int])=
+ for stmt in group:s.pending[g.ns[g.ns[stmt].cs[0]].id]=group
+
+# Once an update has read the pending slot, settle it only in a plain
+# numeric tree. Never reinterpret a checked argument, index or cast.
+arithmetic(g:G,id:int):bool=
+ node=g.ns[id]
+ if node.op in ["local","int","promote","decimal"]:return true
+ if node.op!="binary"||!(node.key in ["+","-","*"]):return false
+ arithmetic(g,node.cs[0])&&arithmetic(g,node.cs[1])
+
+settle(&g:G,id:int,changedslots:[int]):bool=
+ node=g.ns[id]
+ changed=node.op=="local"&&node.id in changedslots
+ for child in node.cs:
+  if settle(&g,child,changedslots):changed=true
+ if changed:g.ns[id].ty="f"
+ changed
+
+local(&s:Scope,n:N,name:str,ty:str,ref:bool):int=
+ if name in s.ids:
+  i=s.ids[name]
+  observe(&s,i)
+  expect(n,ty,s.types[i])
+  return i
+ if ty==""||ty=="v":bad(n,"value required for "+name)
+ i=s.types.len
+ s.ids[name]=i
+ s.types.push(ty)
+ s.refs.push(ref)
+ i
+
+mark(&g:G,id:int,ty:str,op:str,target:int):str=
+ g.ns[id].ty=ty
+ g.ns[id].op=op
+ g.ns[id].id=target
+ ty
+
+truthy(t:str):bool=keytype(t)||t.starts("L")||t.starts("M")||t.starts("J")
+binary(n:N,a:str,b:str):str=
+ k=n.key
+ if scalar(a)&&scalar(b):
+  if k in ["&","|","^","<<",">>","<<%"]&&(decimal(a)||decimal(b)):
+   bad(n,quoted(k)+" needs integers, not "+typename(decimal(a)?a:b))
+  if k in ["<<",">>","<<%"]&&numeric(a)&&numeric(b):return a
+  t=common(a,b)
+  if t=="":
+   left=numname(a)
+   right=numname(b)
+   help="convert both with "+quoted("int(x)")+", or one to the other's type with "+quoted(left+"(x)")+" or "+quoted(right+"(x)")+" (checked at run time)"
+   if decimal(a)||decimal(b):
+    label=decimal(a)?right:left
+    help="convert the "+label+" with "+quoted("f32(x)")+", which rounds to the nearest f32, or both with "+quoted("float(x)")
+   suggest(n,quoted(k)+" mixes "+left+" and "+right+", and neither type holds every value of the other",help)
+  if k in ["<","<=",">",">=","==","!="]:return "b"
+  if k=="/":return decimal(t)?t:"f"
+  if k in ["+","-","*","//","%","**"]:return t
+  if numeric(t)&&k in ["&","|","^","+%","-%","*%"]:return t
+ if k in ["==","!="]&&(a==b||numeric(a)&&numeric(b)):return "b"
+ if k in ["&&","||"]&&truthy(a)&&truthy(b):return "b"
+ if k in ["in","!in"]:
+  if b=="s"&&a=="s"||(b.starts("L")||b.starts("J"))&&b[1:]==a||b.starts("M")&&mapkey(b)==a:return "b"
+ if k=="+"&&a==b&&(a=="s"||a.starts("L")):return a
+ if k=="*"&&(a.starts("L")||a=="s")&&numeric(b):return a
+ if k=="*"&&(b.starts("L")||b=="s")&&numeric(a):return b
+ if k in [">","<","<=",">="]&&(numeric(a)&&numeric(b)||a==b&&ordered(a)):return "b"
+ advice=k=="+"&&(a=="s"||b=="s")?"convert with `str(x)` or use interpolation \"{{x}}\"":""
+ suggest(n,quoted(k)+" is not defined for "+typename(a)+" and "+typename(b),advice)
+ ""
+
+# The same migration vocabulary as the seed's python_alias. These
+# suggestions run only after normal function and method lookup fails.
+aliasnote(name:str):str=
+ if name in ["unwrap","expect","get_or_throw"]:return "Thorn writes this as `x?`, which passes the error up, or `x??d`, which falls back to `d`"
+ if name in ["unwrap_or","unwrap_or_default","unwrap_or_else","or_else","getOrElse"]:return "Thorn writes this as `x??d`"
+ if name in ["is_ok","is_err","is_some","is_none"]:return "Thorn writes this as a `match` with `Ok(v)` and `Err(e)` arms, or `x??d`"
+ if name in ["Some"]:return "Thorn writes this as `Ok(v)` in a function that returns a result, `T!str`; `m[k]` and `xs[i]` already fail as results under `?`, `??` and `match`"
+ if name in ["wrapping_add"]:return "Thorn writes this as `a+%b`"
+ if name in ["wrapping_sub"]:return "Thorn writes this as `a-%b`"
+ if name in ["wrapping_mul"]:return "Thorn writes this as `a*%b`"
+ if name in ["wrapping_shl"]:return "Thorn writes this as `a<<%n`"
+ if name in ["checked_add","checked_sub","checked_mul"]:return "Thorn writes this as plain `+` `-` `*`, which already stop the program on overflow (`+%` `-%` `*%` wrap)"
+ if name in ["into","try_into","from"]:return "Thorn writes this as a conversion: `int(x)`, `u8(x)`, `float(x)`"
+ if name in ["append"]:return "Thorn writes this as `xs.push(x)`"
+ if name in ["extend"]:return "Thorn writes this as `xs+=ys`"
+ if name in ["sorted"]:return "Thorn writes this as `xs.sort` (or `xs.sort{{key}}`)"
+ if name in ["reversed","reverse"]:return "Thorn writes this as `xs.rev` (it returns a new list)"
+ if name in ["strip","lstrip","rstrip"]:return "Thorn writes this as `s.trim`"
+ if name in ["startswith"]:return "Thorn writes this as `s.starts(p)`"
+ if name in ["endswith"]:return "Thorn writes this as `s.ends(p)`"
+ if name in ["splitlines","readlines"]:return "Thorn writes this as `s.lines`"
+ if name in ["length","size","count_of"]:return "Thorn writes this as `len(x)` or `x.len`"
+ if name in ["index"]:return "Thorn writes this as `xs.find(x)` (returns -1 when absent)"
+ if name in ["discard"]:return "Thorn writes this as `st.remove(x)` (missing elements are ignored)"
+ if name in ["Counter","counter"]:return "Thorn writes this as `xs.freq`"
+ if name in ["defaultdict"]:return "Thorn writes this as a plain map: `m[k]+=1` and `m[k].push(x)` start from empty"
+ if name in ["reduce"]:return "Thorn writes this as `xs.fold(init){{acc,x->...}}`"
+ if name in ["input"]:return "Thorn writes this as `stdin` (all input) or `stdin.lines`"
+ if name in ["isinstance","type"]:return "Thorn writes this as match on an enum: `match v: A(x):... B:...`"
+ if name in ["format"]:return "Thorn writes this as interpolation: \"{{x:.2f}}\""
+ if name in ["dict"]:return "Thorn writes this as a map literal `{{}}` or `{{k:v}}`"
+ if name in ["list"]:return "Thorn writes this as a list literal `[]`, or `s.chars`, `m.keys`, `range(n)`"
+ if name in ["tuple"]:return "Thorn writes this as a tuple literal `(a,b)`"
+ if name in ["math"]:return "Thorn writes this as the math functions directly: `sqrt(x)`, `floor(x)`, `pi`"
+ if name in ["heapq","heapify"]:return "Thorn writes this as `h.heappush(x)` and `h.heappop` on a list"
+ if name in ["None","null","nil","Some"]:return "Thorn writes this as an enum with an empty variant: `type Opt=Some(v)|Nothing`"
+ if name in ["True","False"]:return "Thorn writes this as `true` / `false`"
+ if name in ["and","or","not"]:return "Thorn writes this as `&&`, `||` and `!`"
+ ""
+
+missingimport(g:G,n:N,name:str):str=
+ if name.starts("_"):return ""
+ prefix=n.unit+"."
+ for id in g.imports:
+  if !id.starts(prefix):continue
+  unit=g.imports[id]
+  target=qual(unit,name)
+  if target in g.defs||target in g.globals:
+   return quoted(name)+" belongs to module "+quoted(unit.replace("/","."))+": write "+quoted(id[prefix.len:]+"."+name)
+ # A transitive dependency is not in the current module's scope.
+ for unit in g.done.keys.sort:
+  if unit!=n.unit&&unit!=g.root&&qual(unit,name) in g.defs:
+   return "add "+quoted("use "+unit.replace("/","."))+" to this file, then write "+quoted(unit.split("/")[-1]+"."+name)
+ ""
+
+publicmembers(g:G,unit:str):str=
+ visible:[str]=[]
+ prefix=unit+"."
+ for table in [g.defs,g.globals]:
+  for id in table:
+   if !id.starts(prefix):continue
+   part=id[prefix.len:]
+   if !part.starts("_")&&!("#" in part)&&!("." in part):visible.push(part)
+ visible.len>0?"its public names are "+visible.sort.join(", "):""
+
+callnote(g:G,n:N,name:str,ts:[str]):str=
+ if ts.len>0&&ts[0].starts("E")&&n.k==10:return "a result has no methods: `r?` passes its error up, `r??d` falls back to `d`, and a `match` with `Ok(v)` and `Err(e)` arms handles both"
+ if n.k==11:
+  reason=missingimport(g,n,name)
+  if reason!="":return reason
+ help=aliasnote(name)
+ if help!="":return help
+ if ts.len>0&&ts[0].starts("R"):
+  r=g.ns[int(ts[0][1:])]
+  if r.a>0:
+   fields:[str]=[]
+   for j in range(r.a):fields.push(quoted(g.ns[r.cs[j]].key))
+   return r.key+" has the fields "+fields.join(", ")
+ if name.len>=3:
+  for item in ["len","split","join","filter","fold","map","trim","lower","upper","push","sort"]:
+   if name.starts(item)||item.starts(name):return "did you mean "+quoted(item)+"?"
+ ""
+
+quoted(word:str):str=chr(96)+word+chr(96)
+
+builtin(g:G,n:N,name:str,ts:[str]):str=
+ c=ts.len
+ one=c==1
+ a=c==0?"":ts[0]
+ b=c<2?"":ts[1]
+ code=digitcode(name)
+ if code!=""&&(one&&(a=="s"||scalar(a))||numeric(code)&&ts==["s","i"]):return code
+ if name=="sum"&&one&&a.starts("L")&&scalar(a[1:]):return totaltype(a[1:])
+ if name=="abs"&&one&&scalar(a):return a
+ if name in ["sin","cos","tan","sqrt","exp","log"]&&one&&decimal(a):return a
+ if name in ["min","max"]&&c==2&&ordered(a)&&a==b:return a
+ if name=="enumerate"&&one&&a.starts("L"):return "L"+tupletype(n,["i",a[1:]])
+ if name=="items"&&one&&a.starts("M"):return "L"+tupletype(n,[mapkey(a),mapitem(a)])
+ if name=="zip"&&c==2&&a.starts("L")&&b.starts("L"):return "L"+tupletype(n,[a[1:],b[1:]])
+ if name=="freq"&&one&&a=="s":return "Msi"
+ if name in ["freq","uniq"]&&one&&a.starts("L")&&hashable(a[1:]):
+  return name=="uniq"?a:maptype(a[1:],"i")
+ if name in ["max","min"]&&one&&a.starts("L")&&ordered(a[1:]):return a[1:]
+ if name=="sort"&&one&&a.starts("L")&&(ordered(a[1:])||a[1:].starts("?")):return a
+ if name=="exit"&&ts==["i"]:return "!"
+ if name=="panic"&&ts==["s"]:return "!"
+ if name=="print":
+  for t in ts:
+   if t in ["v","!",""]:bad(n,"print expects values")
+  return "v"
+ if name=="str"&&one&&!(a in ["v","!",""]):return "s"
+ if name=="get"&&c==3&&a.starts("M")&&b==mapkey(a)&&ts[2]==mapitem(a):return ts[2]
+ if name=="keys"&&one&&a.starts("M*"):return "LK"+a[2:]
+ if name=="keys"&&one&&a.starts("M"):return "L"+mapkey(a)
+ if name=="values"&&one&&a.starts("M"):return "L"+mapitem(a)
+ if name=="read"&&ts==["s"]:return "s"
+ if name=="write"&&ts==["s","s"]:return "v"
+ if name in ["lines","chars","words"]&&ts==["s"]:return "Ls"
+ if name in ["find","count"]&&ts==["s","s"]:return "i"
+ if name in ["find","count"]&&c==2&&a.starts("L")&&a[1:]==b:return "i"
+ if name=="transpose"&&one&&a.starts("LL"):return a
+ if name in ["upper","trim","lower"]&&ts==["s"]:return "s"
+ if name in ["isdigit","isalnum","isalpha","isspace","islower","isupper"]&&ts==["s"]:return "b"
+ if name=="replace"&&ts==["s","s","s"]:return "s"
+ if name=="float"&&one&&a in ["s","i","u","f"]:return "f"
+ if name in ["floor","ceil","round"]&&ts==["f"]:return "i"
+ if name in ["abs","sin","cos","tan","sqrt","exp","log"]&&ts==["f"]:return "f"
+ if name in ["max","min"]&&ts==["f","f"]:return "f"
+ if name=="sum"&&ts==["Lf"]:return "f"
+ if name=="int"&&(one&&a in ["s","i","u","f"]||ts==["s","i"]):return "i"
+ if name=="u8"&&one&&numeric(a):return "u"
+ if name=="ord"&&ts==["s"]:return "i"
+ if name=="chr"&&ts==["i"]:return "s"
+ if name in ["min","max"]&&ts==["i","i"]:return "i"
+ if name=="abs"&&ts==["i"]:return "i"
+ if name=="len"&&one&&(a=="s"||a.starts("L")||a.starts("M")||a.starts("J")):return "i"
+ if name in ["add","remove"]&&c==2&&a.starts("J")&&a[1:]==b&&keytype(b):return "v"
+ if name=="range"&&c>=1&&c<=3:
+  for t in ts:expect(n,t,"i")
+  return "Li"
+ if name=="push"&&c==2&&a.starts("L")&&a[1:]==b:return "v"
+ if name=="heappush"&&c==2&&a.starts("L")&&a[1:]==b&&ordered(b):return "v"
+ if name=="heappop"&&one&&a.starts("L")&&ordered(a[1:]):return a[1:]
+ if name=="insert"&&c==3&&a.starts("L")&&b=="i"&&ts[2]==a[1:]:return "v"
+ if name=="pop"&&c==2&&a.starts("L")&&b=="i":return a[1:]
+ if name=="pop"&&c==2&&a.starts("M")&&b==mapkey(a):return mapitem(a)
+ if name=="pop"&&one&&a.starts("L"):return a[1:]
+ if name=="sum"&&one&&(a=="Li"||a=="Lu"):return "i"
+ if name=="rev"&&one&&(a=="s"||a.starts("L")):return a
+ if name=="flat"&&one&&a.starts("LL"):return a[1:]
+ if name=="join"&&a.starts("L")&&(one||ts.len==2&&ts[1]=="s"):return "s"
+ if name=="atan2"&&(ts==["f","f"]||ts==["r","r"]):return a
+ if name=="split"&&(ts==["s","s"]||ts==["s"]):return "Ls"
+ if name in ["starts","ends"]&&ts==["s","s"]:return "b"
+ if name=="sort"&&a.starts("LF")&&one:suggest(n,"function values cannot be sorted without a key","give a key: `xs.sort{{_.name}}`")
+ if name in ["push","heappush"]&&a.starts("L")&&c==2:bad(n,"expected "+typename(a[1:])+" but found "+typename(b))
+ suggest(member(g,n),(n.k==10?"no field or function named ":"unknown function ")+quoted(name),callnote(g,n,name,ts))
+ ""
+
+readonlyaccess(g:G,id:int,direct:bool)=
+ root=g.ns[id]
+ while root.op in ["field","lookup","index"]:root=g.ns[root.cs[0]]
+ if root.op=="global"&&root.k==10:
+  alias=g.ns[root.cs[0]].key
+  unit=g.imports.get(qual(root.unit,alias),alias)
+  help="copy it into a variable of this file and change the copy"
+  if direct&&g.ns[id].op=="global":help+=": "+quoted("x="+alias+"."+root.key)
+  suggest(root,quoted(root.key)+" is a value of module "+quoted(unit.replace("/","."))+", and a module's values are constants",help)
+
+assignmenterror(g:G,id:int,direct:bool):int=
+ readonlyaccess(g,id,direct)
+ target=g.ns[id]
+ if target.op=="index"&&g.ns[target.cs[0]].ty=="s":return suggest(target,"strings cannot be changed in place","build a new string, e.g. `s=s[:i]+c+s[i+1:]`")
+ issue(target.unit,target.line,target.col,target.stop,target.last,"THORN_PARSE","cannot assign to this expression","assign to a variable, a field (`p.x=`) or an element (`xs[i]=`)")
+
+assignable(g:G,id:int):bool=
+ n=g.ns[id]
+ if n.op=="local":return true
+ if n.op=="field"||n.op=="lookup"||n.op=="index"&&g.ns[n.cs[0]].ty!="s":return assignable(g,n.cs[0])
+ false
+
+typename(ty:str):str=
+ if scalar(ty):return numname(ty)
+ if ty=="s":return "str"
+ if ty=="v":return "()"
+ if ty=="b":return "bool"
+ if ty.starts("L"):return "["+typename(ty[1:])+"]"
+ if ty.starts("E"):return typename(oktype(ty))+"!"+typename(errtype(ty))
+ ty
+
+# A previously stored result takes precedence: looking it up is not
+# caught too. Otherwise exactly the immediately preceding operation
+# becomes fallible; an earlier argument still traps in the usual way.
+attempt(&g:G,&s:Scope,id:int):str=
+ n=g.ns[id]
+ c=n.cs[0]
+ t=expr(&g,&s,c,"")
+ src=g.ns[c]
+ if n.k==51&&t.starts("?")&&src.op in ["index","lookup"]:
+  # Match can constrain a still-empty list to hold results: it is the
+  # element's tag, not the success of the indexing, that is inspected.
+  ok=addnode(&g,0,0,"",[],src.unit,src.line)
+  fail=addnode(&g,0,0,"",[],src.unit,src.line)
+  result=resulttype("?"+str(fail),"?"+str(ok))
+  bind(&g,n,t,result)
+  t=result
+ if t.starts("?")&&src.op=="call"&&g.visiting.get(src.id,false):
+  payload=addnode(&g,0,0,"",[],src.unit,src.line)
+  result=resulttype(s.error!=""?s.error:"s","?"+str(payload))
+  bind(&g,src,t,result)
+  t=result
+ if !t.starts("E"):
+  action=""
+  if src.op=="index":
+   action=g.ns[src.cs[0]].ty=="s"?"@char_e":"@index_e"
+  elif src.op=="lookup":action="@map_e"
+  elif src.op=="@read":action="@read_e"
+  elif src.op=="@write":
+   action="@write_e"
+   t="T"
+  elif src.op.starts("@")&&digitcode(src.op[1:])!="":
+   action="@number_e"
+  if action=="":
+   spelling=n.k==12?"?":n.k==51?"match":"??"
+   suggest(src,chr(96)+spelling+chr(96)+" needs something that can fail, but this is "+typename(t),"only results (`T!E`), conversions such as `int(s)` and `u8(x)`, `read` `write`, and `xs[i]` `m[k]` can fail; `?`, `??` and `match` catch the failure of the operation they follow, not of those inside it")
+  t="Es"+t
+  mark(&g,c,t,action,src.id)
+ t
+
+recover(&g:G,&s:Scope,id:int):str=
+ n=g.ns[id]
+ src=g.ns[n.cs[0]]
+ t=attempt(&g,&s,id)
+ success=oktype(t)
+ failure=errtype(t)
+ if n.k==12:
+  if !s.function:
+   if s.lambda:bad(src,"unsupported propagation context")
+   return mark(&g,id,success,"unhandled",0)
+  if s.ret!=""&&!s.ret.starts("E")&&!(s.ret=="v"&&s.owner>=0&&g.ns[s.owner].a%2==0):
+   if s.owner<0:bad(src,"expected a result return type")
+   owner=g.ns[s.owner]
+   suggest(named(owner),quoted(owner.key)+" uses "+quoted("?")+" or returns "+quoted("Err(...)")+", so it returns a result, not "+typename(s.ret),"write its return type as `T!E`, for example `:int!str`")
+  if s.error!=""&&s.error!=failure:bad(src,"incompatible propagated error types")
+  if s.ret.starts("E")&&errtype(s.ret)!=failure:
+   label=numeric(failure)?"number":typename(failure)
+   suggest(n,quoted("?")+" passes up a "+label+" error, but this function's errors are "+typename(errtype(s.ret)),"turn it into this function's error: `x??return Err(...)`")
+  s.error=failure
+  return mark(&g,id,success,"propagate",0)
+ if n.a==0:
+  fallback=expr(&g,&s,n.cs[1],success)
+  if fallback!=success&&fallback!="!"&&!("?" in success||"?" in fallback):
+   previous=g.ns[n.cs[0]]
+   right=g.ns[n.cs[1]]
+   label=right.op=="@err"?"?!"+typename(errtype(fallback)):typename(fallback)
+   help=previous.op in ["index","lookup"]?"the value is a result stored in the collection, so `??` replaces its error with a success value, and a missing key or index still panics: test `k in m` or `i<len(xs)` first":""
+   suggest(right,"the fallback after "+quoted("??")+": expected "+typename(success)+" but found "+label,help)
+  constrain(&g,n,fallback,success)
+  success=deref(g,success)
+ elif n.a==1||n.a==2:
+  if s.condition:suggest(n,chr(96)+"break"+chr(96)+"/"+chr(96)+"continue"+chr(96)+" cannot jump from a "+chr(96)+"while"+chr(96)+" condition","move the test and the jump into the loop body, or use a fallback value")
+  if !s.loop:bad(n,"`break`/`continue` outside a loop")
+ else:
+  if !s.function:bad(n,"return outside a function")
+  ret="v"
+  if n.a==4:ret=expr(&g,&s,n.cs[1],s.ret)
+  if s.ret=="":s.ret=ret
+  else:constrain(&g,n,ret,s.ret)
+ mark(&g,id,success,"recover",n.a)
+
+subjecttype(&g:G,&s:Scope,id:int):str=
+ n=g.ns[id]
+ if n.a>0:
+  p=g.ns[n.cs[1]]
+  if p.k==34&&p.key in ["Ok","Err"]:return attempt(&g,&s,id)
+ expr(&g,&s,n.cs[0],"")
+
+# A branch may end in an ordinary value, or leave the surrounding loop
+# or function. Only a value reaching the join participates in its type.
+branchvalue(&g:G,&s:Scope,id:int,hint:str):str=
+ path=g.ns[id]
+ if path.cs.len==0:bad(path,"empty value branch")
+ last=g.ns[path.cs[-1]]
+ if last.k!=42:bad(last,"branch must end with an expression")
+ if last.a!=0:
+  block(&g,&s,path.cs,false,s.function,s.loop)
+  return mark(&g,id,"!","diverge",0)
+ block(&g,&s,path.cs[:-1],false,s.function,s.loop)
+ ty=expr(&g,&s,last.cs[0],hint)
+ if ty in ["","v"]:bad(last,"branch must produce a value")
+ mark(&g,id,ty,"branch",last.cs[0])
+
+# A constructor covers its entire case only when each nested pattern is
+# irrefutable. Test list length or variant tag BEFORE reading the payload,
+# then commit all bindings against a retained snapshot (including rebinds).
+subpattern(&g:G,&s:Scope,pid:int,ty:str,&bound:{str:bool}):bool=
+ pat=g.ns[pid]
+ if pat.k==37:
+  for sub in pat.cs:
+   if subpattern(&g,&s,sub,ty,&bound)||bound.len>0:bad(pat,"alternative cannot bind names")
+  mark(&g,pid,ty,"orpat",0)
+  return false
+ if pat.k==34||pat.k==35||pat.k==36:
+  fields:[str]=[]
+  tag=-1
+  if pat.k==34&&ty.starts("E"):
+   if !(pat.key in ["Ok","Err"]):bad(pat,"expected Ok or Err")
+   tag=pat.key=="Ok"?0:1
+   if pat.cs.len>0:
+    payload=tag==0?oktype(ty):errtype(ty)
+    binding=g.ns[pat.cs[0]]
+    if payload=="T"&&binding.k==33&&binding.key!="_":suggest(binding,chr(96)+binding.key+chr(96)+" would hold no value: this part of the value is "+chr(96)+"()"+chr(96),"write "+quoted("_")+" instead of "+quoted(binding.key)+", as in "+quoted("Ok(_)"))
+    fields.push(payload)
+  elif pat.k==34:
+   if !ty.starts("R"):bad(pat,"expected an enum")
+   rec=g.ns[int(ty[1:])]
+   if rec.a>=0:bad(pat,"expected an enum")
+   name=pat.key
+   if "." in name:
+    prefix,tail=name.split(".")
+    key=qual(pat.unit,prefix)
+    if !(key in g.imports):suggest(pat,quoted(prefix)+" in "+quoted(name)+" is not a module this file uses","add `use` for the module, or write the variant alone: `match` finds it through the value's type")
+    origin=g.imports[key]
+    if !(qual(origin,tail) in g.defs):suggest(pat,"module "+quoted(prefix)+" has no "+quoted(tail),publicmembers(g,origin))
+    if origin!=rec.unit||tail.starts("_"):bad(pat,"unknown variant "+name)
+    name=tail
+   for i in range(rec.cs.len):
+    alt=g.ns[rec.cs[i]]
+    if alt.key==name:
+     tag=i
+     for item in alt.cs:fields.push(g.ns[item].ty)
+   if tag<0:bad(pat,"unknown variant "+pat.key)
+  elif pat.k==35:
+   if !ty.starts("T"):bad(pat,"expected tuple pattern")
+   fields=elements(ty)
+  else:
+   if !ty.starts("L"):bad(pat,"expected list pattern")
+   fields=[ty[1:]]*pat.cs.len
+  if fields.len!=pat.cs.len:bad(pat,"wrong number of pattern fields")
+  full=true
+  for i in range(fields.len):
+   if fields[i]=="":bad(pat,"annotate the variant fields")
+   if !subpattern(&g,&s,pat.cs[i],fields[i],&bound):full=false
+  mark(&g,pid,ty,full?"whole":"nested",tag)
+  return full&&(pat.k==35||pat.k==34&&ty.starts("R")&&g.ns[int(ty[1:])].cs.len==1)
+ if pat.k!=33:bad(pat,"unsupported match pattern")
+ if pat.key=="_":
+  mark(&g,pid,ty,"wild",0)
+  return true
+ if pat.key=="true"||pat.key=="false":
+  expect(pat,"b",ty)
+  mark(&g,pid,"b","bool",pat.key=="true"?1:0)
+ elif pat.key.starts(chr(34)):
+  expect(pat,"s",ty)
+  mark(&g,pid,"s","str",0)
+ elif pat.key.starts("-"):
+  if !numeric(ty)||!pat.key[1:].isdigit:bad(pat,"expected an integer pattern")
+  v=int(pat.key)
+  fit(pat,ty,v)
+  mark(&g,pid,ty,"int",v)
+ elif pat.key[0].isdigit:
+  g.ns[pid].k=1
+  g.ns[pid].a=2
+  kind=expr(&g,&s,pid,ty)
+  expect(pat,kind,ty)
+ else:
+  if pat.key in bound:bad(pat,"duplicate pattern name "+pat.key)
+  bound[pat.key]=true
+  slot=local(&s,pat,pat.key,ty,false)
+  if s.types[slot]!=ty:bad(pat,"pattern type must match existing variable")
+  if !s.function&&!s.lambda&&!(pat.key in g.globals):g.defs["#pattern:"+qual(pat.unit,pat.key)]=pid
+  if !s.function&&!s.lambda&&pat.key in g.globals:
+   mark(&g,pid,ty,"topbind",slot)
+  else:mark(&g,pid,ty,"bind",slot)
+  return true
+ false
+
+literalarm(&g:G,&s:Scope,pid:int,ty:str,&covered:{int:bool}):bool=
+ names:{str:bool}={}
+ full=subpattern(&g,&s,pid,ty,&names)
+ pat=g.ns[pid]
+ if pat.k==34&&pat.op=="whole":
+  covered[pat.id]=true
+  if ty.starts("E"):return covered.len==2
+  return covered.len==g.ns[int(ty[1:])].cs.len
+ if pat.op=="bool":
+  covered[pat.id]=true
+  return covered.len==2
+ full
+
+uncovered(g:G,n:N,ty:str,seen:{int:bool}):int=
+ if n.cs.len>0:
+  n.stop=g.ns[n.cs[0]].stop
+  n.last=g.ns[n.cs[0]].last
+ if ty.starts("E"):
+  missing=0 in seen?"Err":"Ok"
+  return suggest(n,"match does not cover "+missing,"add `Ok(v):` and `Err(e):` arms, or a `_:` arm")
+ if ty.starts("R"):
+  info=g.ns[int(ty[1:])]
+  if info.a<0:
+   variants:[str]=[]
+   for j in range(info.cs.len):
+    if !(j in seen):variants.push(g.ns[info.cs[j]].key)
+   return suggest(n,"match does not cover "+variants.join(", "),"add the missing arms or a `_:` arm")
+ bad(n,"this match needs a final `_:` arm")
+
+condition(&g:G,&s:Scope,id:int):str=
+ result=expr(&g,&s,id,"")
+ if !truthy(result):bad(g.ns[id],"a condition must be bool, not "+typename(result))
+ result
+
+choice(&g:G,&s:Scope,id:int,hint:str):str=
+ n=g.ns[id]
+ ismatch=n.k==51
+ trials=abs(n.a)
+ if !ismatch&&n.a>=0:bad(n,"a value needs an else branch")
+ tag=ismatch?subjecttype(&g,&s,id):""
+ answer=hint
+ wildcard=false
+ covered:{int:bool}={}
+ before=s.ids
+ for i in range(ismatch?trials:trials+1):
+  offset=ismatch?1:0
+  fallback=!ismatch&&i==trials
+  pos=2*i+offset
+  if ismatch:
+   if wildcard:bad(n,"wildcard must be last")
+   wildcard=literalarm(&g,&s,n.cs[pos],tag,&covered)
+  elif !fallback:
+   condition(&g,&s,n.cs[pos])
+  body=n.cs[fallback?-1:pos+1]
+  result=branchvalue(&g,&s,body,answer)
+  if ismatch:s.ids=before
+  if result=="!":continue
+  if answer=="":answer=result
+  elif answer=="f"&&numeric(result):continue
+  elif hint==""&&numeric(answer)&&result=="f":answer="f"
+  else:constrain(&g,n,result,answer)
+ if ismatch&&!wildcard:uncovered(g,n,tag,covered)
+ if answer=="":bad(n,"no branch produces a value")
+ mark(&g,id,answer,"choice",0)
+
+# Lift a closure into an ordinary template: the leading arguments hold
+# snapshots of the captured values, followed by the written parameters.
+# No reference to a caller's stack frame escapes the return.
+freerefs(g:G,id:int,&names:{str:bool})=
+ node=g.ns[id]
+ if node.k==1&&node.a in [1,66,67]:names[node.key]=true
+ for child in node.cs:freerefs(g,child,&names)
+
+lift(&g:G,&s:Scope,id:int):str=
+ n=g.ns[id]
+ names:{str:bool}={}
+ freerefs(g,n.cs[0],&names)
+ params:[str]=[]
+ if n.a==-1:
+  if "_" in names:params.push("_")
+ elif n.a!=0:params=n.key.split(",")
+ env:[int]=[]
+ fields:[int]=[]
+ for name in names:
+  if name in params||!(name in s.ids||name in g.globals):continue
+  if name in s.ids&&s.refs[s.ids[name]]:bad(n,"cannot capture a mutable reference")
+  ref=addnode(&g,1,1,name,[],n.unit,n.line)
+  ty=expr(&g,&s,ref,"")
+  field=addnode(&g,30,0,name,[],n.unit,n.line)
+  g.ns[field].ty=ty
+  fields.push(field)
+  env.push(ref)
+ for name in params:
+  fields.push(addnode(&g,30,0,name,[],n.unit,n.line))
+ last=addnode(&g,42,0,"",n.cs,n.unit,n.line)
+ body=addnode(&g,47,1,"",[last],n.unit,n.line)
+ fn=addnode(&g,31,4*fields.len,"#fn"+str(id),fields+[body],n.unit,n.line)
+ originof(&g,fn,n)
+ g.ns[fn].id=env.len
+ if params.len==0&&n.a==-1:g.ns[fn].op="ignored"
+ g.ns[id].cs=env
+ mark(&g,id,"F"+str(fn),"closure",fn)
+
+joint(a:str,b:str):str=
+ if a==b:return a
+ ids=a[1:].split("x")
+ for ty in b[1:].split("x"):
+  if !(ty in ids):ids.push(ty)
+ "F"+ids.join("x")
+
+# Function annotations describe an interface; a concrete F-set lists all
+# checked code bodies that can appear there. Validate each body against
+# its declared inputs and result before accepting even an unused value.
+argword(k:int):str=str(k)+(k==1?" argument":" arguments")
+fnlabel(g:G,contract:str):str=
+ a=g.ns[int(contract[1:])]
+ params:[str]=[]
+ for child in a.cs[:-1]:params.push(typename(annotation(g,child)))
+ shown=params.len==1?params[0]:"("+params.join(",")+")"
+ shown+"->"+typename(annotation(g,a.cs[-1]))
+
+resolvefn(&g:G,n:N,tag:int,params:[str],wanted:str):int=
+ proc=g.ns[tag]
+ captured=max(proc.id,0)
+ arity=proc.a//4-captured
+ if arity==0&&params.len==1&&proc.op=="ignored":
+  placeholder=addnode(&g,30,0,"_",[],proc.unit,proc.line)
+  proc.cs=proc.cs[:-1]+[placeholder,proc.cs[-1]]
+  proc.a+=4
+  g.ns[tag]=proc
+  arity=1
+ if arity!=params.len:
+  if wanted!="":bad(n,"the annotated value: this function takes "+argword(arity)+", but it is used as "+fnlabel(g,wanted)+", which takes "+argword(params.len))
+  if n.k==11&&g.ns[n.cs[0]].k==1:
+   name=g.ns[n.cs[0]].key
+   bad(n,chr(96)+name+chr(96)+" takes "+argword(arity)+" but is called with "+str(params.len))
+  if n.k==11&&g.ns[n.cs[0]].op=="index":
+   literal=proc.key.starts("#fn")?g.ns[int(proc.key[3:])]:n
+   suggest(literal,"list element: one function takes "+argword(params.len)+", the other takes "+argword(arity),"functions kept in one place must take the same arguments")
+  bad(n,"wrong number of closure arguments")
+ shapes:[str]=[]
+ for j in range(captured):shapes.push(g.ns[proc.cs[j]].ty)
+ generic=proc.key.starts("#fn")
+ for j in range(params.len):
+  field=g.ns[proc.cs[captured+j]]
+  if field.a>=2:bad(n,"cannot use a function with in-place parameters as a value")
+  if field.ty=="":generic=true
+  elif field.ty!=params[j]:bad(n,"incompatible closure argument")
+  shapes.push(params[j])
+ fn=generic?instance(&g,tag,shapes):tag
+ result=check(&g,fn)
+ if wanted!="":
+  desc=g.ns[int(wanted[1:])]
+  ret=annotation(g,desc.cs[-1])
+  if "?" in result.ret:bind(&g,n,result.ret,ret)
+  got=deref(g,result.ret)
+  if got!=ret&&!(got=="v"&&ret=="T"):bad(n,"the annotated value: this function returns "+typename(got)+", but it is used as "+fnlabel(g,wanted)+", which returns "+typename(ret))
+ g.ns[tag].op="instantiated"
+ fn
+
+validatefn(&g:G,n:N,got:str,want:str)=
+ if want.starts("L")&&got.starts("L"):
+  if want!=got:validatefn(&g,n,got[1:],want[1:])
+  return
+ if !want.starts("D")||!got.starts("F"):bad(n,"a function value is required")
+ desc=g.ns[int(want[1:])]
+ params:[str]=[]
+ for child in desc.cs[:-1]:params.push(annotation(g,child))
+ for raw in got[1:].split("x"):resolvefn(&g,n,int(raw),params,want)
+
+# Materialize all alternatives at the call's actual argument types.
+# Dynamic dispatch chooses a checked instance; every branch has to agree
+# on the returned representation. Never re-evaluate the callee or args.
+applyfn(&g:G,&s:Scope,id:int):str=
+ n=g.ns[id]
+ target=expr(&g,&s,n.cs[0],"")
+ if !target.starts("F"):bad(n,"not a function")
+ args0:[str]=[]
+ for exprid in n.cs[1:]:
+  t=expr(&g,&s,exprid,"")
+  if t in ["v","!",""]:suggest(n,"this argument produces no value","pass a value; calls such as `print(..)` or `xs.push(..)` produce none")
+  args0.push(t)
+ arms:[str]=[]
+ answer=""
+ for raw in target[1:].split("x"):
+  tag=int(raw)
+  proc=g.ns[tag]
+  ncap=max(proc.id,0)
+  fn=resolvefn(&g,n,tag,args0,"")
+  checked=check(&g,fn)
+  if answer=="":answer=checked.ret
+  else:constrain(&g,n,checked.ret,answer)
+  g.ns[tag].op="instantiated"
+  arms.push(raw+":"+str(ncap)+":"+str(fn))
+ g.ns[id].key=arms.join("/")
+ mark(&g,id,answer,"invoke",0)
+
+# Explicit worker controls are available only to the compiler's bundled
+# tasks and HTTP libraries, never captured from a user-defined spelling.
+workertype(&g:G,n:N,ty:str):int=
+ if !ty.starts("F")||"x" in ty:bad(n,"a task needs an exact function with no managed captures")
+ tag=int(ty[1:])
+ src=g.ns[tag]
+ if src.unit in ["native","std/_host"]:bad(n,"a task cannot call host or native code")
+ for j in range(max(0,src.id)):
+  arg=g.ns[src.cs[j]].ty
+  if plain(arg):continue
+  if arg.starts("F")&&!("x" in arg)&&g.ns[int(arg[1:])].id<=0:continue
+  bad(n,"a task needs an exact function with no managed captures")
+ fn=resolvefn(&g,n,tag,["s"],"")
+ scoped=check(&g,fn)
+ if !(scoped.ret in ["s",resulttype("s","s")]):bad(n,"a worker must return str or str!str")
+ fn
+
+# Traverse resolved specializations, including nested projections. Do not
+# assume an annotated callable is pure or run a task for validation.
+workereffects(g:G)=
+ jobs:[int]=[]
+ for node in g.ns:
+  if node.op in ["task_map","task_serve"]:jobs.push(node.id)
+ seen:{int:bool}={}
+ while jobs.len>0:
+  target=jobs.pop()
+  if target in seen:continue
+  seen[target]=true
+  f=g.ns[target]
+  if f.unit in ["native","std/_host"]:bad(f,"a task cannot call host or native code")
+  todo=[f.cs[-1]]
+  while todo.len>0:
+   n=g.ns[todo.pop()]
+   why=""
+   if n.op=="global":why="read a top-level value"
+   if n.op in ["stdin","args","@print","@read","@write","@read_e","@write_e"]:why="use process I/O or arguments"
+   if n.op in ["@exit","@panic"]||n.op=="unpack"&&g.ns[n.cs[-1]].ty.starts("L"):why="exit or panic"
+   if n.op in ["task_map","task_serve"]:why="start another worker scope"
+   if n.op=="call":jobs.push(n.id)
+   if n.op=="invoke":
+    receiver=g.ns[n.cs[0]]
+    if "/" in n.key:why="call a dynamic function"
+    if receiver.op=="local"&&receiver.id<f.a//4:
+     field=g.ns[f.cs[receiver.id]]
+     if field.a%2==1&&field.cs.len>0&&g.ns[field.cs[0]].k==26:why="call a dynamic function"
+    for choice in n.key.split("/"):jobs.push(int(choice.split(":")[2]))
+   if why!="":suggest(n,"a task cannot "+why,"keep effects in the owner; use worker-local values and return data or Err")
+   for child in n.cs:todo.push(child)
+
+callnode(&g:G,&s:Scope,id:int,hint:str):str=
+ n=g.ns[id]
+ receiver=g.ns[n.cs[0]]
+ name=n.k==11?receiver.key:n.key
+ unit=n.unit
+ first=1
+ if n.k==11:
+  if receiver.k!=1||name in s.ids||name in g.globals&&! (qual(n.unit,name) in g.defs):return applyfn(&g,&s,id)
+ else:
+  alias=qual(unit,receiver.key)
+  if receiver.k==1&&alias in g.imports:
+   unit=g.imports[alias]
+   memberid=qual(unit,name)
+   if name.starts("_"):suggest(member(g,n),quoted(name)+" is private to module "+quoted(receiver.key),"names starting with `_` can only be used inside their own module")
+   if n.a<0&&memberid in g.globals:return mark(&g,id,g.globaltypes[memberid],"global",g.globals[memberid])
+   if !(memberid in g.defs):suggest(member(g,n),"module "+quoted(receiver.key)+" has no "+quoted(name),publicmembers(g,unit))
+   alt=g.ns[g.defs[memberid]]
+   if alt.k==31&&n.a<0&&alt.a//4>0:
+    prepare(&g,g.defs[memberid])
+    for j in range(alt.a//4):
+     if g.ns[alt.cs[j]].a>=2:bad(n,"cannot use an in-place function as a value")
+    g.ns[id].cs=[]
+    return mark(&g,id,"F"+str(g.defs[memberid]),"closure",g.defs[memberid])
+   if alt.k==28&&alt.a==0&&n.a<0:return mark(&g,id,alt.ty,"singleton",alt.id)
+  else:first=0
+ q=qual(unit,name)
+ if first==0:
+  rt=expr(&g,&s,n.cs[0],"")
+  if rt.starts("R"):
+   owner=g.ns[int(rt[1:])]
+   origin=owner.unit
+   if owner.a>0:
+    for j in range(owner.a):
+     field=g.ns[owner.cs[j]]
+     if name==field.key:
+      if field.ty=="":bad(n,"use the record constructor before accessing inferred fields")
+      if n.a<0:return mark(&g,id,field.ty,"field",j)
+      if field.ty.starts("F"):
+       if q in g.defs&&g.ns[g.defs[q]].a//4==n.cs.len:
+        tick=chr(96)
+        suggest(member(g,n),tick+"."+name+"(..)"+tick+" could call the function in field "+tick+name+tick+" of "+tick+owner.key+tick+" or the function "+tick+name+tick,"write "+quoted("(x."+name+")(..)")+" to call the field or "+quoted(name+"(x,..)")+" to call the function, or rename one of them")
+       access=addnode(&g,10,-1,name,[n.cs[0]],unit,n.line)
+       mark(&g,access,field.ty,"field",j)
+       g.ns[id].cs[0]=access
+       return applyfn(&g,&s,id)
+      if !(q in g.defs)&&!(qual(origin,name) in g.defs):
+       suggest(member(g,n),"field "+quoted(name)+" of "+quoted(owner.key)+" holds "+typename(field.ty)+", not a function","read it without parentheses: "+quoted("."+name))
+   method=qual(origin,name)
+   if method in g.defs&&(origin==unit||!name.starts("_")):
+    if origin!=unit&&q in g.defs:
+     tick=chr(96)
+     suggest(member(g,n),tick+"."+name+tick+" could call the "+tick+name+tick+" of this file or of module "+tick+origin.replace("/",".")+tick+", which defines "+tick+owner.key+tick,"call the one you mean as a function: "+quoted(name+"(x)")+", or "+quoted(origin.split("/")[-1]+"."+name+"(x)")+" for the module's")
+    q=method
+  elif name in ["join","pop","push","split","sort","len","max","min","sum","map","filter"]||name=="get"&&rt.starts("M"):q=""
+ if first==0&&q in g.defs&&g.ns[g.defs[q]].k==31&&g.ns[g.defs[q]].a//4==n.cs.len:
+  # Receiver syntax borrows the first argument only when the declaration
+  # requests inout. Reuse all the same type and conflict checks as f(&x).
+  fn=g.ns[g.defs[q]]
+  if fn.a>=4&&g.ns[fn.cs[0]].a>=2:
+   token=addnode(&g,13,0,"&",[n.cs[0]],n.unit,n.line)
+   n.cs[0]=token
+  stub=addnode(&g,1,1,name,[],n.unit,n.line)
+  n.cs=[stub]+n.cs
+  g.ns[id].cs=n.cs
+  first=1
+ if first==1&&q in g.defs:
+  target=g.defs[q]
+  prepare(&g,target)
+  fn=g.ns[target]
+  need=fn.k==29||fn.k==28?fn.a:fn.a//4
+  tick=chr(96)
+  title=tick+name+tick
+  if n.cs.len-first!=need:bad(n,title+" takes "+str(need)+" argument(s) but got "+str(n.cs.len-first))
+  borrowed:{str:bool}={}
+  shapes:[str]=[]
+  generic=false
+  for i in range(need):
+   a=n.cs[first+i]
+   f=g.ns[fn.cs[i]]
+   if f.a>=2&&g.ns[a].k!=13:suggest(g.ns[a],title+" changes its argument "+tick+f.key+tick+" in place: pass it with "+tick+"&"+tick,"write "+quoted(name+"(&x,..)")+" or "+quoted("x."+name+"(..)")+", where "+quoted("x")+" is a variable")
+   if f.a<2&&g.ns[a].k==13:suggest(g.ns[a],title+" does not change "+tick+f.key+tick+", so it takes no "+tick+"&"+tick,"remove the "+quoted("&")+", or declare the parameter as "+quoted("&"+f.key)+" so that "+title+" can change it")
+   if f.a>=2:
+    a=g.ns[a].cs[0]
+    r=g.ns[a]
+    while r.k==8:r=g.ns[r.cs[0]]
+    if r.k==10&&g.ns[r.cs[0]].k==1&&qual(unit,g.ns[r.cs[0]].key) in g.imports:
+     expr(&g,&s,a,f.ty)
+     readonlyaccess(g,a,false)
+    while r.k in [8,10]:r=g.ns[r.cs[0]]
+    if r.k==1&&!(r.key in s.ids)&&r.key in g.globals:globalchange(r)
+    if r.k!=1||!(r.key in s.ids):
+     advice=n.k==10?title+" changes its first argument, so the value before "+quoted("."+name)+" must be a variable or a part of one":"to pass a value that is not stored anywhere, store it in a variable first"
+     suggest(g.ns[a],tick+"&"+tick+" needs a variable or a part of one (`&x`, `&x.field`, `&xs[i]`)",advice)
+    if r.key in borrowed:suggest(g.ns[n.cs[first+i]],quoted(r.key)+" is passed with "+quoted("&")+" twice: "+title+" cannot change one variable through two parameters","pass it once, or copy one part into a new variable first")
+    borrowed[r.key]=true
+   actual=expr(&g,&s,a,f.ty)
+   if f.a>=2&&!assignable(g,a):bad(g.ns[a],tick+"&"+tick+" needs a variable or a part of one")
+   if f.ty.starts("D"):
+    if !actual.starts("F"):bad(n,"argument "+tick+f.key+tick+" of "+tick+name+tick+" must be "+fnlabel(g,f.ty)+" but got "+typename(actual))
+    validatefn(&g,g.ns[a],actual,f.ty)
+    if fn.k==31:
+     shapes.push(actual)
+     generic=true
+    else:g.ns[fn.cs[i]].ty=actual
+   elif fn.k!=31&&f.ty.starts("F")&&actual.starts("F"):
+    g.ns[fn.cs[i]].ty=joint(f.ty,actual)
+   elif f.ty=="":
+    if actual==""||actual=="v"||actual=="!":suggest(g.ns[a],"this argument produces no value","pass a value; calls such as `print(..)` or `xs.push(..)` produce none")
+    if fn.k==31:
+     generic=true
+     shapes.push(actual)
+    else:g.ns[fn.cs[i]].ty=actual
+   else:
+    shapes.push(f.ty)
+    if actual!=f.ty&&!wider(actual,f.ty)&&!("?" in f.ty)&&!("?" in actual)&&actual!="!":
+     tick=chr(96)
+     if fn.k==29:bad(g.ns[a],"field "+quoted(f.key)+" of "+title+": expected "+typename(f.ty)+" but found "+typename(actual))
+     suggest(n,"argument "+tick+f.key+tick+" of "+tick+name+tick+" must be "+typename(f.ty)+" but got "+typename(actual),narrowhelp(f.ty))
+    constrain(&g,n,actual,f.ty)
+    if f.a>=2&&actual!=f.ty&&!("?" in actual):
+     fmt=typename(f.ty)
+     suggest(g.ns[n.cs[first+i]],title+" changes its "+tick+"&"+f.key+tick+" parameter as "+fmt+", so the variable passed must be "+fmt+" too, not "+typename(actual),"a "+quoted("&")+" argument is not converted: give the variable the type "+fmt+" where it is made")
+    if f.a<2:adapt(&g,a,f.ty)
+  if generic:
+   target=instance(&g,target,shapes)
+   fn=g.ns[target]
+  if !s.function&&!s.lambda&&borrowed.len>0:g.loans.push(id)
+  if fn.k==31&&fn.ty==""&&g.visiting.get(target,false):
+   # A back-edge through a not-yet-settled function introduces a type
+   # variable, checked against the real enclosing body at convergence.
+   fn.ty="?"+str(target)
+   g.ns[target].ty=fn.ty
+  elif fn.k==31&&(fn.ty==""||!s.function&&!s.lambda||!g.visiting.get(target,false)):
+   resolved=check(&g,target)
+   fn.ty=resolved.ret
+   if fn.ty=="?"+str(target)&&!(target in g.solved):suggest(n,"cannot infer the type of this expression","write the type where the value starts, e.g. `xs:[int]=[]` or `f(xs:[str])=...`")
+  if borrowed.len>0&&target in g.checked:
+   resolved=g.checked[target]
+   for i in range(need):
+    if !resolved.refs[i]:continue
+    arg=g.ns[g.ns[n.cs[first+i]].cs[0]]
+    if arg.op!="local":continue
+    before=deref(g,s.types[arg.id])
+    after=deref(g,resolved.types[i])
+    if before.starts("M")&&mapitem(before).starts("LF")&&after.starts("M")&&mapitem(after).starts("LF"):
+     s.types[arg.id]=after
+     if !s.function&&!s.lambda&&arg.key in g.globals:g.globaltypes[arg.key]=after
+  answer=deref(g,fn.ty)
+  return mark(&g,id,answer,fn.k==29?"record":fn.k==28?"variant":"call",target)
+ if first==1&&name in ["Ok","Err"]&&n.cs.len==2:
+  want=""
+  if hint.starts("E"):want=name=="Ok"?oktype(hint):errtype(hint)
+  elif name=="Ok":want=hint
+  elif s.error!="":want=s.error
+  payload=expr(&g,&s,n.cs[1],want)
+  if payload in ["","!","v"]:bad(n,"expected a result payload")
+  if want!="":constrain(&g,n,payload,want)
+  if hint.starts("E"):hint=deref(g,hint)
+  elif name=="Err":hint=resulttype(payload,hint!=""?hint:"?"+str(id))
+  else:hint=resulttype(s.error!=""?s.error:"?"+str(id),payload)
+  return mark(&g,id,hint,name=="Ok"?"@ok":"@err",first)
+ if name=="set"&&first==1&&n.cs.len<=2:
+  element=hint.starts("J")?hint[1:]:""
+  if n.cs.len==2:
+   items=expr(&g,&s,n.cs[1],element!=""?"L"+element:"")
+   if !items.starts("L"):bad(n,"expected a list")
+   if element!="":constrain(&g,n,items[1:],element)
+   element=items[1:]
+  if element=="":element="?"+str(id)
+  if !element.starts("?")&&!keytype(element):bad(n,"expected a scalar set element")
+  return mark(&g,id,"J"+element,"@set",first)
+ if name=="fold"&&n.cs.len-first==3&&g.ns[n.cs[-1]].k==1:
+  accid=addnode(&g,1,1,"#acc",[],n.unit,n.line)
+  elem=addnode(&g,1,1,"#elem",[],n.unit,n.line)
+  app=addnode(&g,11,2,"",[n.cs[-1],accid,elem],n.unit,n.line)
+  n.cs[n.cs.len-1]=addnode(&g,5,2,"#acc,#elem",[app],n.unit,n.line)
+  g.ns[id].cs=n.cs
+ if name=="fold"&&n.cs.len-first==3&&g.ns[n.cs[-1]].k==5:
+  receiverid=n.cs[first]
+  base=expr(&g,&s,receiverid,"")
+  acc=expr(&g,&s,n.cs[first+1],hint)
+  lam=g.ns[n.cs[-1]]
+  if !base.starts("L")||lam.a!=2:bad(n,"fold requires a list and a two-argument lambda")
+  names=lam.key.split(",")
+  if names[0]==names[1]:bad(lam,"duplicate fold argument")
+  nested=s
+  nested.loop=false
+  nested.function=false
+  nested.condition=false
+  nested.lambda=true
+  idx=nested.types.len
+  nested.ids[names[0]]=idx
+  nested.ids[names[1]]=idx+1
+  nested.types.push(acc)
+  nested.types.push(base[1:])
+  nested.refs.push(false)
+  nested.refs.push(false)
+  result=expr(&g,&nested,lam.cs[0],acc)
+  constrain(&g,n,result,acc)
+  s.pending=nested.pending
+  for j in range(idx,nested.types.len):
+   s.types.push(nested.types[j])
+   s.refs.push(nested.refs[j])
+  g.ns[id].cs=n.cs[first:]
+  return mark(&g,id,deref(g,acc),"fold",idx)
+ projecting=name in ["map","sort","filter","all","any","group","count","find","sum","min","max"]&&n.cs.len-first==2
+ if projecting:
+  param=g.ns[n.cs[-1]]
+  if param.k==1&&(qual(param.unit,param.key) in g.defs||param.key in s.ids&&s.types[s.ids[param.key]].starts("F"))||param.k==5&&propagates(g,param.cs[0]):
+   paramid=addnode(&g,1,1,"#item",[],param.unit,param.line)
+   callid=addnode(&g,11,1,"",[n.cs[-1],paramid],param.unit,param.line)
+   n.cs[n.cs.len-1]=addnode(&g,5,1,"#item",[callid],param.unit,param.line)
+   originof(&g,n.cs[-1],param)
+ if projecting&&g.ns[n.cs[-1]].k==5:
+  base=expr(&g,&s,n.cs[first],"")
+  lam=g.ns[n.cs[-1]]
+  g.ns[id].cs=n.cs[first:]
+  if (lam.a!=1&&lam.a!=-1)||!base.starts("L"):bad(n,"expected a unary list transform")
+  nested=s
+  nested.loop=false
+  nested.function=false
+  nested.condition=false
+  nested.lambda=true
+  idx=nested.types.len
+  nested.ids[lam.key]=idx
+  nested.types.push(base[1:])
+  nested.refs.push(false)
+  result=expr(&g,&nested,lam.cs[0],"")
+  if result.starts("E")&&name in ["sort","min","max","filter","any","all","find","count"]:
+   note=name in ["sort","min","max"]?"the sort key "+typename(result)+" cannot be compared":"the lambda must return a condition, not "+typename(result)
+   suggest(lam,note,"its `?` makes it return a result: give a fallback inside, `{{int(_)??0}}`, or use a `for` loop with `?`")
+  if name in ["sort","min","max"]&&!ordered(result):bad(n,"expected an ordered key")
+  if name=="sum"&&!scalar(result):bad(n,"expected a numeric projection")
+  if name=="group"&&!hashable(result):bad(n,"expected a hashable key")
+  if name=="map"&&result in ["v","!",""]:bad(n,"map expects a value")
+  if name in ["all","any","filter","find","count"]&&!truthy(result):bad(lam,"the lambda must return a condition, not "+typename(result))
+  s.pending=nested.pending
+  for j in range(idx,nested.types.len):
+   s.types.push(nested.types[j])
+   s.refs.push(nested.refs[j])
+  op=name=="map"?"transform":name=="sort"?"orderby":name
+  out=base
+  if name=="map":out="L"+result
+  if name in ["all","any"]:out="b"
+  if name in ["count","find"]:out="i"
+  if name=="sum":out=totaltype(result)
+  if name in ["min","max"]:out=base[1:]
+  if name=="group":out=maptype(result,base)
+  return mark(&g,id,out,op,idx)
+ ts:[str]=[]
+ for i in range(first,n.cs.len):
+  a=n.cs[i]
+  hint=""
+  if name in ["min","max"]&&ts.len==1:hint=ts[0]
+  if i==2&&name=="get"&&ts.len==2&&ts[0].starts("M"):hint=mapitem(ts[0])
+  if i==1&&name in ["push","add","remove"]&&ts.len==1&&(ts[0].starts("L")||ts[0].starts("J")):hint=ts[0][1:]
+  ty=expr(&g,&s,a,hint)
+  if i==0&&ty.starts("?")&&n.a<0&&s.ret.starts("R"):
+   source=int(ty[1:])
+   if g.ns[source].k==31&&g.visiting.get(source,false):
+    bind(&g,n,ty,s.ret)
+    ty=deref(g,ty)
+  if i==0&&ty.starts("R")&&n.a<0:
+   rec=g.ns[int(ty[1:])]
+   for j in range(rec.cs.len):
+    field=g.ns[rec.cs[j]]
+    if name==field.key:
+     if field.ty=="":bad(n,"use the record constructor before accessing inferred fields")
+     return mark(&g,id,field.ty,"field",j)
+  ts.push(ty)
+ if name=="get"&&ts.len==3&&ts[0].starts("M")&&"?" in ts[0]:
+  fixkey(&g,n,ts[0],ts[1])
+  bind(&g,n,mapitem(ts[0]),ts[2])
+  ts[0]=deref(g,ts[0])
+  ts[2]=deref(g,ts[2])
+ if name in ["add","remove"]&&ts.len==2&&ts[0].starts("J?"):
+  bind(&g,n,ts[0][1:],ts[1])
+  ts[0]=deref(g,ts[0])
+ if name in ["push","heappush"]&&ts.len==2&&"?" in ts[0]:
+  bind(&g,n,ts[0],"L"+ts[1])
+  ts[0]=deref(g,ts[0])
+  ts[1]=deref(g,ts[1])
+ if name=="push"&&ts.len==2&&ts[0].starts("LF")&&ts[1].starts("F"):
+  dest=g.ns[n.cs[0]]
+  existing=ts[0][1:]
+  if dest.op=="local":
+   ts[1]=joint(existing,ts[1])
+   ts[0]="L"+ts[1]
+   s.types[dest.id]=ts[0]
+   g.ns[n.cs[0]].ty=ts[0]
+   if !s.function&&!s.lambda&&dest.key in g.globals:g.globaltypes[dest.key]=ts[0]
+  elif dest.op=="lookup":
+   root=g.ns[dest.cs[0]]
+   if root.op=="local":
+    ts[1]=joint(existing,ts[1])
+    ts[0]="L"+ts[1]
+    merged=maptype(mapkey(deref(g,s.types[root.id])),ts[0])
+    s.types[root.id]=merged
+    g.ns[n.cs[0]].ty=ts[0]
+    if !s.function&&!s.lambda&&root.key in g.globals:g.globaltypes[root.key]=merged
+ if name=="push"&&ts.len==2&&ts[0].starts("LD")&&ts[1].starts("F"):
+  dest=g.ns[n.cs[0]]
+  if dest.op!="local":bad(n,"typed callback list must use local storage")
+  validatefn(&g,n,ts[1],ts[0][1:])
+  ts[0]="L"+ts[1]
+  s.types[dest.id]=ts[0]
+  g.ns[n.cs[0]].ty=ts[0]
+  if !s.function&&!s.lambda&&dest.key in g.globals:g.globaltypes[dest.key]=ts[0]
+ if name=="len"&&ts.len==1&&ts[0].starts("?"):suggest(g.ns[n.cs[first]],"cannot infer the type of this expression","write the type where the value starts, e.g. `xs:[int]=[]` or `f(xs:[str])=...`")
+ if name in ["push","pop","insert","heappush","heappop","add","remove"]&&(first!=0||!assignable(g,n.cs[0])):
+  if n.cs.len>0:readonlyaccess(g,n.cs[0],false)
+  suggest(g.ns[n.cs[0]],quoted(name)+" changes a value in place, so it needs a variable, field or element","store the value in a variable first: "+quoted("xs=f();xs."+name+"(x)"))
+ if g.library!=""&&first==1&&n.k==11:
+  if unit=="std/tasks"&&name in ["_cancel","_cancelled","_worker","_wait","_drain"]:
+   if (name=="_wait"?ts!=["i"]:ts.len!=0):bad(n,"unexpected task control arguments")
+   return mark(&g,id,name=="_worker"?"i":"b","@tc"+name,first)
+  if unit=="std/tasks"&&name=="_map"||unit=="std/http"&&name=="_serve":
+   serve=name=="_serve"
+   if ts.len!=5||ts[0]!=(serve?"i":"Ls")||ts[1:4]!=["i","i","i"]:bad(n,"invalid task arguments")
+   tasksite=g.ns[n.cs[-1]]
+   taskid=workertype(&g,tasksite,ts[4])
+   g.ns[id].key=str(max(0,g.ns[int(ts[4][1:])].id))
+   return mark(&g,id,resulttype("s",serve?"s":"Ls"),serve?"task_serve":"task_map",taskid)
+ result=builtin(g,n,name,ts)
+ mark(&g,id,result,"@"+name,first)
+
+# The lexer accepts '_' as a separator and leaves the original spelling
+# intact. Decode in the same base as the regular lexer. Negative INT64_MIN
+# is handled by unary minus before materializing its positive magnitude.
+number(n:N):int=
+ w=n.key.replace("_","")
+ base=10
+ if w.len>2&&w[0]=="0":
+  if w[1] in ["x","X"]:base=16
+  if w[1] in ["b","B"]:base=2
+  if w[1] in ["o","O"]:base=8
+ if base==10:
+  if !w.isdigit:bad(n,"expected an integer literal")
+  return int(w)
+ int(w[2:],base)
+
+expr(&g:G,&s:Scope,id:int,hint:str):str=
+ n=g.ns[id]
+ if n.ty!=""&&n.op!=""&&n.op!="bind":return deref(g,n.ty)
+ k=n.k
+ cs=n.cs
+ if k==1:
+  if n.a==2:
+   w=n.key.replace("_","")
+   if !w.starts("0x")&&!w.starts("0X")&&("." in w||"e" in w||"E" in w):
+    if w.len>=128:bad(n,"decimal literal is too long for bootstrap")
+    if float(w)>1.7976931348623157e308:suggest(n,"this literal is too large for float (the largest is 1.7976931348623157e308)","for infinity write `float(\"inf\")`; a literal takes the type of the value it meets")
+    for ch in w.chars:
+     if !(ch in "0123456789eE+.-"):bad(n,"expected a decimal literal")
+    g.ns[id].key=w
+    if hint=="r"&&float(w)>3.4028235677973362e38:suggest(n,"this literal is too large for f32 (the largest is 3.4028235e38)","for infinity write `float(\"inf\")`; a literal takes the type of the value it meets")
+    return mark(&g,id,hint=="r"?"r":"f","decimal",0)
+   if hint=="U":
+    canon=wideword(n)
+    g.ns[id].key=canon
+    return mark(&g,id,"U","wide",0)
+   num=number(n)
+   if decimal(hint):return mark(&g,id,hint,"promote",num)
+   if numeric(hint):fit(n,hint,num)
+   return mark(&g,id,numeric(hint)?hint:"i","int",num)
+  if n.a==4:return mark(&g,id,"s","str",0)
+  if n.a==5||n.a==6:return mark(&g,id,"b","bool",n.a==5?1:0)
+  if n.key in s.ids:
+   j=s.ids[n.key]
+   observe(&s,j)
+   if "?" in s.types[j]&&hint!=""&&! ("?" in hint):constrain(&g,n,s.types[j],hint)
+   ty=deref(g,s.types[j])
+   return mark(&g,id,ty,"local",j)
+  globalname=qual(n.unit,n.key)
+  if !(globalname in g.globals)&&n.unit==g.root:globalname=n.key
+  if globalname in g.globals:
+   t=deref(g,g.globaltypes[globalname])
+   return mark(&g,id,t,"global",g.globals[globalname])
+  q=qual(n.unit,n.key)
+  if q in g.defs:
+   alt=g.ns[g.defs[q]]
+   if alt.k==28&&alt.a==0:return mark(&g,id,alt.ty,"singleton",alt.id)
+   if alt.k==31:
+    prepare(&g,g.defs[q])
+    for j in range(alt.a//4):
+     if g.ns[alt.cs[j]].a>=2:suggest(n,chr(96)+alt.key+chr(96)+" changes its "+chr(96)+"&"+chr(96)+" parameters, so it cannot be used as a value","call it directly")
+    return mark(&g,id,"F"+str(g.defs[q]),"closure",g.defs[q])
+  if n.key=="pi":return mark(&g,id,"f","pi",0)
+  if n.key=="stdin":return mark(&g,id,"s","stdin",0)
+  if n.key=="args":return mark(&g,id,"Ls","args",0)
+  if q in g.imports:suggest(n,quoted(n.key)+" is a module, not a value","use one of its names, such as "+quoted(n.key+".f(...)"))
+  for later in g.top:
+   statement=g.ns[later]
+   if statement.k in [44,45]&&statement.line>n.line&&statement.unit==n.unit:
+    left=g.ns[statement.cs[0]]
+    if left.k==1&&left.key==n.key:suggest(n,quoted(n.key)+" is used here before it is set","statements run in order: set it on an earlier line")
+  if s.function&&"#pattern:"+q in g.defs:
+   suggest(g.ns[g.defs["#pattern:"+q]],"top-level pattern variable "+quoted(n.key)+" cannot be read directly by a function","pass "+quoted(n.key)+" to the function as an argument, or assign it to a separate top-level variable")
+  suggest(n,"unknown name "+quoted(n.key),missingimport(g,n,n.key))
+ if k==5:return lift(&g,&s,id)
+ if k==58:
+  for arg in cs:
+   t=expr(&g,&s,arg,"s")
+   expect(n,t,"s")
+  return mark(&g,id,"s","interpolate",0)
+ if k==59:
+  t=expr(&g,&s,cs[0],"")
+  if t in ["v","!",""]:bad(n,"unsupported substitution type")
+  if n.a==1:
+   fmt=diagnostics.formatspec(n.key.chars.map{ord(_)},numeric(t)?1:decimal(t)?2:t=="s"?3:4)
+   if fmt.len!=8:bad(n,"invalid format specifier")
+   g.ns[id].key=fmt.map{str(_)}.join(",")
+  return mark(&g,id,"s",n.a==1?"format":"@str",0)
+ if k==50||k==51:return choice(&g,&s,id,hint)
+ if k==12||k==16:return recover(&g,&s,id)
+ if k==10||k==11:return callnode(&g,&s,id,hint)
+ if k==7:return mark(&g,id,"T","tuple",0)
+ if k==2:
+  fields:[str]=[]
+  hints=hint.starts("T")?elements(hint):[]
+  for i in range(cs.len):
+   item=expr(&g,&s,cs[i],i<hints.len?hints[i]:"")
+   fields.push(item)
+  ty=tupletype(n,fields)
+  return mark(&g,id,ty,"tuple",0)
+ if k==3||k==4:
+  ismap=k==4
+  ty=hint
+  if "?" in ty||ty!=""&&ty[0]!=(ismap?"M":"L"):ty=""
+  for i in range(cs.len):
+   want=""
+   if ty!="":want=ismap?(i%2==0?mapkey(ty):mapitem(ty)):ty[1:]
+   got=expr(&g,&s,cs[i],want)
+   if got=="v":suggest(n,(ismap?"a map":"a list")+" cannot hold "+quoted("()")+", which is no value","a call such as `print(..)` or `xs.push(..)` produces no value; store or pass a value instead")
+   if want.starts("D")&&got.starts("F"):
+    ty=(ismap?maptype(mapkey(ty),""):"L")+got
+   elif want.starts("F")&&got.starts("F"):
+    ty=(ismap?maptype(mapkey(ty),""):"L")+joint(want,got)
+   elif want!="":
+    constrain(&g,n,got,want)
+    adapt(&g,cs[i],want)
+   elif !ismap:ty="L"+got
+   elif i%2==1:ty=maptype(g.ns[cs[i-1]].ty,got)
+   elif !hashable(got):bad(n,"map key must be hashable")
+  if ty=="":ty=(ismap?"M*?":"L?")+str(id)
+  ty=deref(g,ty)
+  return mark(&g,id,ty,ismap?"map":"list",0)
+ if k==8||k==9:
+  base=expr(&g,&s,cs[0],"")
+  if base.starts("T")&&k==8:
+   pos=g.ns[cs[1]]
+   neg=pos.k==14
+   if neg:pos=g.ns[pos.cs[0]]
+   if pos.k!=1||pos.a!=2:bad(n,"a tuple needs a constant index")
+   fields=elements(base)
+   i=number(pos)
+   if neg&&i>0:i=fields.len-i
+   if i<0||i>=fields.len:bad(n,"tuple index out of bounds")
+   g.ns[id].cs=[cs[0]]
+   return mark(&g,id,fields[i],"field",i)
+  if k==8&&base.starts("?"):
+   # A second keyed access through an initially empty map creates
+   # a fresh value variable, distinct from the containing slot.
+   parent=g.ns[cs[0]]
+   if parent.op=="lookup":
+    bind(&g,n,base,"M*?"+str(id))
+    base=deref(g,base)
+  if !base.starts("M")&&!base.starts("L")&&base!="s":bad(n,"not indexable: "+base)
+  map=base.starts("M")
+  if map&&k==9:bad(n,"cannot slice a map")
+  for i in range(1,cs.len):
+   it=expr(&g,&s,cs[i],"")
+   if map:fixkey(&g,n,base,it)
+   else:constrain(&g,n,it,"i")
+  base=deref(g,base)
+  ty=k==9||base=="s"?base:map?mapitem(base):base[1:]
+  return mark(&g,id,ty,k==9?"slice":map?"lookup":"index",0)
+ if k==14||k==15:
+  lit=g.ns[cs[0]]
+  if k==14&&lit.k==1&&lit.a==2&&lit.key.replace("_","") in ["9223372036854775808","0x8000000000000000","0X8000000000000000"]:
+   return mark(&g,id,"i","minimum",0)
+  if k==14&&lit.k==1&&lit.a==2&&numeric(hint)&&hint!="i":
+   num=-number(lit)
+   fit(n,hint,num)
+   return mark(&g,id,hint,"int",num)
+  x=expr(&g,&s,cs[0],decimal(hint)?hint:"")
+  if k==14:
+   if unsigned(x):suggest(n,numname(x)+" has no negative values","to wrap around, subtract from zero with `0-%x`; to get a negative number, convert first: `int(x)`")
+   if !scalar(x):bad(n,"expected numeric operand")
+   return mark(&g,id,x,"neg",0)
+  elif !truthy(x):bad(n,"condition requires a truth value")
+  return mark(&g,id,k==14?"i":"b",k==14?"neg":"not",0)
+ if k==17||k==18:
+  widehint=numeric(hint)&&n.key in ["<<",">>","<<%"]||hint.starts("L")&&n.key in ["*","+"]
+  a=expr(&g,&s,cs[0],widehint?hint:"")
+  h=n.key in ["in","!in","&&","||","<<",">>","<<%"]?"":a
+  b=expr(&g,&s,cs[1],h)
+  if scalar(b)&&a!=b&&h!=""&&g.ns[cs[0]].op=="int":
+   lit=g.ns[cs[0]]
+   if numeric(b):fit(lit,b,lit.id)
+   g.ns[cs[0]].ty=b
+   if decimal(b):g.ns[cs[0]].op="promote"
+   a=b
+  if n.key in ["in","!in"]&&(b.starts("J?")||b.starts("L?")):
+   bind(&g,n,b[1:],a)
+   b=deref(g,b)
+  if n.key in ["in","!in"]&&b.starts("M*"):
+   fixkey(&g,n,b,a)
+   b=deref(g,b)
+  # A literal is not a type witness for an unresolved recursive call.
+  # In f(x)=f(x)+1, both the width and the result remain unresolved.
+  if n.key=="+"&&s.ret==""&&hint=="":
+   if a.starts("?")&&g.ns[cs[0]].op=="call"&&g.ns[cs[1]].op=="int":return mark(&g,id,a,"binary",0)
+   if b.starts("?")&&g.ns[cs[1]].op=="call"&&g.ns[cs[0]].op=="int":return mark(&g,id,b,"binary",0)
+  if n.key in ["==","!="]&&("F" in a||"F" in b):
+   subject=g.ns[cs[0]]
+   for decl in g.top:
+    binder=g.ns[decl]
+    if binder.k==44&&g.ns[binder.cs[0]].key==subject.key:
+     contract=annotation(g,binder.cs[1])
+     if contract.starts("D"):bad(n,fnlabel(g,contract)+" values cannot be compared")
+   bad(n,"function values cannot be compared")
+  if n.key in ["-","*","//","%"]&&(a.starts("?")||b.starts("?"))||n.key in ["==","!=","+","<","<=",">",">="]&&("?" in a||"?" in b):
+   bind(&g,n,a,b)
+   a=deref(g,a)
+   b=deref(g,b)
+  if scalar(a)&&scalar(b)&&n.key in ["&","|","^","<<",">>","<<%"]&&(decimal(a)||decimal(b)):
+   problem=decimal(a)?cs[0]:cs[1]
+   bad(g.ns[problem],quoted(n.key)+" needs integers, not "+typename(decimal(a)?a:b))
+  return mark(&g,id,binary(n,a,b),"binary",0)
+ if k==19:
+  condition(&g,&s,cs[0])
+  yes=expr(&g,&s,cs[1],hint)
+  no=expr(&g,&s,cs[2],yes=="!"?hint:yes)
+  if yes=="!":yes=no
+  if yes.starts("F")&&no.starts("F"):return mark(&g,id,joint(yes,no),"select",0)
+  if yes.starts("E")!=no.starts("E")&&no!="!":
+   which=yes.starts("E")?cs[2]:cs[1]
+   wrapped=yes.starts("E")?yes:no
+   inner=yes.starts("E")?no:yes
+   constrain(&g,n,inner,oktype(wrapped))
+   wrapped=deref(g,wrapped)
+   original=g.ns.len
+   g.ns.push(g.ns[which])
+   g.ns[which]=N(11,0,"",[original],n.unit,n.line,wrapped,"@ok",0,n.col,n.stop,n.last)
+   yes=wrapped
+   no=wrapped
+  constrain(&g,n,no,yes)
+  if no!="!":adapt(&g,cs[2],yes)
+  return mark(&g,id,yes,"select",0)
+ if k==13:bad(n,quoted("&")+" marks an argument that the called function changes, as in "+quoted("f(&x)"))
+ bad(n,"unsupported expression "+str(k))
+ ""
+
+# Infer a literal collection from its immediate first mutation while no
+# earlier reads or annotated bindings can observe a different element type.
+# The normal collection checker still validates every key and value.
+firstfloat(g:G,source:int,name:str,next:int):str=
+ raw=g.ns[source]
+ node=g.ns[next]
+ if node.k==45&&raw.k==4:
+  lhs=g.ns[node.cs[0]]
+  if lhs.k==8&&lhs.cs.len==2&&g.ns[lhs.cs[0]].k==1&&g.ns[lhs.cs[0]].key==name:
+   index=g.ns[lhs.cs[1]]
+   if index.k==1&&index.a==2&&"." in index.key:return "M"
+ if node.k!=42||node.cs.len!=1:return ""
+ call=g.ns[node.cs[0]]
+ if call.k!=10||call.cs.len!=2:return ""
+ obj=g.ns[call.cs[0]]
+ arg=g.ns[call.cs[1]]
+ if obj.k!=1||obj.key!=name||arg.k!=1||arg.a!=2||!("." in arg.key):return ""
+ if call.key=="push"&&raw.k==3:return "L"
+ if call.key=="add"&&raw.k==11&&g.ns[raw.cs[0]].key=="set"&&raw.cs.len==2&&g.ns[raw.cs[1]].k==3:return "J"
+ ""
+
+block(&g:G,&s:Scope,xs:[int],tail:bool,infn:bool,loop:bool):str=
+ enclosing=s.loop
+ s.loop=loop
+ result="v"
+ for i in range(xs.len):
+  id=xs[i]
+  n=g.ns[id]
+  cs=n.cs
+  last=tail&&i==xs.len-1
+  if n.k==44||n.k==45:
+   lhs=g.ns[cs[0]]
+   want=""
+   if n.k==44:want=annotation(g,cs[1])
+   newvar=lhs.k==1&&lhs.a in [1,66,67]&&!(lhs.key in s.ids)
+   pending:[int]=[]
+   if !newvar:
+    if n.k==45&&lhs.k==1&&lhs.key in s.ids:pending=s.pending.get(s.ids[lhs.key],[])
+    typ=expr(&g,&s,cs[0],"")
+    if want!="":constrain(&g,n,typ,want)
+    want=typ
+   widening=newvar&&n.k==45&&i+1<xs.len?firstfloat(g,cs[-1],lhs.key,xs[i+1]):""
+   # Evaluating the destination observes no value. Track reads on
+   # the right side separately, including captures in projections.
+   if pending.len:track(g,&s,pending)
+   source=g.ns[cs[-1]]
+   alias:[int]=[]
+   if n.k==45&&newvar&&source.k==1&&source.key in s.ids:
+    alias=s.pending.get(s.ids[source.key],[])
+   rhs=expr(&g,&s,cs[-1],want)
+   if widening!=""&&rhs.starts(widening)&&rhs.len>=2&&rhs[1]=="i":
+    raw=cs[-1]
+    if widening=="J":raw=g.ns[raw].cs[1]
+    nodes=g.ns[raw].cs
+    stride=widening=="M"?2:1
+    exact=true
+    for at in range(0,nodes.len,stride):
+     if g.ns[nodes[at]].op!="int":exact=false
+    if exact:
+     for at in range(0,nodes.len,stride):g.ns[nodes[at]].op="promote";g.ns[nodes[at]].ty="f"
+     rhs=widening+"f"+rhs[2:]
+     g.ns[cs[-1]].ty=rhs
+     if widening=="J":g.ns[raw].ty="Lf"
+   if n.k==44&&"D" in want:
+    validatefn(&g,g.ns[cs[-1]],rhs,want)
+    want=rhs
+   if !newvar&&lhs.k==1&&want.starts("F")&&rhs.starts("F"):
+    want=joint(want,rhs)
+    rhs=want
+    s.types[s.ids[lhs.key]]=want
+    if !s.function&&!s.lambda&&lhs.key in g.globals:g.globaltypes[lhs.key]=want
+   if newvar:
+    if n.k==45&&n.key!="=":
+     if lhs.key in g.globals:globalchange(lhs)
+     bad(n,"unknown local "+lhs.key)
+    if want=="":want=rhs
+    j=local(&s,lhs,lhs.key,want,false)
+    mark(&g,cs[0],want,"local",j)
+    if n.k==45&&want=="i":
+     if g.ns[cs[-1]].op=="int":s.pending[j]=[id]
+     elif alias.len&&g.ns[cs[-1]].op=="local":
+      alias.push(id)
+      track(g,&s,alias)
+    if !s.function&&!s.lambda&&id in g.top:
+     g.globals[lhs.key]=j
+     g.globaltypes[lhs.key]=want
+   elif !assignable(g,cs[0]):assignmenterror(g,cs[0],true)
+   # A later write can settle an unobserved integer literal, including
+   # when the first update is inside a loop. An earlier read, explicit
+   # annotation or global access through a function fixes its type.
+   if pending.len:
+    slot=s.ids[lhs.key]
+    unread=slot in s.pending
+    observe(&s,slot)
+    if want=="i"&&decimal(rhs)&&!s.lambda&&n.key!="/="&&(unread||arithmetic(g,cs[-1])):
+     changedslots:[int]=[]
+     for stmt in pending:changedslots.push(g.ns[g.ns[stmt].cs[0]].id)
+     seen=false
+     if !s.function:
+      for candidate in g.ns:
+       if candidate.op=="global"&&candidate.id in changedslots:
+        seen=true
+        break
+     if !seen:
+      want="f"
+      if !unread:settle(&g,cs[-1],changedslots)
+      for stmt in pending:
+       prior=g.ns[stmt]
+       dest=g.ns[prior.cs[0]]
+       s.types[dest.id]=want
+       g.ns[prior.cs[0]].ty=want
+       if g.ns[prior.cs[1]].op=="local":g.ns[prior.cs[1]].ty=want
+       else:adapt(&g,prior.cs[1],want)
+       if !s.function&&dest.key in g.globals:g.globaltypes[dest.key]=want
+      g.ns[cs[0]].ty=want
+   if n.k==45&&n.key!="=":
+    n.key=n.key[:-1]
+    if "?" in want:
+     bind(&g,n,want,numeric(rhs)?totaltype(rhs):rhs)
+     want=deref(g,want)
+     rhs=deref(g,rhs)
+    rhs=binary(n,want,rhs)
+    if scalar(want)&&scalar(rhs)&&!wider(rhs,want):
+     typeword=typename(rhs)
+     if n.key=="/":suggest(n,quoted("/=")+" makes a float, which this "+typename(want)+" variable cannot hold","use `//=` for integer division")
+     if want=="i"&&typeword=="float":suggest(n,"this int variable cannot take a float","start it as a float, e.g. `x=0.0`, or convert the value: `int(v)`")
+     suggest(n,"this "+typename(want)+" cannot take "+(typeword[0] in "aeiou"?"an ":"a ")+typeword+" value","convert the value with "+quoted(typename(want)+"(...)")+" (checked at run time), or make the variable a wider type")
+   elif scalar(want)&&scalar(rhs)&&!wider(rhs,want):
+    suggest(g.ns[cs[-1]],chr(96)+lhs.key+chr(96)+": expected "+typename(want)+" but found "+typename(rhs),narrowhelp(want))
+   elif lhs.k==1&&want.starts("L")&&rhs!=""&&rhs!="!"&&!("?" in rhs)&&!rhs.starts("L"):
+    desc=want=="Li"?"[number]":typename(want)
+    bad(g.ns[cs[-1]],quoted(lhs.key)+": expected "+desc+" but found "+typename(rhs))
+   constrain(&g,n,rhs,want)
+   if n.k==44||n.key=="=":adapt(&g,cs[-1],want)
+   mark(&g,id,"v","store",newvar?1:0)
+  elif n.k==46:
+   rhsnode=g.ns[cs[-1]]
+   types:[str]=[]
+   if rhsnode.k==52:
+    for child in rhsnode.cs:
+     elem=expr(&g,&s,child,"")
+     types.push(elem)
+   else:
+    shape=expr(&g,&s,cs[-1],"")
+    if shape.starts("?")&&s.ret.starts("T")&&g.ns[cs[-1]].op=="call":
+     # A back-edge may be destructured before its enclosing body has
+     # returned. Bind only to a previously checked product and check
+     # the later real return against this same variable.
+     bind(&g,n,shape,s.ret)
+     shape=s.ret
+    if shape.starts("T"):types=elements(shape)
+    elif shape.starts("L"):types=[shape[1:]]*n.a
+    else:bad(n,"expected list or tuple unpacking")
+   if types.len!=n.a:bad(n,"unpacking arity mismatch")
+   for j in range(n.a):
+    dest=g.ns[cs[j]]
+    if dest.k!=1||!(dest.a in [1,66,67]):
+     typ=expr(&g,&s,cs[j],"")
+     if !assignable(g,cs[j]):assignmenterror(g,cs[j],false)
+     constrain(&g,dest,types[j],typ)
+     if types[j]!=typ:bad(dest,"unpacking requires an exact place type")
+     continue
+    slot=local(&s,dest,dest.key,types[j],false)
+    mark(&g,cs[j],types[j],"local",slot)
+    if !s.function&&!s.lambda&&id in g.top:
+     g.globals[dest.key]=slot
+     g.globaltypes[dest.key]=types[j]
+   mark(&g,id,"v",rhsnode.k==52?"tupleunpack":"unpack",0)
+  elif n.k==42:
+   if !infn&&(n.a==3||n.a==4):bad(n,"return outside a function")
+   if n.a==1||n.a==2:
+    if !loop:bad(n,"`break`/`continue` outside a loop")
+    mark(&g,id,"v",n.a==1?"break":"continue",0)
+   elif n.a==3:
+    if s.ret!=""&&s.ret!="v":bad(n,"return a value")
+    mark(&g,id,"v","return",0)
+   else:
+    val=g.ns[cs[0]]
+    if val.k==51:
+     ty=subjecttype(&g,&s,cs[0])
+     exhaustive=false
+     covered:{int:bool}={}
+     previous=s.ids
+     for j in range(val.a):
+      pid=val.cs[2*j+1]
+      if exhaustive:bad(n,"wildcard must be last")
+      exhaustive=literalarm(&g,&s,pid,ty,&covered)
+      arm=g.ns[val.cs[2*j+2]]
+      block(&g,&s,arm.cs,last&&s.ret!="v",infn,loop)
+      s.ids=previous
+     if !exhaustive:uncovered(g,val,ty,covered)
+     mark(&g,id,"v","match",0)
+    elif val.k==50:
+     for j in range(val.cs.len):
+      branch=val.cs[j]
+      if g.ns[branch].k==47:block(&g,&s,g.ns[branch].cs,last&&val.a<0&&s.ret!="v",infn,loop)
+      else:condition(&g,&s,branch)
+     mark(&g,id,"v","if",0)
+    else:
+     returning=n.a==4||last&&s.ret!="v"
+     ty=expr(&g,&s,cs[0],returning?s.ret:"")
+     if returning:
+      if s.ret.starts("F")&&ty.starts("F"):
+       s.ret=joint(s.ret,ty)
+       if s.owner>=0:g.ns[s.owner].ty=s.ret
+      elif s.ret!="":
+       want=s.ret.starts("E")&&!ty.starts("E")?oktype(s.ret):s.ret
+       if want=="T"&&ty!="T"&&ty!="!"&&s.owner>=0:
+        title=quoted(g.ns[s.owner].key)
+        suggest(val,"the value of "+title+": expected nothing but found "+typename(ty),title+" returns no value: end it with "+quoted("()"))
+       if g.inspect&&s.owner>=0&&ty!=want&&ty!="!"&&!("?" in ty)&&!("?" in want)&&!wider(ty,want):
+        fn=g.ns[s.owner]
+        title=fn.unit==g.root?fn.key:fn.unit.replace("/",".")+"."+fn.key
+        bad(val,quoted(title)+" returns "+typename(ty)+" here, but its declared return type is "+typename(want))
+       constrain(&g,n,ty,want)
+       adapt(&g,cs[0],want)
+      if s.ret==""&&ty!="!"&&ty!="v"&&!ty.starts("?"):
+       # A branch's implicit final value constrains the enclosing
+       # result, including later recursive calls in other arms.
+       s.ret=ty
+       if s.owner>=0&&!s.lambda&&s.error==""&&g.ns[s.owner].ty=="":
+        # In a recursive result-valued body, the first returned
+        # conversion may fail before a later branch uses propagation.
+        src=g.ns[cs[0]]
+        if src.op.starts("@")&&digitcode(src.op[1:])!=""&&haspropagation(g,g.ns[s.owner].cs[-1]):
+         s.ret=resulttype("s",ty)
+         mark(&g,cs[0],s.ret,"@number_e",src.id)
+        g.ns[s.owner].ty=s.ret
+      result=ty
+     if !returning&&"E" in ty:
+      if !ty.starts("E"):suggest(val,"this "+typename(ty)+" holds results that can be errors, and it is not used","handle each one where it is made, with `f(x)?` or `f(x)??y`, or keep the value and check it")
+      suggest(val,"this "+typename(ty)+" can be an error, and it is not used","pass the error up with `x?`, give a fallback with `x??y`, or `match` it")
+     mark(&g,id,ty,returning&&ty!="v"?"return":"discard",0)
+  elif n.k==48||n.k==49:
+   s.condition=n.k==48
+   seq=s.condition?condition(&g,&s,cs[0]):expr(&g,&s,cs[0],"")
+   s.condition=false
+   idx=-1
+   if n.k==49:
+    if !seq.starts("L")&&!seq.starts("M")&&!seq.starts("J")&&seq!="s":bad(n,"expected a collection iterator")
+    elem=seq=="s"?"s":seq.starts("M")?mapkey(seq):seq[1:]
+    if n.a==1:idx=local(&s,n,n.key,elem,false)
+    else:
+     if !elem.starts("T"):bad(n,"expected a tuple to destructure")
+     fields=elements(elem)
+     names=n.key.split(",")
+     slots:[str]=[]
+     if names.len!=fields.len:bad(n,"loop binding arity mismatch")
+     for j in range(names.len):
+      target=local(&s,n,names[j],fields[j],false)
+      slots.push(str(target))
+     g.ns[id].key=slots.join(",")
+   body=g.ns[cs[1]]
+   block(&g,&s,body.cs,false,infn,true)
+   mark(&g,id,"v",n.k==49?"for":"while",idx)
+  else:bad(n,"unrecognized statement "+str(n.k))
+ s.loop=enclosing
+ result
+
+
+# Only accepting a checked body that terminates on every path avoids a
+# silent unit-to-value conversion in the generated baseline. A loop can
+# execute zero times, and `break` or `continue` is not a function exit.
+terminated(g:G,xs:[int]):bool=
+ for id in xs:
+  n=g.ns[id]
+  if n.op=="return"||n.ty=="!":return true
+  if n.op=="if":
+   cond=g.ns[n.cs[0]]
+   allarms=cond.a<0
+   for i in range(abs(cond.a)):
+    if !terminated(g,g.ns[cond.cs[2*i+1]].cs):allarms=false
+   if allarms&&terminated(g,g.ns[cond.cs[-1]].cs):return true
+  if n.op=="match":
+   val=g.ns[n.cs[0]]
+   allarms=true
+   for i in range(val.a):
+    if !terminated(g,g.ns[val.cs[2*i+2]].cs):allarms=false
+   if allarms:return true
+ false
+
+# Share the language's used-after-mutation rule with the optimizing
+# compiler. Traverse the checked body rather than the source token stream:
+# indexes are reads, but the root of a mutating expression is a write.
+accesses(g:G,id:int,write:bool,&out:[int])=
+ n=g.ns[id]
+ if n.op=="bind":
+  out.push(-n.id-1)
+  return
+ if n.op=="local":
+  out.push(write?-n.id-1:n.id)
+  return
+ path=n.op in ["field","lookup","index"]
+ changes=n.op in ["store","@push","@pop","@heappush","@heappop","@insert","@add","@remove"]||n.k==13
+ for i in range(n.cs.len):
+  target=i==0&&(changes||write&&path)
+  if n.k==46&&i<n.a:target=true
+  accesses(g,n.cs[i],target,&out)
+
+# Check the entire call graph reachable from each marked entry. Buffer
+# identity matters: only the direct scalar indexes and len of the entry's
+# own in-place parameters are legal. Nothing here trusts a routine name.
+hotnumber(ty:str):bool=scalar(ty)||ty=="b"
+hoterr(node:N,why:str):int=suggest(node,"no_alloc cannot verify "+why,"prepare buffers outside the call; use scalar helpers and index unique & buffers in the marked function")
+hotnode(g:G,id:int,buffers:{int:bool},&queue:[int])=
+ n=g.ns[id]
+ children=n.cs
+ start=0
+ if n.k==47||n.k==50||n.op in ["store","if","while","return","discard","break","continue"]:start=0
+ elif n.op=="for":
+  seq=g.ns[children[0]]
+  if seq.op!="@range"||n.a!=1:hoterr(n,"non-range iteration")
+  for arg in seq.cs[seq.id:]:hotnode(g,arg,buffers,&queue)
+  start=1
+ elif n.op=="index"||n.op=="@len":
+  off=n.op=="index"?0:n.id
+  root=g.ns[children[off]]
+  if root.op!="local"||!(root.id in buffers):hoterr(n,"a non-buffer access")
+  start=off+1
+ elif n.k==13:
+  localarg=g.ns[children[0]]
+  if localarg.op!="local"||!hotnumber(localarg.ty):hoterr(n,"a buffer or element passed in place to a helper")
+ elif n.op=="call":
+  if g.ns[n.id].op in ["usercall","hostcall"]:hoterr(n,"an external call")
+  queue.push(n.id)
+  start=1
+ elif n.op in ["@abs","@sqrt","@floor","@ceil","@round","@sin","@cos","@tan","@atan2","@exp","@log","@min","@max","@int","@float","@f32","@u8","@u16","@u32","@u64","@i8","@i16","@i32"]:start=n.id
+ elif n.op in ["local","int","wide","minimum","decimal","promote","bool","pi","binary","neg","not","select"]:
+  if !hotnumber(n.ty):hoterr(n,"a non-scalar operation")
+ elif n.op in ["@push","@pop","@remove","@add","@insert","@heappush","@heappop"]:hoterr(n,"a resizing or mutating builtin")
+ elif n.op.starts("@"):hoterr(n,"this builtin or I/O")
+ else:hoterr(n,"this operation or I/O")
+ for i in range(start,children.len):hotnode(g,children[i],buffers,&queue)
+
+hotcheck(g:G)=
+ todo:[int]=[]
+ for id in g.order:
+  f=g.ns[id]
+  if f.k==31&&f.a%4>=2:todo.push(id)
+ seen:{int:bool}={}
+ while todo.len!=0:
+  id=todo.pop()
+  if id in seen:continue
+  seen[id]=true
+  f=g.ns[id]
+  s=g.checked[id]
+  if !hotnumber(s.ret)&&s.ret!="v":hoterr(f,"a non-scalar return")
+  buffers:{int:bool}={}
+  for j in range(s.types.len):
+   t=s.types[j]
+   if hotnumber(t):continue
+   if j<f.a//4&&s.refs[j]&&t.starts("L")&&hotnumber(t[1:]):buffers[j]=true
+   else:hoterr(f,"a non-scalar local or parameter")
+  hotnode(g,f.cs[-1],buffers,&todo)
+
+checkwrites(g:G,fn:N,s:Scope)=
+ body=g.ns[fn.cs[-1]]
+ count=fn.a//4
+ last=-1
+ dest=fn
+ if body.cs.len>0:
+  final=g.ns[body.cs[-1]]
+  if final.op=="store":
+   dest=g.ns[final.cs[0]]
+   while dest.op in ["field","lookup","index"]:dest=g.ns[dest.cs[0]]
+   if dest.op=="local":last=dest.id
+ if fn.a%2==1&&s.ret.starts("E")&&oktype(s.ret)=="T":return
+ if last<0&&(s.ret!="v"||count==0):return
+ q=[0,s.ret=="v"?1:0,fn.a%2,last,count,s.types.len]
+ for i in range(count):
+  q.push(i)
+  q.push(s.refs[i]?1:0)
+ if s.ret=="v":accesses(g,fn.cs[-1],false,&q)
+ result=procedures.writes(q)
+ f=chr(96)+fn.key+chr(96)
+ if result[0]==-1:
+  p=g.ns[fn.cs[result[1]]]
+  name=chr(96)+p.key+chr(96)
+  suggest(p,f+" changes "+name+" but never reads it: "+name+" is its own copy, so the change is lost when "+f+" returns","to change the caller's value, declare "+quoted(fn.key+"(&"+p.key+",..)")+" and call "+quoted(fn.key+"(&x,..)")+" or "+quoted("x."+fn.key+"(..)")+"; or return the new value")
+ if result[0]==-2:
+  p=g.ns[fn.cs[result[1]]]
+  name=chr(96)+p.key+chr(96)
+  suggest(g.ns[body.cs[-1]],f+" ends by changing "+name+", its own copy, so the change is lost when it returns","to change the caller's value, declare "+quoted(fn.key+"(&"+p.key+",..)")+"; or end with the new value itself to return it")
+ if result[0]==-3:
+  location=g.ns[body.cs[-1]]
+  name=chr(96)+dest.key+chr(96)
+  if fn.a%2==1&&s.ret!="v":
+   suggest(named(fn),f+" returns nothing here but "+typename(s.ret)+" elsewhere","a function's value is its last expression: end with the value itself to return it ("+quoted(fn.key+"(x)=x*x")+", not "+quoted(fn.key+"(x)=y=x*x")+")")
+  help="a function's value is its last expression: end with the value itself to return it ("+quoted(fn.key+"(x)=x*x")+", not "+quoted(fn.key+"(x)=y=x*x")+")"
+  if s.error!="":help="drop "+quoted(dest.key+"=")+" to return the value (an error still returns first); or, if "+f+" only checks, declare that it returns no value: "+quoted(fn.key+"(..):()!"+typename(s.error)+"=")
+  suggest(location,f+" ends by setting "+name+", which nothing reads afterwards",help)
+
+globalchange(n:N):int=suggest(n,"cannot change the top-level variable "+chr(96)+n.key+chr(96)+" inside a function","pass it in and return the new value: "+quoted(n.key+"=f("+n.key+")"))
+
+# Follow resolved calls, not the spelling of a name. Recursive cycles
+# need only one visit per global and loan. The check runs on the final
+# graph, once all forward-called helpers have also been checked.
+readsroot(g:G,id:int,slot:int,owner:int,&seen:{int:bool}):str=
+ n=g.ns[id]
+ if n.op=="global"&&n.id==slot:return g.ns[owner].key
+ if n.op=="invoke":
+  for branch in n.key.split("/"):
+   target=int(branch.split(":")[2])
+   if !(target in seen):
+    seen[target]=true
+    call=readsroot(g,g.ns[target].cs[-1],slot,target,&seen)
+    if call!="":return call.starts("@")?call:"@"+call
+ if n.op=="call"&&!(n.id in seen):
+  seen[n.id]=true
+  call=readsroot(g,g.ns[n.id].cs[-1],slot,n.id,&seen)
+  if call!="":return call
+ for c in n.cs:
+  result=readsroot(g,c,slot,owner,&seen)
+  if result!="":return result
+ ""
+
+guardloans(g:G)=
+ for id in g.loans:
+  n=g.ns[id]
+  for c in n.cs:
+   arg=g.ns[c]
+   if arg.k!=13:continue
+   base=g.ns[arg.cs[0]]
+   while base.k in [8,10]:base=g.ns[base.cs[0]]
+   if !(base.key in g.globals):continue
+   seen:{int:bool}={}
+   slot=g.globals[base.key]
+   target=readsroot(g,g.ns[n.id].cs[-1],slot,n.id,&seen)
+   if target!="":
+    title=quoted(g.ns[n.id].key)
+    variable=quoted(base.key)
+    indirect=target.starts("@")
+    label=quoted(indirect?target[1:]:target)
+    how=indirect?" through a function value":""
+    detail=title+" can run "+label+how+", and "+label+" reads the top-level variable "+variable
+    suffix=", so "+quoted("&"+base.key)+" would let it see "+variable+" half-changed"
+    help="pass "+variable+" as an argument to the functions that read it, or return the new value: "+quoted(base.key+"=f("+base.key+")")
+    suggest(arg,detail+suffix,help)
+
+haspropagation(g:G,id:int):bool=
+ n=g.ns[id]
+ if n.k==12:return true
+ if n.k==5:return false
+ for child in n.cs:
+  if haspropagation(g,child):return true
+ false
+
+check(&g:G,id:int):Scope=
+ if id in g.checked:return g.checked[id]
+ fn=g.ns[id]
+ if id in g.visiting&&g.visiting[id]:bad(fn,"annotate the recursive result of "+fn.key)
+ g.visiting[id]=true
+ s=Scope({},[],[],fn.ty,true,false,false,"",false,id,{})
+ for i in range(fn.a//4):
+  field=g.ns[fn.cs[i]]
+  local(&s,field,field.key,field.ty,field.a>=2)
+ if fn.op in ["usercall","hostcall"]:
+  g.visiting[id]=false
+  g.checked[id]=s
+  return s
+ body=g.ns[fn.cs[-1]]
+ ret=block(&g,&s,body.cs,true,true,false)
+ if s.ret=="":s.ret=ret
+ if s.error!=""&&!s.ret.starts("E"):
+  s.ret=resulttype(s.error,s.ret=="v"?"T":s.ret)
+  g.ns[id].ty=s.ret
+ s.ret=deref(g,s.ret)
+ if fn.ty=="":
+  pending=g.ns[id].ty
+  if pending.starts("?"):
+   # A mutually recursive group can consist solely of procedures.
+   # A back-edge in a discarded statement is not a value constraint.
+   # Resolve only this function's own unconstrained result here; ordinary
+   # value inference still cannot unify a data slot with void.
+   if s.ret=="v"&&pending=="?"+str(id)&&!(id in g.solved):g.solved[id]="v"
+   else:bind(&g,fn,pending,s.ret)
+   s.ret=deref(g,s.ret)
+  g.ns[id].ty=s.ret
+ checkwrites(g,fn,s)
+ if s.ret!="v"&&s.ret!="T"&&!(s.ret.starts("E")&&oktype(s.ret)=="T")&&!terminated(g,body.cs):
+  if s.ret.starts("E"):suggest(named(fn),quoted(fn.key)+" ends without a value, but it returns "+typename(s.ret),"end it with its success value, or leave the success type out")
+  if fn.a%2==1&&scalar(s.ret)&&body.cs.len>0:
+   last=g.ns[body.cs[-1]]
+   if last.k==42&&last.cs.len>0&&g.ns[last.cs[0]].k in [50,51]:bad(named(fn),quoted(fn.key)+" returns nothing here but "+typename(s.ret)+" elsewhere")
+  bad(fn,"not all paths return a value")
+ g.visiting[id]=false
+ g.checked[id]=s
+ s
+
+# C generation takes only the checked graph. Each nested statement-expression
+# owns its inputs and transfers its one output. C argument evaluation order
+# cannot change Thorn effects. All conditionals keep short-circuit semantics.
+quote(raw:str):str=
+ text=raw[1:-1]
+ out=chr(34)
+ i=0
+ while i<text.len:
+  c=text[i]
+  i+=1
+  if c==chr(92):
+   if i==text.len:panic("incomplete escape")
+   c=text[i]
+   i+=1
+   if c=="n":c=chr(10)
+   elif c=="t":c=chr(9)
+   elif c=="r":c=chr(13)
+   elif c=="0":c=chr(0)
+   elif c=="u"&&i<text.len&&text[i]==chr(123):
+    begin=i+1
+    while i<text.len&&text[i]!=chr(125):i+=1
+    if i>=text.len||i==begin||i-begin>6:panic("invalid Unicode escape")
+    c=chr(int(text[begin:i],16))
+    i+=1
+   elif c=="x":
+    if i+2>text.len:panic("incomplete hexadecimal escape")
+    c=chr(int(text[i:i+2],16))
+    i+=2
+   elif c!=chr(34)&&c!=chr(92):panic("unsupported escape")
+  elif c==chr(123)||c==chr(125):
+   if i<text.len&&text[i]==c:i+=1
+  b=ord(c)
+  if b<32||b==34||b==63||b==92:out+=chr(92)+str(b//64)+str(b//8%8)+str(b%8)
+  else:out+=c
+ out+chr(34)
+
+variable(s:Scope,i:int):str=s.refs[i]?"p"+str(i):"&x"+str(i)
+temp(i:int):str="e"+str(i)
+# A checked int/bool/u8 has no references or release obligations.
+# Keep it in an ordinary C value. Borrowing of all other temporaries
+# is deliberately conservative, including across mutating arguments.
+plain(ty:str):bool=numeric(ty)||ty=="b"
+declarevar(ty:str):str=plain(ty)?"B ":"B_LOCAL "
+capture(ty:str,name:str):str=plain(ty)?"("+name+")":"b_copy("+name+")"
+literal(s:str):str="b_s(str_new("+s+",sizeof("+s+")-1))"
+# Format by checked type, not by the runtime contents: even an empty
+# map has to display differently from an empty list or string. Nested
+# text uses the ordinary representation helper, not raw interpolation.
+piece(x:str):str="sb_adds(&text,"+chr(34)+x+chr(34)+");"
+display(g:G,ty:str,v:str,depth:int):str=
+ if depth>64:panic("recursive display is not part of the bootstrap subset")
+ if ty.starts("F"):return piece("<function>")
+ if ty=="s":return "repr_str(&text,"+v+".s);"
+ if scalar(ty):return "repr_"+numname(ty)+"(&text,"+nraw(ty,v)+");"
+ if ty=="b":return "repr_bool(&text,"+v+".n);"
+ if ty.starts("E"):
+  payload=v+".box->items[0]"
+  yes=piece("Ok(")+display(g,oktype(ty),payload,depth+1)
+  no=piece("Err(")+display(g,errtype(ty),payload,depth+1)
+  return "if("+v+".n){{"+no+"}}else{{"+yes+"}}"+piece(")")
+ if ty.starts("T"):
+  fields=elements(ty)
+  text=piece("(")
+  for j in range(fields.len):
+   if j>0:text+=piece(", ")
+   text+=display(g,fields[j],v+".box->items["+str(j)+"]",depth+1)
+  return text+piece(fields.len==1?",)":")")
+ if ty.starts("R"):return "describe"+ty[1:]+"(&text,"+v+");"
+ if ty.starts("J"):
+  i="at"+str(depth)
+  nested=display(g,ty[1:],v+".box->items["+i+"]",depth+1)
+  text="if(!b_len("+v+"))"+piece("set()")+"else{{"+piece(chr(123))
+  text+="for(int64_t "+i+"=0;"+i+"<b_len("+v+");"+i+"+=2){{if("+i+")"+piece(", ")
+  return text+nested+"}}"+piece(chr(125))+"}}"
+ if !(ty.starts("L")||ty.starts("M")):panic("cannot display "+ty)
+ ismap=ty.starts("M")
+ i="at"+str(depth)
+ out=piece(ismap?chr(123):"[")
+ out+="for(int64_t "+i+"=0;"+i+"<b_len("+v+");"+i+"+="+(ismap?"2":"1")+"){{if("+i+")"+piece(", ")
+ path=v+".box->items["+i
+ if ismap:
+  out+=display(g,mapkey(ty),path+"]",depth+1)+piece(": ")
+  out+=display(g,mapitem(ty),path+"+1]",depth+1)
+ else:out+=display(g,ty[1:],path+"]",depth+1)
+ out+"}}"+piece(ismap?chr(125):"]")
+
+astext(g:G,ty:str,v:str):str=
+ if ty=="s":return "b_copy("+v+")"
+ if scalar(ty):return "b_s(to_str_"+numname(ty)+"("+nraw(ty,v)+"))"
+ if ty=="b":return "b_s(to_str_bool("+v+".n))"
+ if ty=="i"||ty=="u":return "b_s(to_str_int("+v+".n))"
+ "({{Str text=NULL;"+display(g,ty,v,0)+"b_s(text);}})"
+test(ty:str,v:str):str=
+ if decimal(ty):return v+".f!=0"
+ if ty=="s":return "str_bytes("+v+".s)!=0"
+ if ty.starts("L")||ty.starts("M")||ty.starts("J"):return "b_len("+v+")!=0"
+ v+".n!=0"
+
+nraw(ty:str,name:str):str=
+ if ty=="U":return "((uint64_t)"+name+".n)"
+ if ty=="r":return "((float)"+name+".f)"
+ if ty=="f":return name+".f"
+ if ty=="s":return name+".s"
+ name+".n"
+ctype(ty:str):str=
+ if ty=="i":return "int64_t"
+ if ty=="f":return "double"
+ if ty=="r":return "float"
+ numbers.integerc(numname(ty))
+wrap(ty:str,x:str):str=
+ if ty=="r":return "b_f((float)("+x+"))"
+ if ty=="f":return "b_f("+x+")"
+ if ty=="U":return "b_unsigned("+x+")"
+ "b_i("+x+")"
+convert(ty:str,target:str,p:[str],line:str,attempted:bool):str=
+ base=p.len==1?"10":p[1]+".n"
+ err=attempted?"&reason":"NULL"
+ x=nraw(ty,p[0])
+ safe=ty!="s"&&wider(ty,target)
+ expr=values.convert([typename(ty),numname(target),ctype(target),x,base,line,err,safe?"1":"0"])
+ a=wrap(target,expr)
+ if !attempted:return a
+ "({{Str reason=NULL;B converted="+a+";b_converted(converted,reason);}})"
+fixed(k:str,ty:str,other:str,a:str,b:str,line:str):str=
+ ops=["","+","-","*","/","//","%","**","==","!=","<",">","<=",">=","&","|","^","<<",">>","<<%","+%","-%","*%"]
+ op=ops.find(k)
+ if op<1:panic("unsupported fixed-width operation")
+ shift=op>=17&&op<=19
+ r=shift?ty:common(ty,other)
+ if k=="/"&&numeric(r):r="f"
+ x="(("+ctype(r)+")"+nraw(ty,a)+")"
+ y=nraw(other,b)
+ if shift&&other=="U":y="rt_shift_count_u64("+y+","+str(width(r))+","+(op==19?"true":"false")+","+line+")"
+ if !shift:y="(("+ctype(r)+")"+y+")"
+ out=numbers.arithmetic(op,numname(r),x,y,int(line))
+ wrap(op>=8&&op<=13?"b":r,out)
+
+real(ty:str,v:str):str=ty=="f"?v+".f":"((double)"+v+".n)"
+operator(k:str,ty:str,other:str,a:str,b:str,line:str):str=
+ if scalar(ty)&&scalar(other)&&(!(ty in ["f","i"])||!(other in ["f","i"])||k in ["+%","-%","*%","<<%"]):return fixed(k,ty,other,a,b,line)
+ if (ty=="f"||other=="f"||k=="/")&&!(k in ["in","!in"]):
+  x=real(ty,a)
+  y=real(other,b)
+  if k in ["<","<=",">",">=","==","!="]:return "b_i("+x+k+y+")"
+  if k in ["+","-","*"]:return "b_f("+x+k+y+")"
+  if k=="**":return "b_f(pow("+x+","+y+"))"
+  func=k=="/"?"rt_fdiv":k=="//"?"rt_ffloordiv":"rt_fmod"
+  return "b_f("+func+"("+x+","+y+","+line+"))"
+ if (k=="=="||k=="!=")&&plain(ty)&&plain(other):return "b_i("+a+".n"+k+b+".n)"
+ if k=="=="||k=="!=":return "b_i("+(k=="!="?"!":"")+"b_eq("+a+","+b+"))"
+ if k=="in"||k=="!in":
+  found=other=="s"?"str_contains("+b+".s,"+a+".s)":"b_find("+b+","+a+","+(other.starts("M")||other.starts("J")?"2":"1")+")>=0"
+  return "b_i("+(k=="!in"?"!":"")+"("+found+"))"
+ if k in ["<","<=",">",">="]:
+  if ty.starts("L")||ty.starts("T"):return "b_i(b_compare("+a+","+b+")"+k+"0)"
+  if ty=="s":return "b_i(cmp_str("+a+".s,"+b+".s)"+k+"0)"
+  return "b_i("+a+".n"+k+b+".n)"
+ if k=="*"&&numeric(ty):
+  if other.starts("L"):return "b_repeat("+b+","+a+".n)"
+  if other=="s":return "b_s(str_repeat("+b+".s,"+a+".n,"+line+"))"
+ if ty.starts("L"):
+  if k=="+":return "b_cat("+a+","+b+")"
+  return "b_repeat("+a+","+b+".n)"
+ if ty=="s"&&k=="*":return "b_s(str_repeat("+a+".s,"+b+".n,"+line+"))"
+ if ty=="s":return "b_s(str_concat("+a+".s,"+b+".s))"
+ if k in ["&","|","^"]:return "b_i("+a+".n"+k+b+".n)"
+ ops={"**":"pow","+":"add","-":"sub","*":"mul","//":"floordiv","%":"mod","<<":"shl",">>":"shr"}
+ suffix=ty=="u"&&(other=="u"||k=="<<"||k==">>")?"_u8":""
+ "b_i(rt_"+ops[k]+suffix+"("+a+".n,"+b+".n,"+line+"))"
+
+intrinsic(name:str,ty:str,params:[str],line:str):str=
+ c=params.len
+ a=params[0]
+ b=c>1?params[1]:""
+ if name=="@ok"||name=="@err":return "b_result(b_copy("+a+"),"+(name=="@err"?"true":"false")+")"
+ if ty=="r"&&name in ["@sin","@cos","@tan","@exp","@sqrt","@log","@abs"]:
+  lib=name=="@abs"?"fabs":name[1:]
+  return "b_f("+lib+"f((float)"+a+".f))"
+ if name=="@atan2":return "b_f("+(ty=="r"?"atan2f":"atan2")+"("+a+".f,"+b+".f))"
+ if name=="@sum"&&ty=="LU":return "({{uint64_t total=0;for(int64_t k=0;k<b_len("+a+");++k)total=rt_add_u64(total,(uint64_t)"+a+".box->items[k].n,"+line+");b_unsigned(total);}})"
+ if name=="@sum"&&ty=="Lr":return "({{float total=0;for(int64_t k=0;k<b_len("+a+");++k)total+=(float)"+a+".box->items[k].f;b_f(total);}})"
+ if name=="@abs"&&numeric(ty)&&ty!="i":
+  if unsigned(ty):return a
+  return "b_i(rt_abs_"+numname(ty)+"("+a+".n,"+line+"))"
+ if name in ["@max","@min"]&&c==2:return "b_copy(b_compare("+a+","+b+")"+(name=="@max"?"<":">")+"0?"+b+":"+a+")"
+ if name=="@float_e":return "b_try_float("+a+","+line+")"
+ if name=="@f2i_e":return "b_try_f2i("+a+","+line+")"
+ if name=="@exit":return "({{rt_exit("+a+".n);(B){{0}};}})"
+ if name=="@float":
+  if ty=="s":return "b_f(rt_parse_float("+a+".s,"+line+"))"
+  return "b_f("+real(ty,a)+")"
+ if name=="@int"&&ty=="f":return "b_i(rt_f2i(trunc("+a+".f),"+line+"))"
+ if name in ["@floor","@ceil","@round"]:
+  func=name=="@round"?"nearbyint":name[1:]
+  return "b_i(rt_f2i("+func+"("+a+".f),"+line+"))"
+ if ty=="f"&&name in ["@sin","@cos","@tan","@exp","@sqrt","@log","@abs"]:
+  lib=name=="@abs"?"fabs":name[1:]
+  return "b_f("+lib+"("+a+".f))"
+ if ty=="f"&&(name=="@min"||name=="@max"):
+  return "b_f("+b+".f"+(name=="@min"?"<":">")+a+".f?"+b+".f:"+a+".f)"
+ if name=="@sum"&&ty=="Lf":return "b_fsum("+a+")"
+ if name=="@int_e":return "b_try_int("+a+","+(c==2?b+".n":"10")+","+line+")"
+ if name=="@read_e":return "b_try_read("+a+","+line+")"
+ if name=="@write_e":return "b_try_write("+a+","+b+","+line+")"
+ if name=="@write":return "(rt_write_file("+a+".s,"+b+".s,"+line+"),(B){{0}})"
+ if name=="@char_e":return "b_try_char("+a+","+b+","+line+")"
+ if name=="@index_e":return "b_try_index("+a+","+b+","+line+")"
+ if name=="@map_e":return "b_try_map("+a+","+b+","+(ty[1]=="s"?"1":ty[1]=="b"?"2":"0")+")"
+ if name=="@panic":return "b_panic("+a+","+line+")"
+ if name=="@chars":return "b_split(str_chars("+a+".s))"
+ if name=="@count"&&ty.starts("L"):return "({{int64_t count=0;for(int64_t k=0;k<b_len("+a+");++k)if(b_eq("+a+".box->items[k],"+b+"))++count;b_i(count);}})"
+ if name=="@find"&&ty.starts("L"):return "b_i(b_find("+a+","+b+",1))"
+ if name=="@set":return "b_set("+a+")"
+ if name=="@add":return "b_change_set("+a+","+b+",true,"+line+")"
+ if name=="@remove":return "b_change_set("+a+","+b+",false,"+line+")"
+ if name=="@transpose":return "b_transpose("+a+")"
+ if name in ["@isupper","@islower"]:return "b_i(str_cased("+a+".s,"+(name=="@isupper"?"true":"false")+"))"
+ if name=="@find":return "b_i(str_find("+a+".s,"+b+".s))"
+ if name=="@count":return "b_i(str_count("+a+".s,"+b+".s))"
+ if name=="@lines":return "b_split(str_lines("+a+".s))"
+ if name=="@trim":return "b_s(str_trim("+a+".s))"
+ if name=="@upper"||name=="@lower":return "b_s(str_case("+a+".s,"+(name=="@upper"?"true":"false")+"))"
+ if name in ["@isdigit","@isalnum","@isalpha","@isspace"]:return "b_i(str_"+name[1:]+"("+a+".s))"
+ if name=="@words":return "b_split(str_words("+a+".s))"
+ if name=="@replace":return "b_s(str_replace("+a+".s,"+b+".s,"+params[2]+".s))"
+ if name=="@read":return "b_s(rt_read_file("+a+".s,"+line+"))"
+ if name=="@int"&&c==2:return "b_i(rt_parse_int_base("+a+".s,"+b+".n,"+line+"))"
+ if name=="@int":return ty=="s"?"b_i(rt_parse_int("+a+".s,"+line+"))":"b_i("+a+".n)"
+ if name=="@u8":return "b_u("+a+".n,"+line+")"
+ if name=="@ord":return "b_i(rt_ord_point(str_ptr("+a+".s),str_bytes("+a+".s),"+line+"))"
+ if name=="@chr":return "b_s(rt_chr("+a+".n,"+line+"))"
+ if ty.starts("L")&&(name=="@min"||name=="@max"):return "b_best("+a+","+a+","+(name=="@max"?"true":"false")+","+line+")"
+ if name=="@min"||name=="@max":return "b_i("+a+".n"+(name=="@min"?"<":">")+b+".n?"+a+".n:"+b+".n)"
+ if name=="@abs":return "b_i(rt_abs("+a+".n,"+line+"))"
+ if name=="@freq"&&ty=="s":return "({{B_LOCAL chars=b_split(str_chars("+a+".s));b_histogram(chars,false,"+line+");}})"
+ if name in ["@freq","@uniq"]:return "b_histogram("+a+","+(name=="@uniq"?"true":"false")+","+line+")"
+ if name=="@sort":return "b_sort("+a+")"
+ if name=="@enumerate":return "b_pairs("+a+",(B){{0}},0)"
+ if name=="@items":return "b_pairs("+a+",(B){{0}},1)"
+ if name=="@zip":return "b_pairs("+a+","+b+",2)"
+ if name=="@get":return "b_default("+a+","+b+","+params[2]+","+line+")"
+ if name=="@keys"||name=="@values":return "b_column("+a+","+(name=="@keys"?"0":"1")+")"
+ if name=="@len":
+  if ty=="s":return "b_i(rt_str_len("+a+".s))"
+  return "b_i(b_len("+a+")"+(ty.starts("M")||ty.starts("J")?"/2":"")+")"
+ if name=="@range":
+  if c==1:return "b_range(0,"+a+".n,1)"
+  return "b_range("+a+".n,"+b+".n,"+(c==2?"1":params[2]+".n")+")"
+ if name=="@push":return "b_push("+a+","+b+")"
+ if name=="@sum":return "b_sum("+a+","+line+")"
+ if name=="@heappush":return "b_enqueue("+a+","+b+")"
+ if name=="@heappop":return "b_dequeue("+a+","+line+")"
+ if name=="@insert":return "b_splice("+a+","+b+".n,"+params[2]+")"
+ if name=="@pop"&&c==2:return "b_take("+a+","+b+","+(ty.starts("M")?"true":"false")+","+line+")"
+ if name=="@pop":return "b_pop("+a+","+line+")"
+ if name=="@rev":return ty=="s"?"b_s(str_rev("+a+".s))":"b_reverse("+a+")"
+ if name=="@split":return c==1?"b_split(str_split_ws("+a+".s))":"b_split(str_split_sep("+a+".s,"+b+".s,"+line+"))"
+ if name=="@flat":return "({{B data={{0}};for(int64_t j=0;j<b_len("+a+");++j){{B line="+a+".box->items[j];for(int64_t k=0;k<b_len(line);++k)b_push(&data,line.box->items[k]);}}data;}})"
+ if name=="@join":return "b_join("+a+","+(c==1?"NULL":b+".s")+")"
+ if name=="@starts"||name=="@ends":return "b_i(str_"+name[1:]+"("+a+".s,"+b+".s))"
+ panic("unhandled intrinsic "+name)
+ ""
+
+# A borrowed read of an aggregate local is safe if evaluating subsequent
+# arguments cannot change that local before the callee snapshots it.
+# An unknown effect conservatively takes the ordinary owned path.
+writes(g:G,id:int):bool=
+ n=g.ns[id]
+ if n.k==13||n.op in ["@push","@pop","@insert","@heappush","@heappop","@add","@remove"]:return true
+ for j in n.cs:
+  if writes(g,j):return true
+ false
+
+# Build a writable path; evaluate indexes left to right before the write.
+address(g:G,s:Scope,id:int,&prefix:str):str=
+ n=g.ns[id]
+ if n.op=="local":return variable(s,n.id)
+ p=address(g,s,n.cs[0],&prefix)
+ if n.op=="field":return "b_at("+p+","+str(n.id)+","+str(n.line)+")"
+ i=n.cs[1]
+ x=value(g,s,i)
+ prefix+=declarevar(g.ns[i].ty)+temp(i)+"="+x+";"
+ if n.op=="lookup":return "b_insert("+p+","+temp(i)+")"
+ "b_at("+p+","+temp(i)+".n,"+str(n.line)+")"
+
+peek(g:G,s:Scope,id:int):str=
+ n=g.ns[id]
+ if n.op=="local":return "(*"+variable(s,n.id)+")"
+ p=peek(g,s,n.cs[0])
+ if n.op=="field":return "b_peek("+p+","+str(n.id)+","+str(n.line)+")"
+ offset=temp(n.cs[1])
+ if n.op=="lookup":return "b_peek_map("+p+","+offset+")"
+ "b_peek("+p+","+offset+".n,"+str(n.line)+")"
+
+# The recovered expression is evaluated once. The fallback, including
+# any control-flow transfer, executes only in the error arm. GCC cleanup
+# owns the tagged value until control leaves this expression.
+catchvalue(g:G,s:Scope,n:N):str=
+ child=n.cs[0]
+ name="attempt"+str(child)
+ dest="answer"+str(child)
+ out="({{B_LOCAL "+name+"="+value(g,s,child)+";B "+dest+"={{0}};if("+name+".n){{"
+ if n.op=="propagate":out+="return b_copy("+name+");"
+ elif n.op=="unhandled":
+  out+="B_LOCAL message="+astext(g,errtype(g.ns[child].ty),name+".box->items[0]")+";"
+  out+="rt_fail_main(message.s,"+str(n.line)+");"
+ elif n.id==1:out+="break;"
+ elif n.id==2:out+="continue;"
+ elif n.id==3:out+="return (B){{0}};"
+ elif n.id==4:out+="return "+value(g,s,n.cs[1])+";"
+ else:out+=dest+"="+value(g,s,n.cs[1])+";"
+ out+"}}else "+dest+"=b_get("+name+",0,"+str(n.line)+");"+dest+";}})"
+
+truth(g:G,s:Scope,id:int):str=
+ if plain(g.ns[id].ty):return "(("+value(g,s,id)+").n!=0)"
+ "({{B_LOCAL "+temp(id)+"="+value(g,s,id)+";"+test(g.ns[id].ty,temp(id))+";}})"
+
+subtest(g:G,s:Scope,pid:int,subject:str):str=
+ pat=g.ns[pid]
+ if pat.k==37:
+  choices:[str]=[]
+  for sub in pat.cs:choices.push(subtest(g,s,sub,subject))
+  return "("+choices.join("||")+")"
+ if pat.k in [34,35,36]:
+  terms:[str]=[]
+  if pat.k==34:terms.push(subject+".n=="+str(pat.id))
+  if pat.k==36:terms.push("b_len("+subject+")=="+str(pat.cs.len))
+  for i in range(pat.cs.len):
+   item=subject+".box->items["+str(i)+"]"
+   test=subtest(g,s,pat.cs[i],item)
+   if test!="true":terms.push(test)
+  return terms.len==0?"true":"("+terms.join("&&")+")"
+ if pat.op in ["wild","bind","topbind"]:return "true"
+ "({{B_LOCAL p="+value(g,s,pid)+";b_eq("+subject+",p);}})"
+
+# Commit only when the entire pattern succeeded. Each read is from the
+# snapshot, even when the destination is the scrutinee or its container.
+storepattern(g:G,s:Scope,pid:int,subject:str):str=
+ pat=g.ns[pid]
+ if pat.op in ["bind","topbind"]:return "b_move("+variable(s,pat.id)+",b_copy("+subject+"));"
+ out=""
+ if pat.k in [34,35,36]:
+  for i in range(pat.cs.len):
+   item=subject+".box->items["+str(i)+"]"
+   out+=storepattern(g,s,pat.cs[i],item)
+ out
+
+patternvalue(g:G,s:Scope,pid:int):str=subtest(g,s,pid,"subject")
+
+
+choicevalue(g:G,s:Scope,n:N):str=
+ out=["({{B answer={{0}};"]
+ ismatch=n.k==51
+ if ismatch:out.push("B_LOCAL subject="+value(g,s,n.cs[0])+";")
+ trials=abs(n.a)
+ for i in range(ismatch?trials:trials+1):
+  fallback=!ismatch&&i==trials
+  pos=2*i+(ismatch?1:0)
+  if i>0:out.push("else ")
+  if !fallback:
+   cond=ismatch?patternvalue(g,s,n.cs[pos]):truth(g,s,n.cs[pos])
+   out.push("if("+cond+")")
+  out.push("{{")
+  if ismatch:out.push(storepattern(g,s,n.cs[pos],"subject"))
+  body=g.ns[n.cs[fallback?-1:pos+1]]
+  if body.op=="diverge":emit(g,s,body.cs,&out)
+  else:
+   emit(g,s,body.cs[:-1],&out)
+   result=value(g,s,body.id)
+   if n.ty=="f"&&numeric(body.ty):result="b_f((double)("+result+").n)"
+   out.push("answer="+result+";")
+  out.push("}}")
+ out.push("answer;}})")
+ out.join(" ")
+
+value(g:G,s:Scope,id:int):str=emitvalue(g,s,id,false)
+
+# x=f(x, scalar...) and return f(x, scalar...) can transfer an owned
+# local when the callee takes storage (not a borrowed parameter). The
+# pass expression runs only after all other operands are materialized.
+lastvalue(g:G,s:Scope,id:int,store:int):str=
+ n=g.ns[id]
+ if n.op!="call"||n.cs.len<2:return value(g,s,id)
+ first=g.ns[n.cs[1]]
+ if first.op!="local"||!first.ty.starts("L")||s.refs[first.id]||store>=0&&first.id!=store:return value(g,s,id)
+ if s.owner>=0&&first.id<g.ns[s.owner].a//4&&readonly(g,g.ns[g.ns[s.owner].cs[-1]]):return value(g,s,id)
+ if writes(g,id)||readonly(g,g.ns[g.ns[n.id].cs[-1]]):return value(g,s,id)
+ for i in range(2,n.cs.len):
+  if !plain(g.ns[n.cs[i]].ty):return value(g,s,id)
+ if !s.function:
+  seen:{int:bool}={}
+  if readsroot(g,g.ns[n.id].cs[-1],first.id,n.id,&seen)!="":return value(g,s,id)
+ emitvalue(g,s,id,true)
+
+emitvalue(g:G,s:Scope,id:int,transfer:bool):str=
+ n=g.ns[id]
+ op=n.op
+ cs=n.cs
+ line=str(n.line)
+ if op in ["recover","propagate","unhandled"]:return catchvalue(g,s,n)
+ if op=="choice":return choicevalue(g,s,n)
+ if op=="decimal":return wrap(n.ty,"strtod("+chr(34)+n.key+chr(34)+",NULL)")
+ if op=="promote":return wrap(n.ty,str(n.id)+"LL")
+ if op=="wide":return "b_unsigned(UINT64_C("+n.key+"))"
+ if op=="@set"&&cs.len==1:return "(B){{0}}"
+ if op=="singleton":return "b_i("+str(n.id)+")"
+ if op=="pi":return "b_f(0x1.921fb54442d18p+1)"
+ if op=="minimum":return "b_i(INT64_MIN)"
+ if op=="int"||op=="bool":return "b_i("+str(n.id)+"LL)"
+ if op=="str":return literal(quote(n.key))
+ if op=="global":return "b_root(global"+str(n.id)+","+line+")"
+ if op=="local":return capture(n.ty,"*"+variable(s,n.id))
+ if op=="@len"&&g.ns[cs[-1]].op=="local":
+  base=g.ns[cs[-1]]
+  return intrinsic("@len",base.ty,["(*"+variable(s,base.id)+")"],line)
+ if op=="index"&&g.ns[cs[0]].op=="local"&&g.ns[cs[1]].op in ["int","local"]:
+  base=g.ns[cs[0]]
+  offset="("+value(g,s,cs[1])+").n"
+  xs="(*"+variable(s,base.id)+")"
+  if base.ty=="s":return "b_s(str_at("+xs+".s,"+offset+","+line+"))"
+  return "b_get("+xs+","+offset+","+line+")"
+ if op=="@int"&&cs.len-n.id==1&&wider(g.ns[cs[-1]].ty,"i"):return value(g,s,cs[-1])
+ if op=="stdin":return "b_s(rt_stdin())"
+ if op=="args":return "b_args()"
+ if op=="fold":
+  acc=variable(s,n.id)
+  slot=variable(s,n.id+1)
+  folded=value(g,s,g.ns[cs[2]].cs[0])
+  initial="({{B_LOCAL items="+value(g,s,cs[0])+";b_move("+acc+","+value(g,s,cs[1])+");"
+  loop="for(int64_t xj=0;xj<b_len(items);++xj){{b_move("+slot+",b_get(items,xj,"+line+"));"
+  return initial+loop+"b_move("+acc+","+folded+");}}b_copy(*"+acc+");}})"
+ if op in ["transform","orderby","filter","all","any","sum","count","find","min","max","group"]:
+  source=value(g,s,cs[0])
+  item=value(g,s,g.ns[cs[1]].cs[0])
+  slot=variable(s,n.id)
+  init=op=="all"?"b_i(1)":op=="find"?"b_i(-1)":op=="sum"&&decimal(n.ty)?"b_f(0.0)":"(B){{0}}"
+  start="({{B_LOCAL items="+source+";B transformed="+init+";for(int64_t xj=0;xj<b_len(items);++xj){{"
+  start+="b_move("+slot+",b_get(items,xj,"+line+"));B_LOCAL mapped="+item+";"
+  selected=test(g.ns[g.ns[cs[1]].cs[0]].ty,"mapped")
+  if op=="group":start+="b_push(b_insert(&transformed,mapped),*"+slot+");"
+  elif op=="sum"&&n.ty=="r":start+="transformed.f=(float)transformed.f+(float)mapped.f;"
+  elif op=="sum"&&n.ty=="U":start+="transformed=b_unsigned(rt_add_u64((uint64_t)transformed.n,(uint64_t)mapped.n,"+line+"));"
+  elif op=="sum"&&n.ty=="f":start+="transformed.f+=mapped.f;"
+  elif op=="sum":start+="transformed.n=rt_add(transformed.n,mapped.n,"+line+");"
+  elif op=="count":start+="if("+selected+")++transformed.n;"
+  elif op=="find":start+="if("+selected+"){{transformed.n=xj;break;}}"
+  elif op=="filter":start+="if("+selected+")b_push(&transformed,*"+slot+");"
+  elif op=="all":start+="if(!("+selected+")){{transformed=b_i(0);break;}}"
+  elif op=="any":start+="if("+selected+"){{transformed=b_i(1);break;}}"
+  else:start+="b_push(&transformed,mapped);"
+  start+="}}"
+  if op=="orderby":start+="b_order(&transformed,items);"
+  if op=="max"||op=="min":start+="b_move(&transformed,b_best(transformed,items,"+(op=="max"?"true":"false")+","+line+"));"
+  return start+"transformed;}})"
+ if op=="select":return "("+truth(g,s,cs[0])+"?"+value(g,s,cs[1])+":"+value(g,s,cs[2])+")"
+ if op=="binary"&&n.key in ["&&","||"]:return "b_i("+truth(g,s,cs[0])+n.key+truth(g,s,cs[1])+")"
+ first=op in ["call","record","variant","task_map","task_serve"]?1:op.starts("@")?n.id:0
+ ts:[str]=[]
+ args0:[str]=[]
+ borrow=op=="call"&&!writes(g,id)
+ pre="({{"
+ for j in range(first,cs.len):
+  arg=cs[j]
+  sub=g.ns[arg]
+  ts.push(sub.ty)
+  if sub.k==13:
+   addr=address(g,s,sub.cs[0],&pre)
+   args0.push(addr)
+  elif transfer&&j==first:
+   args0.push("b_pass("+variable(s,sub.id)+")")
+  elif borrow&&sub.op=="local"&&!plain(sub.ty):
+   args0.push("(*"+variable(s,sub.id)+")")
+  elif j==0&&op in ["@push","@pop","@insert","@heappush","@heappop","@add","@remove"]:
+   addr=address(g,s,arg,&pre)
+   # Snapshot subscript values and validate the receiver before the
+   # arguments. Rebuild the writable path after any mutating operands.
+   if sub.op!="local":pre+="(void)"+peek(g,s,arg)+";"
+   args0.push(addr)
+  else:
+   x=value(g,s,arg)
+   pre+=declarevar(sub.ty)+temp(arg)+"="+x+";"
+   args0.push(temp(arg))
+ a=args0.len==0?"":args0[0]
+ b=args0.len<2?"":args0[1]
+ ty=ts.len==0?"":ts[0]
+ out=""
+ if op.starts("@tc_"):
+  out="b_i(th_task"+op[3:]+"("+(a!=""?a+".n":"")+"))"
+ elif op in ["task_map","task_serve"]:
+  pre+="rt_flush();"
+  tail=","+b+".n,"+args0[2]+".n,"+args0[3]+".n,job"+str(n.id)+",&"+args0[4]+")"
+  out=op=="task_map"?"b_worker_map("+a+tail:"b_native_text(th_task_serve("+a+".n"+tail+")"
+ elif op=="@print":
+  for i in range(args0.len):
+   if i>0:pre+="rt_putc(32);"
+   pre+="{{B_LOCAL v="+astext(g,ts[i],args0[i])+";rt_write(str_ptr(v.s),(size_t)str_bytes(v.s));}}"
+  out="rt_putc(10);(B){{0}}"
+ elif op in ["record","list","map","tuple","variant"]:
+  pre+="B data={{0}};"
+  if op=="variant":pre+="data.n="+str(g.ns[n.id].id)+";"
+  if op=="map":
+   for i in range(0,args0.len,2):
+    pre+="b_move(b_insert(&data,"+args0[i]+"),b_copy("+args0[i+1]+"));"
+  else:
+   for name in args0:pre+="b_push(&data,"+name+");"
+  out="data"
+ elif op=="interpolate":
+  pre+="Str formatted=NULL;"
+  for val in args0:pre+="str_append(&formatted,"+val+".s);"
+  out="b_s(formatted)"
+ elif op=="@join"&&ty!="Ls":
+  pre+="Str acc=NULL;for(int64_t k=0;k<b_len("+a+");++k){{"
+  if args0.len>1:pre+="if(k)str_append(&acc,"+b+".s);"
+  pre+="B_LOCAL elt="+astext(g,ty[1:],a+".box->items[k]")+";str_append(&acc,elt.s);}}"
+  out="b_s(acc)"
+ elif op=="@str":out=astext(g,ty,a)
+ elif op=="format":
+  pre+="RtSpec spec={{"+n.key+"}};Str result=NULL;"
+  if ty=="U":pre+="fmt_u64_spec(&result,(uint64_t)"+a+".n,&spec);"
+  elif numeric(ty):pre+="fmt_int_spec(&result,"+a+".n,&spec);"
+  elif decimal(ty):pre+="fmt_float_spec(&result,"+a+".f,&spec);"
+  else:pre+="B_LOCAL text_arg="+astext(g,ty,a)+";fmt_text_spec(&result,text_arg.s,&spec);"
+  out="b_s(result)"
+ elif op=="binary":out=operator(n.key,ty,ts[1],a,b,line)
+ elif op=="closure":
+  pre+="B closure=b_i("+str(n.id)+");"
+  for entry in args0:pre+="b_push(&closure,"+entry+");"
+  out="closure"
+ elif op=="invoke":
+  pre+="B result={{0}};"
+  for case in n.key.split("/"):
+   tag,captures,fn=case.split(":")
+   send:[str]=[]
+   for k in range(int(captures)):send.push(a+".box->items["+str(k)+"]")
+   for p in args0[1:]:send.push(p)
+   pre+="if("+a+".n=="+tag+")result=f"+fn+"("+send.join(",")+");else "
+  pre+="rt_panic("+line+","+chr(34)+"invalid function value"+chr(34)+");"
+  out="result"
+ elif op=="call":out="f"+str(n.id)+"("+args0.join(",")+")"
+ elif op=="not":out="b_i(!("+test(ty,a)+"))"
+ elif op=="neg"&&decimal(ty):out="b_f(-"+a+".f)"
+ elif op=="neg"&&ty!="i":out="b_i(rt_neg_"+numname(ty)+"("+a+".n,"+line+"))"
+ elif op=="neg":out="b_i(rt_neg("+a+".n,"+line+"))"
+ elif op=="field":out="b_get("+a+","+str(n.id)+","+line+")"
+ elif op=="lookup":out="b_lookup("+a+","+b+","+line+")"
+ elif op=="index":out=ty=="s"?"b_s(str_at("+a+".s,"+b+".n,"+line+"))":"b_get("+a+","+b+".n,"+line+")"
+ elif op=="slice":
+  lo=n.a%2==1?"true,"+b+".n":"false,0"
+  hi=n.a>=2?"true,"+args0[-1]+".n":"false,0"
+  out=ty=="s"?"b_s(str_slice("+a+".s,"+lo+","+hi+"))":"b_slice("+a+","+lo+","+hi+")"
+ elif op=="@number_e":out=convert(ty,oktype(n.ty),args0,line,true)
+ elif op.starts("@")&&digitcode(op[1:])!="":out=convert(ty,n.ty,args0,line,false)
+ elif op.starts("@"):out=intrinsic(op,ty,args0,line)
+ else:bad(n,"unhandled expression "+op)
+ pre+out+";}})"
+
+emit(g:G,s:Scope,xs:[int],&out:[str])=
+ for id in xs:
+  n=g.ns[id]
+  cs=n.cs
+  op=n.op
+  if op=="store":
+   prefix="{{"
+   ptr=address(g,s,cs[0],&prefix)
+   dest=g.ns[cs[0]]
+   rhs=n.key=="="&&dest.op=="local"?lastvalue(g,s,cs[-1],dest.id):value(g,s,cs[-1])
+   if n.k==45&&n.key!="=":
+    lhs=g.ns[cs[0]]
+    combined=operator(n.key[:-1],lhs.ty,g.ns[cs[-1]].ty,"left","right",str(n.line))
+    # Address generation has already evaluated every subscript once.
+    # Rebuild the path from those names after a possibly mutating RHS.
+    before=capture(lhs.ty,peek(g,s,cs[0]))
+    prefix+=declarevar(lhs.ty)+"left="+before+";"+declarevar(g.ns[cs[-1]].ty)+"right="+rhs+";"
+    if n.key=="+="&&lhs.ty=="s"&&lhs.op=="local":
+     # Preserve the pre-RHS value even if the RHS mutates its target.
+     out.push(prefix+"b_drop("+ptr+");str_append(&left.s,right.s);b_move("+ptr+",b_copy(left));}}")
+     continue
+    if n.key=="+="&&lhs.ty.starts("L")&&lhs.op=="local":
+     # Evaluate both sides before touching the target. Leave any alias
+     # held by the right side in place so b_reserve detaches if needed.
+     out.push(prefix+"b_drop("+ptr+");b_extend(&left,right);b_move("+ptr+",b_take_owned(&left));}}")
+     continue
+    rhs=combined
+   commit=plain(g.ns[cs[0]].ty)?"*"+ptr+"=data;":"b_move("+ptr+",data);"
+   if n.k==45&&n.key!="=":out.push(prefix+"B data="+rhs+";"+commit+"}}")
+   elif !plain(dest.ty)&&prefix!="{{":
+    # A fallible subscript can return before the store consumes the
+    # already evaluated RHS. Keep it owned until the path is resolved.
+    out.push("{{B_LOCAL data="+rhs+";"+prefix[1:]+"B *target="+ptr+";b_move(target,b_take_owned(&data));}}")
+   else:out.push("{{B data="+rhs+";"+prefix[1:]+commit+"}}")
+  elif op=="tupleunpack"||op=="unpack":
+   unpacked=g.ns[cs[-1]]
+   out.push("{{")
+   if op=="tupleunpack":
+    for j in range(n.a):out.push("B_LOCAL v"+str(j)+"="+value(g,s,unpacked.cs[j])+";")
+   else:
+    out.push("B_LOCAL list="+value(g,s,cs[-1])+";")
+    out.push("if(b_len(list)!="+str(n.a)+")rt_panic("+str(n.line)+","+chr(34)+"expected exactly "+str(n.a)+" items to unpack"+chr(34)+");")
+   for j in range(n.a):
+    init=op=="tupleunpack"?"b_copy(v"+str(j)+")":"b_get(list,"+str(j)+",0)"
+    # Evaluate the next place only after the previous place's store.
+    prefix="{{"
+    dst=address(g,s,cs[j],&prefix)
+    out.push(prefix+"b_move("+dst+","+init+");}}")
+   out.push("}}")
+  elif op=="match":
+   matchval=g.ns[cs[0]]
+   out.push("{{B_LOCAL subject="+value(g,s,matchval.cs[0])+";")
+   for j in range(matchval.a):
+    which=matchval.cs[2*j+1]
+    pat=g.ns[which]
+    if j>0:out.push("else")
+    if pat.key!="_":out.push("if("+patternvalue(g,s,which)+")")
+    out.push("{{")
+    out.push(storepattern(g,s,which,"subject"))
+    emit(g,s,g.ns[matchval.cs[2*j+2]].cs,&out)
+    out.push("}}")
+   out.push("}}")
+  elif op=="return":
+   answer=cs.len==0?"(B){{0}}":lastvalue(g,s,cs[0],-1)
+   if s.ret.starts("E")&&cs.len>0&&!g.ns[cs[0]].ty.starts("E"):answer="b_result("+answer+",false)"
+   out.push("return "+answer+";")
+  elif op=="discard":out.push("{{B_LOCAL ignored="+value(g,s,cs[0])+";}}")
+  elif op=="break"||op=="continue":out.push(op+";")
+  elif op=="if":
+   cond=g.ns[cs[0]]
+   for j in range(abs(cond.a)):
+    head=j==0?"if":"else if"
+    out.push(head+"("+truth(g,s,cond.cs[2*j])+"){{")
+    emit(g,s,g.ns[cond.cs[2*j+1]].cs,&out)
+    out.push("}}")
+   if cond.a<0:
+    out.push("else{{")
+    emit(g,s,g.ns[cond.cs[-1]].cs,&out)
+    out.push("}}")
+  elif op=="while":
+   out.push("while("+truth(g,s,cs[0])+"){{")
+   emit(g,s,g.ns[cs[1]].cs,&out)
+   out.push("}}")
+  elif op=="for":
+   iterator=g.ns[cs[0]]
+   if iterator.op=="@range"&&n.a==1:
+    # No list or heap object exists, including for a step which wraps
+    # beyond the upper bound. Evaluate start, end, step in that order.
+    params=iterator.cs[iterator.id:]
+    out.push("{{")
+    for j in range(params.len):
+     out.push("int64_t it"+str(j)+"=("+value(g,s,params[j])+").n;")
+    lo=params.len==1?"0":"it0"
+    hi=params.len==1?"it0":"it1"
+    step=params.len==3?"it2":"1"
+    out.push("int64_t itx="+lo+";if(!("+step+"))rt_panic("+str(n.line)+","+chr(34)+"range step cannot be zero"+chr(34)+");")
+    out.push("int64_t count=rt_range_len(itx,"+hi+","+step+");if(count<0)rt_panic("+str(n.line)+","+chr(34)+"range too large"+chr(34)+");")
+    out.push("for(int64_t ix=0;ix<count;++ix,rt_range_next(&itx,"+step+","+hi+")){{")
+    out.push("*"+variable(s,n.id)+"=b_i(itx);")
+    emit(g,s,g.ns[cs[1]].cs,&out)
+    out.push("}}}}")
+    continue
+   text=g.ns[cs[0]].ty=="s"
+   ismap=g.ns[cs[0]].ty.starts("M")||g.ns[cs[0]].ty.starts("J")
+   elem=text?"b_s(character)":"b_get(seq,ix,0)"
+   out.push("{{B_LOCAL seq="+value(g,s,cs[0])+";")
+   if text:out.push("int64_t ix=0;Str character;while(str_next_char(seq.s,&ix,&character)){{")
+   else:out.push("for(int64_t ix=0;ix<b_len(seq);ix+="+(ismap?"2":"1")+"){{")
+   if n.a==1:out.push("b_move("+variable(s,n.id)+","+elem+");")
+   else:
+    slots=n.key.split(",")
+    out.push("B_LOCAL pair="+elem+";")
+    for i in range(slots.len):out.push("b_move("+variable(s,int(slots[i]))+",b_get(pair,"+str(i)+",0));")
+   emit(g,s,g.ns[cs[1]].cs,&out)
+   out.push("}}}}")
+  else:bad(n,"unrecognized operation "+op)
+
+signature(g:G,id:int):str=
+ n=g.ns[id]
+ params:[str]=[]
+ for i in range(n.a//4):
+  ref=g.ns[n.cs[i]].a>=2
+  params.push((ref?"B *p":"B p")+str(i))
+ if params.len==0:params.push("void")
+ "static B f"+str(id)+"("+params.join(",")+")"
+
+# For a single read-only expression the caller owns the arguments for
+# the full call. Elide copies into private storage, not checks or loads.
+readonly(g:G,body:N):bool=
+ if body.cs.len!=1:return false
+ n=g.ns[body.cs[0]]
+ n.op=="return"&&n.cs.len==1&&!writes(g,n.cs[0])
+
+locals(s:Scope,count:int,borrow:bool,&out:[str])=
+ for j in range(s.types.len):
+  if s.refs[j]:continue
+  if borrow&&j<count:
+   out.push("B x"+str(j)+"=p"+str(j)+";")
+   continue
+  init=j<count?capture(s.types[j],"p"+str(j)):"{{0}}"
+  if j<count&&s.types[j].starts("L"):init="b_argument(p"+str(j)+")"
+  out.push(declarevar(s.types[j])+"x"+str(j)+"="+init+";")
+
+# Use only the source basename, not the checkout prefix. Quote even
+# non-language filenames as data; no shell or preprocessor escaping.
+sourcefile(unit:str):str=
+ out=chr(34)
+ for c in unit.chars:
+  b=ord(c)
+  if b<32||b==34||b==63||b==92:out+=chr(92)+str(b//64)+str(b//8%8)+str(b%8)
+  else:out+=c
+ out+".th"+chr(34)
+
+# A forward declaration per named type makes recursive printers finite
+# at compile time. At run time each call traverses one real payload.
+recordtext(g:G,rec:N):str=
+ text=piece(rec.key+(rec.k==28&&rec.a==0?"":"("))
+ for j in range(rec.cs.len):
+  field=g.ns[rec.cs[j]]
+  if field.ty==""||"?" in field.ty:return "rt_panic(0,"+chr(34)+"unresolved record field"+chr(34)+");"
+  text+=piece((j==0?"":", ")+field.key+"=")
+  text+=display(g,field.ty,"obj.box->items["+str(j)+"]",0)
+ if rec.k==29||rec.a>0:text+=piece(")")
+ text
+
+printers(g:G,&out:[str])=
+ for id in g.order:
+  if g.ns[id].k==29:out.push("static void describe"+str(id)+"(Str *buf,B obj);")
+ for id in g.order:
+  rec=g.ns[id]
+  if rec.k!=29:continue
+  out.push("static void describe"+str(id)+"(Str *buf,B obj){{Str text=*buf;")
+  if rec.a<0:
+   for i in range(rec.cs.len):
+    member=g.ns[rec.cs[i]]
+    out.push("if(obj.n=="+str(i)+"){{"+recordtext(g,member)+"}}")
+  else:out.push(recordtext(g,rec))
+  out.push("*buf=text;}}")
+
+
+# Give checked C operations a compact line number across the whole
+# module graph. Diagnostics before lowering keep the file-local line.
+locations(&g:G):str=
+ if g.done.len<2:return ""
+ limits:{str:int}={}
+ for node in g.ns:limits[node.unit]=max(node.line,limits.get(node.unit,1))
+ offset:{str:int}={}
+ current=0
+ names:[str]=[]
+ spans:[str]=[]
+ for file in g.done:
+  names.push(sourcefile(file==g.root&&g.library!=""?g.file[:-3]:file))
+  spans.push(str(current+1))
+  offset[file]=current
+  current+=limits.get(file,1)
+  if current>2147483647:panic("too many source lines")
+ for i in range(g.ns.len):
+  unit=g.ns[i].unit
+  g.ns[i].line+=offset[unit]
+ table="static const char *const names[]={{"+names.join(",")+"}};"
+ table+="static const int spans[]={{"+spans.join(",")+"}};"
+ table+"rt_set_files("+str(g.done.len)+",names,spans);"
+
+abitype(ty:str):str=
+ if ty=="i":return "int64_t"
+ if ty=="f":return "double"
+ if ty=="b":return "bool"
+ if ty=="s":return "ThornView"
+ if ty=="Lr":return "ThornF32View"
+ if ty==resulttype("s","s"):return "ThornResult"
+ if ty==resulttype("s","Lr"):return "ThornF32Result"
+ panic("unexpected C binding type")
+ ""
+
+# Inputs have a live owner until result copying AND release finish.
+# p0 etc are indexed from a checked signature, never arbitrary source.
+externalbody(fn:N,s:Scope,&out:[str])=
+ name=(fn.op=="hostcall"?"th_host_":"th_user_")+fn.key
+ if !validpackage(fn.key):bad(fn,"invalid native identifier")
+ kinds:[str]=[]
+ vals:[str]=[]
+ free:[str]=[]
+ for j in range(fn.a//4):
+  var="x"+str(j)
+  ty=s.types[j]
+  kinds.push(abitype(ty))
+  if ty=="Lr":
+   x="buffer"+str(j)
+   out.push("ThornF32View "+x+"=b_native_input("+var+");")
+   vals.push(x)
+   free.push("if("+x+".data)rt_free((void*)"+x+".data);")
+  elif ty=="s":vals.push("(ThornView){{str_ptr("+var+".s),(size_t)str_bytes("+var+".s)}}")
+  else:vals.push(var+(ty=="f"?".f":".n"))
+ if kinds.len==0:kinds.push("void")
+ out.push("extern "+abitype(s.ret)+" "+name+"("+kinds.join(",")+");")
+ builder=s.ret=="f"?"b_f":"b_i"
+ if s.ret.starts("E"):builder=oktype(s.ret)=="s"?"b_native_text":"b_native_output"
+ out.push("rt_flush();")
+ out.push("B converted="+builder+"("+name+"("+vals.join(",")+"));")
+ for stmt in free:out.push(stmt)
+ out.push("return converted;")
+
+# A worker sees an owned UTF-8 message. Capture slots are restricted to
+# scalars and exact zero-capture function tags; the closure envelope
+# itself is read-only until the owner's synchronous join completes.
+jobbridge(g:G,n:N,&out:[str])=
+ out.push("static ThornResult job"+str(n.id)+"(const void *context,ThornView input){{")
+ out.push("if(!th_valid_utf8((const unsigned char*)input.data,input.len))return th_task_invalid_text();")
+ out.push("B_LOCAL message=b_s(str_new(input.data,(int64_t)input.len));")
+ params:[str]=[]
+ for j in range(int(n.key)):
+  params.push("((const B*)context)->box->items["+str(j)+"]")
+ params.push("message")
+ out.push("B_LOCAL result=f"+str(n.id)+"("+params.join(",")+");")
+ if g.checked[n.id].ret=="s":out.push("bool ok=true;Str text=result.s;")
+ else:out.push("bool ok=!result.n;Str text=result.box->items[0].s;")
+ out.push("return th_task_copy(ok,(ThornView){{str_ptr(text),(size_t)str_bytes(text)}});}}")
+
+generate(g:G,scopes:[Scope],main:Scope,unit:str):str=
+ files=locations(&g)
+ out:[str]=[]
+ tasks=false
+ for node in g.ns:
+  if node.op in ["task_map","task_serve"]||node.op.starts("@tc_"):tasks=true
+ if g.library!=""&&("native" in g.done||"std/_host" in g.done||tasks):
+  flags=("native" in g.done?"u":"-")+(tasks?"t":"std/_host" in g.done?"h":"-")
+  out.push("/*abi:"+flags+"*/")
+  out.push("#define B_HAS_ABI 1")
+  if tasks:out.push("#define THORN_TASKS 1")
+ for id in g.order:
+  fn=g.ns[id]
+  if fn.k==31&&fn.a%4>=2:
+   out.push("#define THORN_NO_ALLOC 1")
+   break
+ out.push("#include "+chr(34)+"values.h"+chr(34))
+ printers(g,&out)
+ exposed:{int:bool}={}
+ for n in g.ns:
+  if n.op=="global"&&!(n.id in exposed):
+   out.push("static B *global"+str(n.id)+";")
+   exposed[n.id]=true
+ for id in g.order:
+  if g.ns[id].k==31:out.push(signature(g,id)+";")
+ linked:{int:bool}={}
+ for node in g.ns:
+  if node.op in ["task_map","task_serve"]&&!(node.id in linked):
+   jobbridge(g,node,&out)
+   linked[node.id]=true
+ i=0
+ for id in g.order:
+  n=g.ns[id]
+  if n.k!=31:continue
+  s=scopes[i]
+  i+=1
+  out.push(signature(g,id)+"{{")
+  if n.a%4>=2:
+   for j in range(n.a//4):
+    if s.types[j].starts("L"):
+     p="p"+str(j)+"->box"
+     out.push("if("+p+"&&"+p+"->refs!=1)rt_panic("+str(n.line)+","+chr(34)+"no_alloc requires a unique buffer"+chr(34)+");")
+   out.push("int prev = rt_hot_enter("+str(n.line)+");")
+   out.push("int previous __attribute__((cleanup(b_hot_exit)))=prev;")
+  locals(s,n.a//4,readonly(g,g.ns[n.cs[-1]]),&out)
+  if n.op in ["hostcall","usercall"]:
+   externalbody(n,s,&out)
+   out.push("}}")
+   continue
+  emit(g,s,g.ns[n.cs[-1]].cs,&out)
+  if s.ret=="v"||s.ret=="T":out.push("return (B){{0}};")
+  elif s.ret.starts("E")&&oktype(s.ret)=="T":out.push("return b_result((B){{0}},false);")
+  else:out.push("rt_panic("+str(n.line)+","+chr(34)+"missing return"+chr(34)+");")
+  out.push("}}")
+ out.push("static void entry(void){{")
+ locals(main,0,false,&out)
+ for root in exposed:out.push("global"+str(root)+"=&x"+str(root)+";")
+ emit(g,main,g.top,&out)
+ for root in exposed:out.push("global"+str(root)+"=NULL;")
+ out.push("}}")
+ out.push("int main(int argc,char **argv){{rt_init(argc,argv,"+sourcefile(g.library!=""?g.file[:-3]:unit)+");"+files+"entry();rt_finish();return 0;}}")
+ for id in g.order:
+  n=g.ns[id]
+  if n.k==31&&n.unit==unit&&!n.key.starts("#")&&g.defs.get(qual(n.unit,n.key),-1)==id:
+   abi=n.ty
+   for j in range(n.a//4):
+    param=g.ns[n.cs[j]]
+    abi+="_"+(param.a>=2?"ptr":"")+param.ty
+   out.push("#define b_export_"+n.key+"_"+abi+" f"+str(id))
+ out.join(chr(10))
+compile(file:str):str=compilefile(file,"","",false,true,false,false,false,Catalog([],"",{},{},{},{},{}))
+compilefile(file:str,base:str,library:str,exports:bool,v1:bool,inspect:bool,native:bool,web:bool,cat:Catalog):str=
+ head=file.split("/")
+ unit=file.ends(".th")?head[-1][:-3]:head[-1]
+ if base!="":unit="tests/"+unit
+ g=G([],{},{},{},[],[],base==""?file[:file.len-head[-1].len]:base,{},{},{},{},{},{},{},[],unit,file,library,v1,inspect,exports,native,cat)
+ load(&g,unit,true,[],1)
+ # No executable root means no function instances in an application.
+ # Still parse every body and check the types, imports and module graph.
+ # Library export checking is a distinct operation in the seed.
+ if g.top.len==0&&!exports:
+  declarations:[int]=[]
+  for id in g.order:
+   if g.ns[id].k!=31||g.ns[id].unit!=g.root:declarations.push(id)
+  g.order=declarations
+ typed:[str]=[]
+ generic:[str]=[]
+ if exports:
+  for id in g.order:
+   f=g.ns[id]
+   if f.k!=31||f.key.starts("_"):continue
+   name=f.unit==unit?f.key:f.unit.replace("/",".")+"."+f.key
+   annotated=true
+   for j in range(f.a//4):
+    if g.ns[f.cs[j]].a%2==0:annotated=false
+   if annotated:typed.push(name)
+   else:generic.push(name)
+ declare(&g)
+ # The root executes in source order. Check called functions on demand
+ # so only preceding top-level assignments can supply global values.
+ s=Scope({},[],[],"v",false,false,false,"",false,-1,{})
+ block(&g,&s,g.top,false,false,false)
+ scopes:[Scope]=[]
+ # A call may discover an additional helper. Iterate to a fixed point.
+ again=true
+ while again:
+  again=false
+  for id in g.order:
+   fn=g.ns[id]
+   if fn.k!=31||id in g.checked:continue
+   if !(exports&&!fn.key.starts("_"))&&fn.a%4<2:continue
+   ready=true
+   for j in range(fn.a//4):
+    if g.ns[fn.cs[j]].ty=="":ready=false
+   if ready:
+    check(&g,id)
+    again=true
+ active:[int]=[]
+ for id in g.order:
+  if g.ns[id].k!=31||id in g.checked:active.push(id)
+ g.order=active
+ # Genuine unobserved elements of an empty collection get the same
+ # integer storage default as the seed, only after all constraints.
+ for id in range(g.ns.len):
+  node=g.ns[id]
+  if node.op=="@set"&&node.cs.len==1&&!(id in g.solved):g.solved[id]="i"
+  if node.op=="@ok"&&!(id in g.solved):g.solved[id]="s"
+  if node.op=="@err"&&!(id in g.solved):g.solved[id]="T"
+  if node.cs.len>0||!(node.op in ["list","map"]):continue
+  if !(id in g.solved):g.solved[id]="i"
+  if node.op=="map"&&!(id in g.keys):g.keys[id]="i"
+ for id in g.order:
+  header=g.ns[id]
+  if header.k in [28,29]&&header.a>0:
+   for member in header.cs:
+    field=g.ns[member]
+    if field.ty=="":suggest(named(header),"cannot infer the type of field "+chr(96)+field.key+chr(96)+" of "+chr(96)+header.key+chr(96),"annotate it, e.g. `type P(x:float)`")
+  if g.ns[id].k==31:
+   if !(id in g.checked):bad(g.ns[id],"cannot infer unused helper parameters")
+   current=g.checked[id]
+   finalscope(g,g.ns[id],&current)
+   scopes.push(current)
+ for pos in range(g.ns.len):
+  n=g.ns[pos]
+  if "?" in n.ty:
+   done=closed(g,n,n.ty)
+   g.ns[pos].ty=done
+ if g.top.len>0:finalscope(g,g.ns[g.top[0]],&s)
+ guardloans(g)
+ hotcheck(g)
+ workereffects(g)
+ if web:
+  for node in g.ns:
+   if node.op in ["@read","@read_e","@write","@write_e"]:bad(node,"a browser program has no filesystem")
+  if "std/files" in g.done:panic("a browser program has no filesystem")
+  if "native" in g.done||"std/_host" in g.done||"std/tasks" in g.done:panic("browser programs cannot use OS services")
+ roots:{int:bool}={}
+ for node in g.ns:
+  if node.op=="global":roots[node.id]=true
+  if node.op in ["list","map","select"]&&"F" in node.ty&&"x" in node.ty:
+   t=node.ty
+   if t.starts("L"):t=t[1:]
+   elif t.starts("M"):t=mapitem(t)
+   if t.starts("F"):
+    for raw in t[1:].split("x"):
+     item=g.ns[int(raw)]
+     if item.op!="instantiated":suggest(item,"cannot infer the parameter types of this function value","write the type where the functions are kept, e.g. `fs:[int->int]=[]` or `type B(on:str->())`")
+ for node in g.ns:
+  if node.op=="topbind"&&node.id in roots:bad(node,"pattern variable "+chr(96)+node.key+chr(96)+" is also read by a function; rename one of them")
+ if exports:return libraryresult(typed.sort,generic.sort)
+ if inspect:return ""
+ generate(g,scopes,s,unit)
+
+libraryresult(typed:[str],generic:[str]):str=
+ if !jsonmode():return "checked: "+typed.join(", ")+chr(10)+"generic: "+generic.join(", ")
+ left=chr(123)
+ right=chr(125)
+ checked=typed.map{diagnostics.jsontext(_)}.join(",")
+ other=generic.map{diagnostics.jsontext(_)}.join(",")
+ left+jsontext("version")+":1,"+jsontext("diagnostics")+":[],"+jsontext("library")+":"+left+jsontext("checked")+":["+checked+"],"+jsontext("generic")+":["+other+"]"+right+right
+
+# Independent project path. The C host deals solely with OS actions:
+# enumerating test files, creating new files, invoking GCC and starting
+# the finished program. The language compiler and the decisions about
+# what to read, check or build are all executed here.
+jsontext(s:str):str=
+ q=chr(34)
+ slash=chr(92)
+ out=q
+ for ch in s.chars:
+  if ch==slash||ch==q:out+=slash+ch
+  elif ch==chr(10):out+=slash+"n"
+  elif ch==chr(9):out+=slash+"t"
+  elif ord(ch)<32:out+="?"
+  else:out+=ch
+ out+q
+
+# JSON-RPC uses string/integer ids and a small set of field paths.
+# Scan the complete JSON value, retaining only leaf leaves. Container
+# depth is bounded. Escape data in replies; never echo raw message text.
+rpcspace(xs:[str],i:int):int=
+ while i<xs.len&&xs[i] in " \t\r\n":i+=1
+ i
+
+rpchex(xs:[str],i:int,width:int):int!str=
+ n=0
+ for j in range(width):
+  if i+j>=xs.len:return Err("short escape")
+  v="0123456789abcdef".find(xs[i+j].lower)
+  if v<0:return Err("invalid escape")
+  n=n*16+v
+ n
+
+rpcstring(xs:[str],i:int):(str,int)!str=
+ if i>=xs.len||xs[i]!=chr(34):return Err("expected JSON string")
+ i+=1
+ out=""
+ while i<xs.len:
+  c=xs[i]
+  i+=1
+  if c==chr(34):return (out,i)
+  if ord(c)<32:return Err("unescaped character")
+  if c!=chr(92):
+   out+=c
+   continue
+  if i>=xs.len:return Err("unfinished escape")
+  c=xs[i]
+  i+=1
+  if c=="u":
+   n=rpchex(xs,i,4)?
+   i+=4
+   if n>=55296&&n<=56319:
+    if i+2>xs.len||xs[i]!=chr(92)||xs[i+1]!="u":return Err("missing low surrogate")
+    v=rpchex(xs,i+2,4)?
+    if v<56320||v>57343:return Err("bad surrogate")
+    n=65536+(n-55296)*1024+v-56320
+    i+=6
+   elif n>=56320&&n<=57343:return Err("missing high surrogate")
+   out+=chr(n)
+  elif c==chr(92)||c==chr(34)||c=="/":out+=c
+  elif c in "bfnrt":out+=chr([8,12,10,13,9]["bfnrt".find(c)])
+  else:return Err("bad escape")
+ Err("unterminated string")
+
+rpcnumber(xs:[str],start:int):int!str=
+ i=start
+ if xs[i]=="-":i+=1
+ if i>=xs.len||!(xs[i] in "0123456789"):return Err("expected digits")
+ if xs[i]=="0":i+=1
+ else:
+  while i<xs.len&&xs[i] in "0123456789":i+=1
+ if i<xs.len&&xs[i]==".":
+  i+=1
+  if i>=xs.len||!(xs[i] in "0123456789"):return Err("missing fractional part")
+  while i<xs.len&&xs[i] in "0123456789":i+=1
+ if i<xs.len&&xs[i] in "eE":
+  i+=1
+  if i<xs.len&&xs[i] in "-+":i+=1
+  if i>=xs.len||!(xs[i] in "0123456789"):return Err("missing exponent")
+  while i<xs.len&&xs[i] in "0123456789":i+=1
+ i
+
+rpcvalue(xs:[str],start:int,d:int,path:str,&leaves:{str:str}):int!str=
+ if d>64:return Err("JSON nesting exceeds 64")
+ i=rpcspace(xs,start)
+ if i>=xs.len:return Err("expected a value")
+ first=xs[i]
+ if first==chr(34):
+  word,j=rpcstring(xs,i)?
+  leaves[path]=path==".id"?diagnostics.jsontext(word):word
+  return j
+ if first==chr(123)||first=="[":
+  obj=first==chr(123)
+  close=obj?chr(125):"]"
+  i=rpcspace(xs,i+1)
+  if i<xs.len&&xs[i]==close:return i+1
+  count=0
+  seen:{str:bool}={}
+  while i<xs.len:
+   branch=str(count)
+   if obj:
+    key,next=rpcstring(xs,i)?
+    if key in seen:return Err("duplicate key")
+    seen[key]=true
+    branch="." in key?"#":key
+    i=rpcspace(xs,next)
+    if i>=xs.len||xs[i]!=":":return Err("missing colon")
+    i+=1
+   i=rpcvalue(xs,i,d+1,path+"."+branch,&leaves)?
+   i=rpcspace(xs,i)
+   if i<xs.len&&xs[i]==close:return i+1
+   if i>=xs.len||xs[i]!=",":return Err("missing separator")
+   count+=1
+   i=rpcspace(xs,i+1)
+  return Err("incomplete JSON")
+ j=i
+ while j<xs.len&&xs[j] in "-0123456789.eE+truefalsn":j+=1
+ if i==j:return Err("invalid JSON value")
+ literal=xs[i:j].join("")
+ if !(literal in ["null","true","false"]):
+  n=rpcnumber(xs,i)?
+  if n!=j:return Err("invalid literal")
+ if path==".id"&&literal!="null":
+  literal=str(int(literal)?)
+ leaves[path]=literal
+ j
+
+rpcparse(text:str):{str:str}!str=
+ xs=text.chars
+ leaves:{str:str}={}
+ n=rpcvalue(xs,0,0,"",&leaves)?
+ if rpcspace(xs,n)!=xs.len:return Err("trailing data")
+ leaves
+
+rpcposition(lines:[str],row:int,column:int):str=
+ i=max(0,row-1)
+ line=lines[i]??""
+ units=0
+ for ch in line[:min(line.len,max(0,column-1))].chars:
+  units+=ord(ch)>65535?2:1
+ "{{\"line\":"+str(i)+",\"character\":"+str(units)+"}}"
+
+rpcrange(lines:[str],row:int,column:int,stop:int,last:int):str=
+ "{{\"start\":"+rpcposition(lines,row,column)+",\"end\":"+rpcposition(lines,stop,last)+"}}"
+
+rpcreply(id:str,value:str):str="{{\"jsonrpc\":\"2.0\",\"id\":"+id+",\"result\":"+value+"}}"
+rpcerror(id:str,code:int,message:str):str="{{\"jsonrpc\":\"2.0\",\"id\":"+id+",\"error\":{{\"code\":"+str(code)+",\"message\":"+diagnostics.jsontext(message)+"}}}}"
+rpcnotice(uri:str,problem:str):str=
+ "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{{\"uri\":"+diagnostics.jsontext(uri)+",\"diagnostics\":["+problem+"]}}}}"
+
+rpcunit(uri:str,base:str):str=
+ if !uri.starts("file://"):return ""
+ tail=uri[7:].replace("%20"," ")
+ if !tail.starts(base+"/src/")||!tail.ends(".th"):return ""
+ item=tail[base.len+5:-3]
+ for part in item.split("/"):
+  if part in ["",".",".."]||"%" in part||chr(0) in part:return ""
+ if item in ["native","std","pkg"]||item.starts("std/")||item.starts("pkg/"):return ""
+ item
+
+# A state value is a series of (unit, URI, unsaved source) triples.
+# For checked requests keep the parent process alive across language errors.
+event(text:str,previous:[str],base:str):[str]=
+ fields:{str:str}={}
+ match rpcparse(text):
+  Ok(valid):fields=valid
+  Err(reason):return ["send",rpcerror("null",-32700,reason)]+previous
+ id=fields.get(".id","")
+ method=fields.get(".method","")
+ doc=".params.textDocument."
+ uri=fields.get(doc+"uri","")
+ unit=rpcunit(uri,base)
+ if method=="initialize":
+  capabilities="{{\"capabilities\":{{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":1,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true}}}}"
+  return ["send",rpcreply(id,capabilities)]+previous
+ if method=="shutdown":return ["send",rpcreply(id,"null")]+previous
+ if method=="exit":return ["exit",""]
+ if unit!="":
+  if method in ["textDocument/didOpen","textDocument/didChange","textDocument/didClose"]:
+   fresh:[str]=[]
+   for j in range(0,previous.len,3):
+    if previous[j]!=unit:fresh+=previous[j:j+3]
+   if method=="textDocument/didClose":return ["send",rpcnotice(uri,"")]+fresh
+   key=method=="textDocument/didOpen"?doc+"text":".params.contentChanges.0.text"
+   if !(key in fields)||".params.contentChanges.0.range.start.line" in fields:return ["skip",""]+previous
+   return ["verify",uri]+fresh+[unit,uri,fields[key]]
+  for j in range(0,previous.len,3):
+   if previous[j]!=unit:continue
+   if method=="textDocument/formatting":return ["format",id]+previous[j:j+3]+previous[:j]+previous[j+3:]
+   if method=="textDocument/documentSymbol":return ["symbols",id]+previous[j:j+3]+previous[:j]+previous[j+3:]
+ if id!="":return ["send",rpcerror(id,-32601,"unsupported request or document")]+previous
+ ["skip",""]+previous
+
+editorquery(plan:[str],entries:[str],library:str):str=
+ kind=plan[0]
+ if kind=="verify":
+  cat=Catalog(entries,"",{},{},{},{},{})
+  content=readpath("thorn.toml")
+  props=readmanifest(content)
+  todo=plans(&cat,"check","",props,content)
+  if todo.len>0:return "scan:"+todo[1]
+  for j in range(2,plan.len,3):cat.modules[plan[j]]=normalized(plan[j+2])
+  root="main" in cat.modules?"main":"lib" in cat.modules?"lib":plan[-3]
+  compilefile("src/"+root+".th","",library,root=="lib",true,true,"native" in props,false,cat)
+  return ""
+ unit=plan[2]
+ source=plan[4]
+ text=normalized(source)
+ lines=text.split(chr(10))
+ if kind=="format":
+  rendered=compactlayout(text,true,false)[0]
+  if chr(13)+chr(10) in source:rendered=rendered.replace(chr(10),chr(13)+chr(10))
+  loc=rpcrange(lines,1,1,lines.len,lines[-1].len+1)
+  return "[{{\"range\":"+loc+",\"newText\":"+diagnostics.jsontext(rendered)+"}}]"
+ graph=G([],{},{},{},[],[],"",{},{},{},{},{},{},{},[],unit,"","",true,false,false,false,Catalog([],"",{},{},{},{},{}))
+ symbols:[str]=[]
+ roots=parse(&graph,unit,text,true,1)
+ for x in roots:
+  n=graph.ns[x]
+  if !(n.k in [28,29,31]):continue
+  loc=rpcrange(lines,n.line,n.col,n.stop,n.last)
+  name=rpcrange(lines,n.line,n.col,n.line,n.col+n.key.len)
+  tag=n.k==31?12:n.k==29?10:23
+  symbols.push("{{\"name\":"+diagnostics.jsontext(n.key)+",\"kind\":"+str(tag)+",\"range\":"+loc+",\"selectionRange\":"+name+"}}")
+ "["+symbols.join(",")+"]"
+
+report(plan:[str],result:str,ok:bool):str=
+ if plan[0]!="verify":
+  if !ok:return rpcerror(plan[1],-32602,"cannot analyze document")
+  return rpcreply(plan[1],result)
+ if ok:return rpcnotice(plan[1],"")
+ data=rpcparse(result)??{}
+ top=".diagnostics.0."
+ path=data.get(top+"path","")
+ for j in range(2,plan.len,3):
+  if path!="src/"+plan[j]+".th":continue
+  lines=normalized(plan[j+2]).split(chr(10))
+  start=top+"span.start."
+  end=top+"span.end."
+  loc=rpcrange(lines,int(data.get(start+"line","1")),int(data.get(start+"column","1")),int(data.get(end+"line","1")),int(data.get(end+"column","1")))
+  info=diagnostics.jsontext(data.get(top+"message","source error"))
+  code=diagnostics.jsontext(data.get(top+"code","THORN_CHECK"))
+  return rpcnotice(plan[j+1],"{{\"severity\":1,\"range\":"+loc+",\"code\":"+code+",\"message\":"+info+"}}")
+ rpcnotice(plan[1],"{{\"severity\":1,\"message\":\"project analysis failed\",\"range\":"+rpcrange([""],1,1,1,1)+"}}")
+
+jsonmode():bool=
+ opts=args
+ opts.len>0&&opts[0]=="lsp"||opts.len>0&&opts[0]=="check"&&("--diagnostic-format=json" in opts||"--diagnostic-format" in opts&&"json" in opts)
+diagnosticpath(unit:str):str=
+ where=unit=="thorn.toml"?unit:unit+".th"
+ if unit!="thorn.toml":
+  source="src/main.th"
+  for arg in args:
+   if arg.ends(".th"):source=arg
+  parts=source.split("/")
+  where=source[:source.len-parts[-1].len]+where
+ where
+
+validpackage(name:str):bool=
+ if name==""||!(name[0] in "abcdefghijklmnopqrstuvwxyz"):return false
+ for ch in name.chars:
+  if !(ch in "abcdefghijklmnopqrstuvwxyz_0123456789"):return false
+ true
+
+# The package format records each source as a byte count followed by its
+# normalized UTF-8 bytes. Freeze the same SHA-256 fingerprint as the seed.
+countbytes(&dst:[u8],count:int)=
+ for k in range(8):
+  shift=8*(7-k)
+  dst.push(u8((count>>shift)&255))
+
+digestfield(&dst:[u8],text:str)=
+ chunk=utf8bytes(text)
+ countbytes(&dst,chunk.len)
+ for value in chunk:dst.push(value)
+
+ror32(n:int,k:int):int=((n>>k)|(n<<(32-k)))&4294967295
+fingerprint(data:[u8]):str=
+ constants=[1116352408,1899447441,3049323471,3921009573,961987163,1508970993,2453635748,2870763221,3624381080,310598401,607225278,1426881987,1925078388,2162078206,2614888103,3248222580,3835390401,4022224774,264347078,604807628,770255983,1249150122,1555081692,1996064986,2554220882,2821834349,2952996808,3210313671,3336571891,3584528711,113926993,338241895,666307205,773529912,1294757372,1396182291,1695183700,1986661051,2177026350,2456956037,2730485921,2820302411,3259730800,3345764771,3516065817,3600352804,4094571909,275423344,430227734,506948616,659060556,883997877,958139571,1322822218,1537002063,1747873779,1955562222,2024104815,2227730452,2361852424,2428436474,2756734187,3204031479,3329325298]
+ state=[1779033703,3144134277,1013904242,2773480762,1359893119,2600822924,528734635,1541459225]
+ mask=4294967295
+ length=data.len*8
+ data.push(128)
+ while data.len%64!=56:data.push(0)
+ countbytes(&data,length)
+ for base in range(0,data.len,64):
+  words=[0]*64
+  for j in range(16):
+   k=base+j*4
+   words[j]=int(data[k])*16777216+int(data[k+1])*65536+int(data[k+2])*256+int(data[k+3])
+  for j in range(16,64):
+   x=words[j-15]
+   y=words[j-2]
+   s0=ror32(x,7)^ror32(x,18)^(x>>3)
+   s1=ror32(y,17)^ror32(y,19)^(y>>10)
+   words[j]=(words[j-16]+s0+words[j-7]+s1)&mask
+  a,b,c,d,e,f,g,h=state
+  for j in range(64):
+   sum0=ror32(a,2)^ror32(a,13)^ror32(a,22)
+   sum1=ror32(e,6)^ror32(e,11)^ror32(e,25)
+   t1=h+sum1+((e&f)^((e^mask)&g))+constants[j]+words[j]
+   t2=sum0+((a&b)^(a&c)^(b&c))
+   h=g
+   g=f
+   f=e
+   e=(d+t1)&mask
+   d=c
+   c=b
+   b=a
+   a=(t1+t2)&mask
+  out=[a,b,c,d,e,f,g,h]
+  for j in range(8):state[j]=(state[j]+out[j])&mask
+ alphabet="0123456789abcdef"
+ result=""
+ for word in state:
+  for j in range(8):
+   result+=alphabet[(word>>(4*(7-j)))&15]
+ result
+
+# Dependencies must be declared, rooted inside the application and
+# verified using the current package source. No install scripts or
+# lockfile mutation during a normal build.
+
+plainname(key:str):bool=
+ validpackage(key)&&!(key in ["std","native","pkg","if","elif","else","for","in","while","break","continue","return","type","match","true","false","use","as"])
+
+normalized(s:str):str=s.replace(chr(13)+chr(10),chr(10))
+readpath(path:str):str=
+ match read(path):
+  Ok(text):return text
+  Err(reason):panic(path+": "+reason)
+ ""
+
+components(parent:str,rel:str):str=
+ parts:[str]=[]
+ if parent!="":parts=parent.split("/")
+ for part in rel.split("/"):
+  if part==".."&&parts.len!=0:
+   parts.pop()
+   continue
+  if part==""||!part.chars.all{scanner.word(ord(_))||_=="-"}:panic("expected a local path within the project")
+  parts.push(part)
+ if parts.len==0:panic("expected a dependency directory")
+ parts.join("/")
+
+# Request a native enumeration before touching an untrusted source path.
+# The only response here is data; the host will not execute dependency code.
+filesof(entries:[str],folder:str):[str]=
+ prefix=folder==""?"":folder+"/"
+ inside=false
+ files:[str]=[]
+ for path in entries:
+  if path==prefix+"thorn.toml":inside=true
+  elif inside&&path.ends("/thorn.toml"):break
+  elif inside&&path.ends(".th"):files.push(path)
+ files
+
+walkpackages(&cat:Catalog,owner:str,base:str,meta:{str:str},depth:int)=
+ if depth>=64:panic("package graph exceeds 64 levels")
+ cat.active[meta["name"]]=true
+ for title in meta.keys.sort:
+  if !title.starts("dep:"):continue
+  key=title[4:]
+  if cat.active.get(key,false):panic("package cycle involving "+key)
+  cat.allows[owner+":"+key]=true
+  folder=components(base,meta[title])
+  if key in cat.seen:
+   if cat.seen[key]!=folder:panic("different directories for package "+key)
+   continue
+  manifest=folder+"/thorn.toml"
+  if !(manifest in cat.entries):
+   cat.pending=folder
+   return
+  text=normalized(readpath(manifest))
+  package=readmanifest(text)
+  if package["name"]!=key:panic("package name does not match "+key)
+  if "native" in package:panic("dependency "+key+" cannot include a native bridge")
+  prefix=folder+"/src/"
+  units:{str:str}={}
+  for file in filesof(cat.entries,folder):
+   if file.starts(prefix)&&file.ends(".th"):
+    unit=file[prefix.len:-3].replace("/",".")
+    if unit in units:panic("repeated dependency module")
+    units[unit]=file
+  if !("lib" in units)||"main" in units:panic("dependency needs src/lib.th and no src/main.th")
+  data:[u8]=[]
+  digestfield(&data,text)
+  for unit in units.keys.sort:
+   source=normalized(readpath(units[unit]))
+   digestfield(&data,unit)
+   digestfield(&data,source)
+   alias=unit=="lib"?"pkg/"+key:"pkg/"+key+"/"+unit.replace(".","/")
+   cat.modules[alias]=source
+  cat.pins[key]=package["version"]+" "+folder+" sha256:"+fingerprint(data)
+  cat.seen[key]=folder
+  walkpackages(&cat,key,folder,package,depth+1)
+  if cat.pending!="":return
+ cat.active[meta["name"]]=false
+
+marker():str="# Generated by thorn lock. Format v1; commit this with the vendored sources."+chr(10)
+makepins(&cat:Catalog,meta:{str:str}):str=
+ walkpackages(&cat,"","",meta,0)
+ if cat.pending!="":return ""
+ nl=chr(10)
+ pin=marker()+"root "+meta["name"]+" "+meta["version"]+nl
+ for title in meta.keys.sort:
+  if title.starts("dep:"):pin+="direct "+title[4:]+nl
+ for key in cat.pins.keys.sort:pin+="package "+key+" "+cat.pins[key]+nl
+ pin
+
+plans(&cat:Catalog,op:str,add:str,meta:{str:str},text:str):[str]=
+ fresh=makepins(&cat,meta)
+ if cat.pending!="":return ["scan",cat.pending]
+ previous=""
+ if "thorn.lock" in cat.entries:
+  previous=readpath("thorn.lock")
+  if !normalized(previous).starts(marker()):panic("not a generated thorn.lock")
+ if op!="lock"&&(cat.pins.len!=0||previous!="")&&normalized(previous)!=fresh:panic("missing or stale thorn.lock: review dependency changes, then run thorn lock")
+ if op=="deps":return ["pins",fresh]
+ changed=""
+ if op=="add":
+  folder=components("",add)
+  path=folder+"/thorn.toml"
+  if !(path in cat.entries):return ["scan",folder]
+  child=readmanifest(readpath(path))
+  key=child["name"]
+  if "dep:"+key in meta:panic("already depends on "+key)
+  nl=chr(10)
+  q=chr(34)
+  changed=text.trim+nl
+  if !text.lines.any{_.split("#")[0].trim=="[dependencies]"}:changed+=nl+"[dependencies]"+nl
+  changed+=key+" = "+q+add+q+nl
+  updated=readmanifest(changed)
+  replacement=Catalog(cat.entries,"",{},{},{},{},{})
+  fresh=makepins(&replacement,updated)
+  if replacement.pending!="":return ["scan",replacement.pending]
+ if op in ["lock","add"]:return ["savepins",fresh,previous,text,changed]
+ for file in filesof(cat.entries,""):
+  if file.starts("src/")&&file.ends(".th"):
+   title=file[4:-3]
+   if title in cat.modules||title.starts("pkg/")||title.starts("std/")||title=="native":panic("reserved project module")
+   cat.modules[title]=normalized(readpath(file))
+ []
+
+readmanifest(meta:str):{str:str}=
+ if meta=="":err("thorn.toml",1,"missing thorn.toml")
+ props:{str:str}={}
+ header=false
+ deps=false
+ line=0
+ for row in meta.lines:
+  line+=1
+  statement=row.split("#")[0].trim
+  if statement==""||row.trim.starts("#"):continue
+  if statement=="[package]"&&!header:
+   header=true
+   continue
+  if statement=="[dependencies]"&&header&&!deps:
+   deps=true
+   continue
+  keyvalue=statement.split("=")
+  if !header||keyvalue.len!=2:err("thorn.toml",line,"expected package or dependency fields")
+  key=keyvalue[0].trim
+  if deps:
+   if !plainname(key):err("thorn.toml",line,"invalid dependency name")
+   key="dep:"+key
+  elif !(key in ["name","edition","version","native"]):err("thorn.toml",line,"unsupported package key "+key)
+  if key in props:err("thorn.toml",line,"duplicate key "+key)
+  raw=keyvalue[1].trim
+  if raw.len<2||raw[0]!=chr(34)||raw[-1]!=chr(34):err("thorn.toml",line,"expected a quoted field")
+  value=raw[1:-1]
+  if chr(34) in value||chr(92) in value||value.chars.any{ord(_)<32}:err("thorn.toml",line,"invalid character")
+  props[key]=value
+ if !plainname(props.get("name","")):err("thorn.toml",1,"expected a lowercase package name")
+ if props.get("edition","")!="v1":err("thorn.toml",1,"expected edition v1")
+ parts=props.get("version","").split(".")
+ if parts.len!=3:err("thorn.toml",1,"expected a three-part version")
+ for component in parts:
+  if !component||component.len>10||!component.chars.all{scanner.digit(ord(_))}:err("thorn.toml",1,"expected a decimal version")
+  if int(component)>4294967295||str(int(component))!=component:err("thorn.toml",1,"invalid version")
+ if "native" in props&&props["native"]!="bridge-v1":err("thorn.toml",1,"unknown native bridge version")
+ props
+
+# Compact the original token spellings, then lex and parse a second time.
+# If a gap changed any token, leave all files untouched.
+utf8bytes(text:str):[u8]=
+ buf:[u8]=[]
+ for ch in text:appendutf8(&buf,ord(ch))
+ buf
+
+needsblank(a:str,b:str):bool=
+ if a in ["if","elif","while","for","in","!in","match","return","type"]||b in ["in","!in"]:return true
+ if scanner.word(ord(a[-1]))&&scanner.word(ord(b[0])):return true
+ tokens=scanner.scan(utf8bytes(a+b),false)
+ tokens.len!=9||tokens[2]!=utf8bytes(a).len
+
+compactlayout(text:str,v1:bool,verify:bool):[str]=
+ graph=G([],{},{},{},[],[],"",{},{},{},{},{},{},{},[],"format","","",v1,false,false,false,Catalog([],"",{},{},{},{},{}))
+ parse(&graph,"format",text,true,1)
+ raw=scanner.scan(utf8bytes(text),true)
+ stream:[str]=[]
+ out=""
+ blank=false
+ pos=0
+ depth=0
+ widths=[0]
+ start=0
+ for line in text.split(chr(10)):
+  placement=[0]
+  charpos=0
+  for ch in line:
+   length=utf8bytes(ch).len
+   charpos+=1
+   for j in range(length):placement.push(charpos)
+  stop=start+placement.len
+  prev=""
+  last=0
+  while pos<raw.len&&raw[pos+1]<stop:
+   k=raw[pos]
+   lo=raw[pos+1]
+   hi=raw[pos+2]
+   pos+=3
+   stream.push(str(k))
+   if k==1:
+    widths.push(hi-lo)
+    continue
+   if k==2:
+    widths.pop()
+    continue
+   if k in [3,4]:continue
+   last=placement[hi-start]
+   token=line[placement[lo-start]:last]
+   stream.push(token)
+   if verify:continue
+   if token in [")","]",chr(125)]:depth=max(0,depth-1)
+   if prev=="":
+    if blank&&out!="":out+=chr(10)
+    blank=false
+    out+=" "*(widths.len-1+depth)
+   elif needsblank(prev,token):out+=" "
+   out+=token
+   if token in ["(","[",chr(123)]:depth+=1
+   prev=token
+  start=stop
+  if verify:continue
+  tail=line[last:].trim
+  if tail.starts("#"):
+   if prev!="":out+=" "
+   else:
+    if blank&&out!="":out+=chr(10)
+    blank=false
+    level=widths.len-1+depth
+    if depth==0:
+     margin=0
+     while margin<line.len&&line[margin] in [" ",chr(9)]:margin+=1
+     level=0
+     for width in widths:
+      if width<margin:level+=1
+    out+=" "*level
+   out+=tail
+  elif tail!="":panic("unexpected source fragment")
+  if prev!=""||tail!="":out+=chr(10)
+  else:blank=true
+ if verify:return stream
+ if stream!=compactlayout(out,v1,true):panic("formatting would change tokens; no changes made")
+ [out]
+
+formatfiles(argv:[str],entries:[str]):[str]=
+ files:[str]=[]
+ check=false
+ v1=false
+ for option in argv[1:]:
+  if option=="--check":check=true
+  elif option=="--v1":v1=true
+  elif !option.starts("-")&&option.ends(".th"):files.push(option)
+  else:panic("expected --v1, --check or a .th file")
+ if files.len==0:
+  files=entries
+  v1=true
+ changed:[str]=[check?"differences":"format"]
+ prev=""
+ for path in files.sort:
+  if prev==path:continue
+  prev=path
+  source=""
+  match read(path):
+   Ok(content):source=content
+   Err(reason):panic(reason)
+  nl=chr(10)
+  crlf=chr(13)+nl
+  lf=source.replace(crlf,nl)
+  after=compactlayout(lf,v1,false)[0]
+  if lf==after:continue
+  changed.push(path)
+  changed.push(source)
+  changed.push(crlf in source?after.replace(nl,crlf):after)
+ changed
+
+portable(name:str):bool=
+ if !plainname(name)||name.len>64||name in ["aux","con","nul","prn"]:return false
+ !(name.len==4&&name[:3] in ["lpt","com"]&&scanner.digit(ord(name[3])))
+
+# A package is a sequence of length-prefixed UTF-8 records. The host
+# copies bytes and checks boundaries; metadata, pins and restrictions
+# are checked here for both producers and consumers.
+distribution(argv:[str],entries:[str]):[str]=
+ image:[str]=[]
+ pack=argv[0]=="pack"
+ if argv.len!=(pack?1:4):panic("expected pack or fetch NAME@VERSION FILE SHA256")
+ if pack:
+  if !("thorn.toml" in entries):return ["scan",""]
+  image.push(normalized(readpath("thorn.toml")))
+  byname:{str:str}={}
+  for path in filesof(entries,""):
+   if !path.starts("src/"):continue
+   unit=path[4:-3].replace("/",".")
+   if unit in byname:panic("duplicate package module")
+   byname[unit]=path
+  for unit in byname.keys.sort:
+   image.push(unit)
+   image.push(normalized(readpath(byname[unit])))
+ else:
+  if entries.len==0:
+   readmanifest(readpath("thorn.toml"))
+   if "://" in argv[2]:panic("standalone fetch currently accepts local images only")
+   return ["framed",argv[2]]
+  image=entries
+ if image.len<3||image.len%2==0||image.len>2049:panic("expected a manifest and up to 1024 modules")
+ meta=readmanifest(image[0])
+ if "native" in meta||meta.keys.any{_.starts("dep:")}:panic("only standalone source libraries can be distributed")
+ name=meta["name"]
+ if !portable(name):panic("expected a portable package name")
+ version=meta["version"]
+ id=name+"@"+version
+ previous=""
+ lib=false
+ for j in range(1,image.len,2):
+  key=image[j]
+  components=key.split(".")
+  if key.len>128||components.len>16||!components.all{portable(_)}:panic("invalid package module")
+  if key<=previous:panic("expected unique sorted package modules")
+  if key=="lib":lib=true
+  if key=="main":panic("only source libraries can be installed")
+  previous=key
+ if !lib:panic("missing source library entry")
+ data:[u8]=[]
+ for record in image:
+  if normalized(record)!=record:panic("non-canonical package record")
+  digestfield(&data,record)
+  if data.len>8388608:panic("source package exceeds 8 MiB")
+ pin=fingerprint(data)
+ if pack:return ["pack",id,"sha256:"+pin,name+"-"+version+".thpkg"]+image
+ key=argv[3].lower
+ if key.starts("sha256:"):key=key[7:]
+ if key!=pin:panic("source package SHA-256 mismatch; nothing installed")
+ if argv[1]!=id:panic("unexpected package name or version")
+ ["fetch",id,"sha256:"+pin,name+"-"+version.replace(".","-")]+image
+
+template(argv:[str]):[str]=
+ lib=argv.len==3&&argv[1]=="--lib"
+ if !lib&&argv.len!=2:panic("expected new [--lib] NAME")
+ folder=argv[-1]
+ name=folder.split("/")[-1].replace("-","_")
+ if !plainname(name):panic("expected a lowercase project name")
+ q=chr(34)
+ nl=chr(10)
+ manifest="[package]"+nl+"name = "+q+name+q+nl+"version = "+q+"0.1.0"+q+nl+"edition = "+q+"v1"+q+nl
+ if lib:
+  code="twice(n:int)=n*2"+nl
+  probe="use lib"+nl+"if lib.twice(21)!=42:panic("+q+"wrong answer"+q+")"+nl
+  return ["new",folder,"thorn.toml",manifest,"src/lib.th",code,"tests/library.th",probe]
+ main="use greeting"+nl+"print(greeting.hello(args[0]??"+q+"world"+q+"))"+nl
+ hello="hello(name:str)="+q+"Hello, "+chr(123)+"name"+chr(125)+"!"+q+nl
+ test="use greeting"+nl+"if greeting.hello("+q+"Thorn"+q+")!="+q+"Hello, Thorn!"+q+":panic("+q+"unexpected greeting"+q+")"+nl
+ ["new",folder,"thorn.toml",manifest,"src/main.th",main,"src/greeting.th",hello,"tests/greeting.th",test]
+
+# The returned list is an OS plan, never a shell fragment. Unknown
+# options and arbitrary destination paths are not silently ignored.
+route(argv:[str],entries:[str],library:str,version:str):[str]=
+ if argv.len==0:panic("expected new, check, emit-c, build, run or test")
+ op=argv[0]
+ if op=="new":return template(argv)
+ if op=="fmt":return formatfiles(argv,entries)
+ if op in ["pack","fetch"]:return distribution(argv,entries)
+ if op in ["version","--version"]&&argv.len==1:return ["print","thorn "+version]
+ if op in ["add","lock","deps"]:
+  if argv.len!=(op=="add"?2:1):panic("expected add PATH, lock or deps")
+  if !("thorn.toml" in entries):return ["scan",""]
+  text=readpath("thorn.toml")
+  props=readmanifest(text)
+  catalog=Catalog(entries,"",{},{},{},{},{})
+  return plans(&catalog,op,argv[-1],props,text)
+ if !(op in ["run","build","check","emit-c","test"]):panic("unsupported standalone command")
+ path=""
+ output=""
+ web=false
+ exports=false
+ v1=false
+ i=1
+ while i<argv.len:
+  word=argv[i]
+  i+=1
+  if word=="--web"&&op=="build"&&argv.len==2:
+   web=true
+   continue
+  if word=="--"&&op=="run":break
+  if word=="--v1":
+   v1=true
+   continue
+  if word=="--"&&op=="check":continue
+  if word=="--help"&&op=="check":return ["print","thorn check [--v1 [--library]] [--diagnostic-format text|json] FILE.th"]
+  if word=="--library"&&op=="check"&&!exports:
+   exports=true
+   continue
+  if word=="--diagnostic-format=json"&&op=="check":continue
+  if word=="--diagnostic-format"&&i<argv.len&&op=="check":
+   if !(argv[i] in ["text","json"]):
+    print("unknown diagnostic format")
+    exit(1)
+   i+=1
+   continue
+  if word=="-o"&&op in ["build","emit-c"]&&i<argv.len&&output=="":
+   output=argv[i]
+   if output==""||output.starts("-"):panic("invalid output")
+   i+=1
+   continue
+  if word.starts("-")||!word.ends(".th")&&op!="build"||path!="":panic("expected a single .th input")
+  path=word
+ root=path==""?library:""
+ native=false
+ cat=Catalog(entries,"",{},{},{},{},{})
+ if path=="":
+  v1=true
+  if !("thorn.toml" in entries):return ["scan",""]
+  text=readpath("thorn.toml")
+  props=readmanifest(text)
+  action=plans(&cat,op,"",props,text)
+  if action.len>0:return action
+  pkg=props["name"]
+  native="native" in props
+  lib="lib" in cat.modules
+  if lib==("main" in cat.modules):panic("expected either a library or an application")
+  if lib:
+   if web:panic("a browser project needs an executable")
+   if op=="run":panic("a library has no executable; run thorn test")
+   compilefile("src/lib.th","",root,true,true,true,native,false,cat)
+   if op!="test":return ["print","checked "+pkg+" (source library)"]
+  if op=="test":
+   # Test programs must not mask an application that fails to build.
+   # The host links this preflight without executing its entry point.
+   tests=["test",lib?"":compilefile("src/main.th","",root,false,true,false,native,false,cat)]
+   for name in filesof(entries,"").sort:
+    if name.starts("tests/")&&name.ends(".th")&&!("/" in name[6:]):
+     tests.push(name[6:])
+     tests.push(compilefile(name,"src/",root,false,true,false,native,false,cat))
+   if tests.len==2:return ["error","no tests in tests/*.th"]
+   return tests
+  path="src/main.th"
+  if op=="build"&&output=="":output="target/"+pkg
+ elif op=="test":panic("test requires a package")
+ if op=="build"&&output=="":output=path.ends(".th")?path[:-3]:path
+ if output==path:return ["error","cannot replace the source; pass -o with a fresh output name"]
+ if exports&&!v1:
+  print("--library requires --v1")
+  exit(1)
+ program=compilefile(path,"",root,exports,v1,op=="check",native,web,cat)
+ if exports:return ["print",program]
+ if op=="check":
+  if jsonmode():return ["print",chr(123)+jsontext("version")+":1,"+jsontext("diagnostics")+":[]"+chr(125)]
+  return ["checked"]
+ if op=="emit-c"&&output!="":return ["emit-file",program+chr(10),output]
+ if op=="emit-c":return ["print",program]
+ if op=="run":return ["run",program]+argv[i:]
+ if web:return ["web",program,output+".wasm"]
+ ["build",program,output]
+
+# Declare the four C host entry points as roots of the compiler graph.
+# The OS invokes them through generated symbols, never via this branch.
+if false:
+ route([],[],"","")
+ event("",[],"")
+ editorquery([],[],"")
+ report([],"",false)
+print(compile(args[0]))

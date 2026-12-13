@@ -18,7 +18,8 @@ This is the handoff file for anyone who works on Thorn, AI agent or person. It c
 | 8. Applications and distribution | [Lap viewer](examples/lap_viewer), WebAssembly and source packages | [Implemented, measured and independently reviewed](docs/decisions/phase-8.md#independent-review) |
 | 9. Predictable numerical kernels | [Fixed-step simulation and audio](examples/realtime) | [Implemented, measured on Linux and independently reviewed](docs/decisions/phase-9.md#independent-review) |
 | 10. Accelerated compute | [Heat grid](examples/heat_grid) | [Implemented, measured on Windows and independently reviewed](docs/decisions/phase-10.md#independent-review) |
-| 11+. Domains | Self-hosting and freestanding targets | Planned |
+| 11. Self-hosting | [Standalone compiler](bootstrap) | [Experimental: Linux x86-64 with GCC](docs/decisions/phase-11.md) |
+| 12. Constrained and freestanding targets | Bare-metal example | Planned |
 
 **Phase status:** [Phase 5](#phase-5-usable-for-real-software) is complete. [Phase 6](#phase-6-ai-learnability-at-scale) is ready to start, but no study has been launched; coordinate the pilot in [#12](https://github.com/skylarryan212-maker/Thorn/issues/12). Phase 4 stays open as continuous work: [#38](https://github.com/skylarryan212-maker/Thorn/issues/38) tracks performance. [#39](https://github.com/skylarryan212-maker/Thorn/issues/39) added a configurable Unix build cache budget. Keep the independent Phase 4 architecture and optimization reviews separate ([#24](https://github.com/skylarryan212-maker/Thorn/issues/24), [#34](https://github.com/skylarryan212-maker/Thorn/issues/34)).
 
@@ -412,7 +413,7 @@ See the [future roadmap](docs/roadmap.md) for the proposed sequence and the [62-
 | 8. Applications and distribution | [Desktop and browser apps](examples/lap_viewer) with [pinned dependencies](docs/projects.md#sharing-source-packages). |
 | 9. Real-time and numerical software | [Checked kernels](docs/decisions/phase-9.md), [simulation and audio](examples/realtime). |
 | 10. Accelerated compute | [OpenCL/CPU grid, typed buffers and evidence](docs/decisions/phase-10.md). |
-| 11. Self-hosting | Build Thorn with a Thorn-built compiler and verify parity. |
+| 11. Self-hosting | [Bootstrap from the pinned Rust seed, test stage 2, verify fixed-point builds](docs/decisions/phase-11.md). |
 | 12. Constrained and freestanding targets | Build and run without assuming a desktop OS or a heap. |
 
 - [x] Explicit task ownership, bounded queues, checked worker effects, cooperative cancellation and shutdown.
@@ -420,6 +421,7 @@ See the [future roadmap](docs/roadmap.md) for the proposed sequence and the [62-
 - [ ] Independently review the worker boundary and confirm the native CI matrix before release.
 - [x] Build and distribute the same [lap viewer](examples/lap_viewer) for desktop and browser, restore pinned sources offline and [independently check the result](docs/decisions/phase-8.md#independent-review).
 - [x] Run a two-dimensional [heat grid](examples/heat_grid) on GPU and CPU; [verify ownership, output, transfers, fallback and crossover](docs/decisions/phase-10.md#independent-review).
+- [x] Use the [opt-in Linux bootstrap](bootstrap/README.md) to compile the compiler, reproduce the output and test stage 2. Keep the Rust compiler as the default.
 
 ## Ideas to test, not decisions
 

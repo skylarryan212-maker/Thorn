@@ -1,0 +1,189 @@
+# Portable compiler core. Work in UTF-8 bytes, not scalar offsets:
+# diagnostics and interpolation spans use byte positions in the source graph.
+# No mutable globals, native calls, files or generated-code shortcuts.
+peek(s:[u8],i:int):int=i<s.len?int(s[i]):0
+digit(c:int)=c>=48&&c<=57
+letter(c:int)=c>=65&&c<=90||c>=97&&c<=122||c==95
+word(c:int)=letter(c)||digit(c)
+space(c:int)=c==32||c==9
+emit(&tokens:[int],kind:int,lo:int,hi:int)=
+ tokens.push(kind)
+ tokens.push(lo)
+ tokens.push(hi)
+
+# Return the position after a decimal, binary, octal or hexadecimal
+# literal. The host converts the exact bounded spelling to i128 or f64.
+number(s:[u8],start:int):int=
+ i=start
+ c=peek(s,i+1)
+ if s[i]==48&&(c==120||c==88||c==98||c==66||c==111||c==79):
+  i+=2
+  while word(peek(s,i)):i+=1
+  return i
+ while digit(peek(s,i))||peek(s,i)==95:i+=1
+ if peek(s,i)==46&&digit(peek(s,i+1)):
+  i+=1
+  while digit(peek(s,i))||peek(s,i)==95:i+=1
+ if peek(s,i)==101||peek(s,i)==69:
+  sign=peek(s,i+1)==43||peek(s,i+1)==45
+  power=i+(sign?2:1)
+  if digit(peek(s,power)):
+   i=power
+   while digit(peek(s,i)):i+=1
+ i
+
+# Find the next token after a complete double-quoted string,
+# respecting doubled braces, nested expressions and escaped quotes.
+# Decoding escapes and exact invalid-literal diagnostics stay in the host.
+# Only a token that can begin a value turns a top-level '?' into a
+# conditional. Other '?'s leave the following colon for the format spec.
+startvalue(s:[u8],at:int):bool=
+ i=at
+ while space(peek(s,i))||peek(s,i)==13:i+=1
+ c=peek(s,i)
+ if c==34||digit(c)||c==40||c==91||c==123:return true
+ if c==45||c==33:return punct(s,i)==1
+ if !letter(c):return false
+ name=""
+ while word(peek(s,i)):
+  if name.len>8:return true
+  name+=chr(int(s[i]))
+  i+=1
+ !(name in ["elif","else","while","for","in","break","continue","return","type"])
+
+interpolation(s:[u8],at:int):int=
+ i=at
+ depth=0
+ pending=0
+ while i<s.len:
+  c=peek(s,i)
+  i+=1
+  if c==0||c==10:return i
+  if c==40||c==91||c==123:depth+=1
+  elif c==41||c==93:depth=max(0,depth-1)
+  elif c==125:
+   if depth==0:return i
+   depth-=1
+  elif c==63&&depth==0:
+   if peek(s,i)==63:i+=1
+   elif startvalue(s,i):pending+=1
+  elif c==58&&depth==0:
+   if pending>0:pending-=1
+   else:
+    while i<s.len&&peek(s,i)!=125&&peek(s,i)!=10&&peek(s,i)!=0:i+=1
+    return min(i+1,s.len)
+  elif c==34:
+   while i<s.len&&peek(s,i)!=34&&peek(s,i)!=10&&peek(s,i)!=0:
+    if peek(s,i)==92:i+=1
+    i+=1
+   i=min(s.len,i+1)
+ i
+
+quoted(s:[u8],start:int):int=
+ i=start+1
+ while i<s.len:
+  c=peek(s,i)
+  i+=1
+  if c==10||c==34:return i
+  if c==92&&i<s.len:
+   if peek(s,i)==117&&peek(s,i+1)==123:
+    i+=2
+    while i<s.len&&peek(s,i)!=125:i+=1
+   i=min(i+1,s.len)
+  elif c==123:
+   n=peek(s,i)
+   if n==123:i+=1
+   elif word(n)||space(n)||n==40||n==91||n==45||n==33:i=interpolation(s,i)
+  elif c==125&&peek(s,i)==125:i+=1
+ i
+
+# Maximal munch, including !in only at an identifier boundary.
+punct(s:[u8],i:int):int=
+ a=peek(s,i)
+ b=peek(s,i+1)
+ c=peek(s,i+2)
+ if a==47&&b==47&&c==61||a==60&&b==60&&c==37:return 3
+ if a==33&&b==105&&c==110&&!word(peek(s,i+3)):return 3
+ if a==b&&(a==47||a==42||a==60||a==62||a==38||a==124||a==63):return 2
+ if a==45&&b==62:return 2
+ if b==61&&(a==43||a==45||a==42||a==47||a==37||a==61||a==33||a==60||a==62):return 2
+ if b==37&&(a==43||a==45||a==42):return 2
+ if a==33||a>=37&&a<=38||a>=40&&a<=47||a>=58&&a<=63||a==91||a==93||a==94||a==123||a==124||a==125:return 1
+ 0
+
+# Triples (kind,start,end), relative to the module or interpolated fragment.
+# 1 indent, 2 dedent, 3 newline, 4 EOF, 5 name, 6 number, 7 string,
+# 8 operator. Negative tags preserve the first diagnostic and stop scanning.
+scan(s:[u8],layout:bool):[int]=
+ tokens:[int]=[]
+ indents=[0]
+ start_line=layout
+ last_layout=true
+ depth=0
+ i=0
+ while i<s.len:
+  if start_line:
+   first=i
+   while space(peek(s,i)):i+=1
+   if i==s.len:break
+   if peek(s,i)==13&&peek(s,i+1)==10:
+    i+=2
+    continue
+   if peek(s,i)==10:
+    i+=1
+    continue
+   if peek(s,i)==35:
+    while i<s.len&&s[i]!=10:i+=1
+    if i<s.len:i+=1
+    continue
+   width=i-first
+   if width>indents[-1]:
+    indents.push(width)
+    emit(&tokens,1,first,i)
+   else:
+    while width<indents[-1]:
+     indents.pop()
+     emit(&tokens,2,i,i)
+    if width!=indents[-1]:
+     emit(&tokens,-1,first,i)
+     return tokens
+   start_line=false
+  lo=i
+  c=peek(s,i)
+  if c==10:
+   i+=1
+   if depth==0&&layout:
+    if !last_layout:emit(&tokens,3,lo,i)
+    last_layout=true
+    start_line=true
+   continue
+  if space(c)||c==13:
+   i+=1
+   continue
+  if c==35:
+   while i<s.len&&s[i]!=10:i+=1
+   continue
+  last_layout=false
+  if letter(c):
+   while word(peek(s,i)):i+=1
+   emit(&tokens,5,lo,i)
+  elif digit(c):
+   i=number(s,i)
+   emit(&tokens,6,lo,i)
+  elif c==34:
+   i=quoted(s,i)
+   emit(&tokens,7,lo,i)
+  else:
+   n=punct(s,i)
+   if n==0:
+    emit(&tokens,-2,i,i)
+    return tokens
+   if c==40||c==91||c==123:depth+=1
+   if c==41||c==93||c==125:depth=max(0,depth-1)
+   i+=n
+   emit(&tokens,8,lo,i)
+ if layout:
+  if !last_layout:emit(&tokens,3,i,i)
+  for j in range(1,indents.len):emit(&tokens,2,i,i)
+ emit(&tokens,4,i,i)
+ tokens

@@ -1,0 +1,105 @@
+use scanner
+
+# Count leading UTF-8 bytes. The host pins offsets to character boundaries.
+column(prefix:[u8]):int=
+ n=1
+ for x in prefix:
+  if x<128||x>=192:n+=1
+ n
+
+# Render both check errors and CLI carets, keeping optional fields genuinely
+# absent. line==0 means that the source file could not be read.
+jsontext(s:str):str=
+ out="\""
+ for x in s:
+  c=ord(x)
+  if c==34||c==92:out+="\\"+x
+  elif c==10:out+="\\n"
+  elif c==13:out+="\\r"
+  elif c==9:out+="\\t"
+  elif c<32:out+="\\u{c:04x}"
+  else:out+=x
+ out+"\""
+
+diagnostic(json:bool,path:str,code:str,message:str,help:str,hint:bool,text:str,line:int,col:int,stop:int,last:int):str=
+ if json:
+  span="null"
+  if line!=0:span="{{\"start\":{{\"line\":{line},\"column\":{col}}},\"end\":{{\"line\":{stop},\"column\":{last}}}}}"
+  extra=hint?jsontext(help):"null"
+  return "{{\"version\":1,\"diagnostics\":[{{\"severity\":\"error\",\"code\":{jsontext(code)},\"path\":{jsontext(path)},\"span\":{span},\"message\":{jsontext(message)},\"help\":{extra}}}]}}"
+ width=stop==line?max(1,last-col):1
+ gutter=str(line)
+ out="{path}:{line}:{col}: error: {message}\n{gutter} | {text}\n"
+ out+=" "*gutter.len+" | "+" "*(col-1)+"^"*width+"\n"
+ if hint:out+="help: {help}\n"
+ out
+
+# Format spec parsing and compatibility. Never overflow Thorn int while
+# reading the unsigned width. Compare significant digits before applying
+# the much smaller display limits, preserving error order on 64-bit hosts.
+alignment(c:int)=c==60||c==62||c==94
+codeat(a:[int],i:int):int=i<a.len?a[i]:-1
+digitsvalue(a:[int],&i:int):int=
+ while codeat(a,i)==48:i+=1
+ at=i
+ n=0
+ limit="18446744073709551615"
+ direction=0
+ while scanner.digit(codeat(a,i)):
+  j=i-at
+  if j==20:return -1
+  if direction==0:direction=a[i]-ord(limit[j])
+  n=min(1001,n*10+a[i]-48)
+  i+=1
+ i-at==20&&direction>0?-1:n
+
+formatspec(a:[int],kind:int):[int]=
+ i=0
+ fill=32
+ align=0
+ sign=45
+ zero=0
+ comma=0
+ precision=-1
+ ty=0
+ if alignment(codeat(a,1)):
+  fill=a[0]
+  align=a[1]
+  i=2
+ elif alignment(codeat(a,0)):
+  align=a[0]
+  i=1
+ c=codeat(a,i)
+ if c==43||c==45||c==32:
+  sign=c
+  i+=1
+ if codeat(a,i)==48:
+  zero=1
+  i+=1
+ width=digitsvalue(a,&i)
+ if width<0:return [-1]
+ if codeat(a,i)==44:
+  comma=1
+  i+=1
+ if codeat(a,i)==46:
+  i+=1
+  if !scanner.digit(codeat(a,i)):return [-2]
+  precision=digitsvalue(a,&i)
+  if precision<0:return [-3]
+  if precision>100:return [-4]
+ if i<a.len:
+  ty=a[i]
+  i+=1
+ if i!=a.len:return [-5]
+ if width>1000:return [-6]
+ if kind!=0:
+  if fill>127:return [-7]
+  plain=comma==0&&sign==45&&zero==0
+  general=ty==0||chr(ty) in "fFeEgG%"
+  ok=false
+  if kind==1:ok=general||chr(ty) in "dxXob"
+  elif kind==2:ok=general
+  elif kind==3:ok=plain&&(ty==0||ty==115)
+  elif kind==4:ok=plain&&ty==0&&precision<0
+  if !ok:return [-8]
+ [fill,align,sign,zero,width,comma,precision,ty]
