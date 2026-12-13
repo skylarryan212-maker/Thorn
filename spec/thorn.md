@@ -197,7 +197,10 @@ joins and gets an ordered list or an error. Concurrent
 requests. Use exact functions or unmanaged captures only. The checker
 rejects global state, process I/O, native calls, dynamic dispatch, explicit
 exit/panic, implicit list unpacking checks and nested scopes in worker call
-graphs. Cancellation is cooperative; checked runtime traps remain fatal.
+graphs. [Streaming handlers](../docs/tasks.md#request-streams) in
+`http.serve_stream` additionally allow request lines, counters and
+request-local `std.sqlite` calls. Cancellation is cooperative; checked
+runtime traps remain fatal.
 
 ## Built-in functions
 

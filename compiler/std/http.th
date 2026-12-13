@@ -53,6 +53,17 @@ _dispatch(raw:str,handler):str!str=
 # Starts an explicit worker scope; always closes an idle listener before returning.
 serve(limit:int,workers:int,queue:int,timeout_ms:int,handler):str!str=
  _serve(limit,workers,queue,timeout_ms,{raw->_dispatch(raw,handler)})
+# Linux only, in an owned mode-0700 working directory.
+listen_private():()!str=
+ h.listen_private()?
+ ()
+# A handler sees the head only; pull lines until EOF. Requires an
+# explicit listener. Use listen_private() for trusted proxy headers.
+serve_stream(limit:int,workers:int,queue:int,timeout_ms:int,handler):str!str=
+ _stream(limit,workers,queue,timeout_ms,{raw->_dispatch(raw,handler)})
+# Includes the final LF. Empty = end. An unterminated last line is an error.
+body_line():str!str=_line()?
+stats():str!str=_stats()?
 listen(port:int):int!str=
  p=h.listen(port)
  if p<0:return Err("cannot listen on loopback port {port}")

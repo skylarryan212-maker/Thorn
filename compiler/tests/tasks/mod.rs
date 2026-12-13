@@ -153,3 +153,35 @@ for i in range(3):
         )
     );
 }
+
+#[test]
+fn streaming_effects_follow_the_call_path() {
+    let d = Scratch::project();
+    let shared = r#"use std.http
+use std.tasks
+use std.sqlite as sql
+data()=
+ db=sql.open(":memory:")?
+ sql.close(db)?
+ "ok"
+route(r:http.Request)=http.Response(200,"text/plain",data()??"error")
+job(x:str):str!str=data()?
+"#;
+    // Visit a single specialization through both scopes in each order.
+    let stream = "print(http.serve_stream(1,2,1,500,route)?)\n";
+    let map = "print(tasks.map([\"x\"],1,1,10,job)?)\n";
+    d.write("src/main.th", &format!("{shared}{stream}"));
+    d.ok(&["check"]);
+    for program in [
+        format!("{shared}{map}{stream}"),
+        format!("{shared}{stream}{map}"),
+        format!("{shared}print(http.serve(1,2,1,500,route)?)\n"),
+        "use std.http\njob(r:http.Request)=http.Response(200,\"text/plain\",(http.get(\"localhost\",80,\"/\")??http.Response(404,\"text/plain\",\"err\")).body)\nprint(http.serve_stream(1,2,1,500,job)?)\n".into(),
+        "use std.http\njob(r:http.Request)=http.Response(200,\"text/plain\",http.body_line()??\"\")\nprint(http.serve(1,2,1,500,job)?)\n".into(),
+    ] {
+        d.write("src/main.th", &program);
+        let out = d.invoke(&["check"]);
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && error.contains("a task cannot"), "{program}: {error}");
+    }
+}

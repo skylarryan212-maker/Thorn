@@ -1,0 +1,25 @@
+use std.http
+use std.sqlite as sql
+use api
+
+if args==["init"]:
+ db=sql.open("paddock.db")?
+ result=api.initialize(db)
+ sql.close(db)?
+ result?
+ print("schema 1")
+elif args.len>=1&&args[0] in ["serve","trial-loopback"]&&args.len<=5:
+ workers=int(args[1]??"4")?
+ queue=int(args[2]??"16")?
+ deadline=int(args[3]??"5000")?
+ if args[0]=="serve":
+  if args.len>4:exit(2)
+  http.listen_private()?
+ else:
+  # Isolated, trusted fixture host only. Never a fallback for serve.
+  if args.len!=5:exit(2)
+  print(http.listen(int(args[4])?)?)
+ print(http.serve_stream(0,workers,queue,deadline,api.route)?)
+else:
+ print("usage: paddock init | serve [workers queue deadline_ms]")
+ exit(2)

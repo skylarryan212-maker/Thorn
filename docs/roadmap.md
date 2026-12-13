@@ -12,7 +12,7 @@ The sequence below is proposed, not a release schedule. Later milestones can mov
 
 **Unlock:** Write safe multicore and networked services in Thorn, not just synchronous loopback demos.
 
-**Implementation:** [Worker scopes](tasks.md) and [concurrent Pitwall](../examples/pitwall_pool) with a same-host nginx deployment. [Scope, measurements and review status](decisions/phase-7.md). This work is independent of the Phase 6 study.
+**Implementation:** [Worker scopes](tasks.md) and [concurrent Pitwall](../examples/pitwall_pool) with a same-host nginx deployment. [Scope and measurements](decisions/phase-7.md); [concurrency review and native CI](decisions/phase-17.md#phase-7-review). This work is independent of the Phase 6 study.
 
 - Define task ownership, data sharing, cancellation, shutdown, and bounded queues. Start with explicit concurrency; keep sequential programs predictable.
 - Develop a supported service deployment path. Use an established external TLS terminator or library rather than inventing a cryptographic stack.
@@ -84,7 +84,7 @@ in the default compiler; it does not extend the experimental bootstrap CLI.
 
 ## Phases 13–24: From working examples to supported software
 
-The [detailed plan](roadmap-13-24.md) compares Thorn with established language ecosystems. Each planned phase has a new user-facing capability, end-to-end flagship, testable exit criteria and dependencies. Phase 13 has a [candidate](decisions/phase-13.md) under [#85](https://github.com/skylarryan212-maker/Thorn/issues/85); it still needs [an outside trial](https://github.com/skylarryan212-maker/Thorn/issues/88). The [Phase 14 library](decisions/phase-14.md) merged in [#89](https://github.com/skylarryan212-maker/Thorn/pull/89). The [Phase 15 release workspace](decisions/phase-15.md) merged in [#92](https://github.com/skylarryan212-maker/Thorn/pull/92). The [Phase 16 data candidate](decisions/phase-16.md) is tracked under [#94](https://github.com/skylarryan212-maker/Thorn/issues/94). Phase 6 and ongoing compiler performance work remain separate.
+The [detailed plan](roadmap-13-24.md) compares Thorn with established language ecosystems. Each planned phase has a new user-facing capability, end-to-end flagship, testable exit criteria and dependencies. Phase 13 has a [candidate](decisions/phase-13.md) under [#85](https://github.com/skylarryan212-maker/Thorn/issues/85); it still needs [an outside trial](https://github.com/skylarryan212-maker/Thorn/issues/88). The [Phase 14 library](decisions/phase-14.md) merged in [#89](https://github.com/skylarryan212-maker/Thorn/pull/89). The [Phase 15 release workspace](decisions/phase-15.md) merged in [#92](https://github.com/skylarryan212-maker/Thorn/pull/92). The [Phase 16 data workflow](decisions/phase-16.md) merged in [#105](https://github.com/skylarryan212-maker/Thorn/pull/105). The [Phase 17 API](decisions/phase-17.md) requires an independent human deployment and rollback under [#106](https://github.com/skylarryan212-maker/Thorn/issues/106). Phase 6 and ongoing compiler performance work remain separate.
 
 | Phase | Planned capability |
 | --- | --- |

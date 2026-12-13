@@ -1,4 +1,5 @@
-# Synchronous owner-thread handles. Finalize statements before close.
+# Synchronous, thread-local handles. In serve_stream a handle belongs to
+# exactly one request. Finalize statements before close.
 use std._host as h
 type Database(id:int)
 type Statement(id:int)

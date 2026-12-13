@@ -3,6 +3,7 @@ steady_ms():int
 pause_ms(int):int
 execute(str):int
 listen(int):int
+listen_private():str!str
 accept():str!str
 respond(str):int
 stop():int

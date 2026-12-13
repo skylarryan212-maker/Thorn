@@ -1,0 +1,91 @@
+use std.http
+use std.sqlite as sql
+use std.tasks
+use version
+
+initialize(db:sql.Database):()!str=
+ if sql.version(db)?!=0||sql.scalar(db,"SELECT count(*) FROM sqlite_master")?!="0":return Err("init requires an empty database")
+ sql.exec(db,"PRAGMA journal_mode=WAL")?
+ sql.migrate(db,[["CREATE TABLE laps(team INTEGER NOT NULL,lap INTEGER NOT NULL CHECK(lap BETWEEN 1 AND 1000000000),ms INTEGER NOT NULL CHECK(ms BETWEEN 10000 AND 1200000),PRIMARY KEY(team,lap)) WITHOUT ROWID","CREATE INDEX ranked ON laps(team,ms,lap)"]])?
+ ()
+
+# The repeatable key is (team,lap). Retrying the same batch after losing
+# the commit response cannot create duplicate laps. Last successful write wins.
+parse(line:str):(int,int)!str=
+ if line.len>22||!line.ends("\n"):return Err("bad batch")
+ pair=line[:-1].split(",")
+ if pair.len!=2:return Err("bad batch")
+ lap=int(pair[0])??0
+ ms=int(pair[1])??0
+ if lap<1||lap>1000000000||ms<10000||ms>1200000||line!="{lap},{ms}\n":return Err("bad batch")
+ (lap,ms)
+
+_receive(stmt:sql.Statement,team:int):str!str=
+ rows=0
+ while true:
+  line=http.body_line()??"!"
+  if !line:break
+  lap,ms=parse(line)?
+  sql.bind_int(stmt,1,team)?
+  sql.bind_int(stmt,2,lap)?
+  sql.bind_int(stmt,3,ms)?
+  if sql.step(stmt)?:return Err("unexpected result")
+  sql.reset(stmt)?
+  rows+=1
+ if !rows:return Err("bad batch")
+ if tasks.cancelled():return Err("cancelled")
+ "{\"stored\":"+str(rows)+"}"
+
+_insert(db:sql.Database,team:int):str!str=
+ sql.using(db,"INSERT INTO laps VALUES(?,?,?) ON CONFLICT(team,lap) DO UPDATE SET ms=excluded.ms",{_receive(_,team)})?
+
+_pick(stmt:sql.Statement,team:int):str!str=
+ sql.bind_int(stmt,1,team)?
+ if !sql.step(stmt)?:return "{}"
+ lap=sql.column(stmt,0)?
+ ms=sql.column(stmt,1)?
+ "{\"lap\":"+lap+",\"ms\":"+ms+"}"
+
+_query(db:sql.Database,team:int,target:str):str!str=
+ sql.exec(db,"PRAGMA busy_timeout=100")?
+ sql.exec(db,"PRAGMA cache_size=-512")?
+ sql.exec(db,"PRAGMA synchronous=FULL")?
+ if sql.version(db)?!=1:return Err("schema")
+ if target=="/ready":
+  sql.exec(db,"SELECT team,lap,ms FROM laps LIMIT 0")?
+  return "{\"ready\":true}"
+ if target=="/v1/laps":return sql.transaction(db,{_insert(_,team)})?
+ order=target=="/v1/best"?"ms,lap":"lap DESC"
+ sql.using(db,"SELECT lap,ms FROM laps WHERE team=? ORDER BY "+order+" LIMIT 1",{_pick(_,team)})?
+
+_data(team:int,target:str):str!str=
+ db=sql.existing("paddock.db")?
+ result=_query(db,team,target)
+ sql.close(db)?
+ result?
+
+_reply(status:int,data:str)=http.Response(status,"application/json",data)
+route(r:http.Request):http.Response=
+ # Only the dedicated proxy account can open the Unix socket. Its client
+ # certificate policy sets the identity; the payload never specifies team.
+ actor=r.headers.get("x-paddock","")
+ if actor !in ["red","blue","observer","ops"]:return _reply(403,"{}")
+ if r.method=="GET"&&r.target=="/health":return _reply(200,"{\"api\":"+str(version.level())+"}")
+ if r.method=="GET"&&r.target=="/metrics":
+  if actor!="ops":return _reply(403,"{}")
+  match http.stats():
+   Ok(metrics):return _reply(200,metrics)
+   Err(_):return _reply(500,"{}")
+ if r.method=="GET"&&r.target=="/ready":
+  if actor!="ops":return _reply(403,"{}")
+  match _data(0,r.target):
+   Ok(ok):return _reply(200,ok)
+   Err(_):return _reply(503,"{}")
+ write=r.method=="POST"&&r.target=="/v1/laps"
+ read=r.method=="GET"&&(r.target=="/v1/best"||version.level()>=2&&r.target=="/v2/latest")
+ if !read&&!write:return _reply(404,"{}")
+ if actor=="ops"||write&&actor=="observer":return _reply(403,"{}")
+ team=actor=="blue"?2:1
+ match _data(team,r.target):
+  Ok(data):_reply(200,data)
+  Err(reason):_reply(reason=="bad batch"?400:503,"{}")

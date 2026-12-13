@@ -269,7 +269,7 @@ static bool key_match(const char *p,size_t n,const char *lower) {
 }
 /* Reject conflicting framing. An absent length on a response means read until
    the connection closes; on a request it means no body. */
-static bool content_size(const char *data,size_t head,bool request,size_t *length){
+static bool content_size(const char *data,size_t head,bool request,size_t body_limit,size_t *length){
     const char *end=data+head;
     if(memchr(data,0,head))return false;
     const char *p=strstr(data,"\r\n");
@@ -299,7 +299,7 @@ static bool content_size(const char *data,size_t head,bool request,size_t *lengt
             if(q==eol||*q<'0'||*q>'9')return false;
             while(q<eol&&*q>='0'&&*q<='9'){
                 n=n*10+(size_t)(*q++-'0');
-                if(n>BODY_LIMIT)return false;
+                if(n>body_limit)return false;
             }
             while(q<eol&&(*q==' '||*q=='\t'))q++;
             if(q!=eol)return false;
@@ -345,7 +345,7 @@ static ThornResult receive_http(Socket s,bool request){
             size_t i=prev>3?prev-3:0;
             for(;i+4<=len;i++)if(!memcmp(data+i,"\r\n\r\n",4)){head=i+4;break;}
             if(!head){if(len>=HEADER_LIMIT)break;continue;}
-            if(head>HEADER_LIMIT||!content_size(data,head,request,&needed))break;
+            if(head>HEADER_LIMIT||!content_size(data,head,request,BODY_LIMIT,&needed))break;
         }
         if(len>needed||len-head>BODY_LIMIT)break;
         if(len==needed)return (ThornResult){true,data,len,dispose_text};
@@ -360,6 +360,15 @@ int64_t th_host_listen(int64_t port){
 #ifndef _WIN32
     if(fcntl(s,F_SETFD,FD_CLOEXEC)<0){ th_close(s); return -1; }
 #endif
+#ifdef __linux__
+    /* Allow a stopped loopback service to restart on its same explicit
+       port while completed connections are still in TIME_WAIT. */
+    int reuse=1;
+    if(port && setsockopt(s,SOL_SOCKET,SO_REUSEADDR,&reuse,sizeof reuse)){
+        th_close(s);
+        return -1;
+    }
+#endif
     struct sockaddr_in address={0};
     address.sin_family=AF_INET;
     address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
@@ -371,6 +380,36 @@ int64_t th_host_listen(int64_t port){
     }
     listener=s;
     return ntohs(address.sin_port);
+}
+#ifdef __linux__
+#include <sys/un.h>
+#include <sys/stat.h>
+static bool private_listener;
+static const struct sockaddr_un private_addr = {.sun_family=AF_UNIX, .sun_path="thorn-http.sock"};
+#endif
+ThornResult th_host_listen_private(void){
+#ifdef __linux__
+    if(listener!=BAD||peer!=BAD)return problem("HTTP listener already in use");
+    struct stat st;
+    if(stat(".", &st)||st.st_uid!=geteuid()||(st.st_mode&0777)!=0700)
+        return problem("listen_private requires an owned private directory (mode 0700)");
+    Socket s=socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0);
+    if(s==BAD)return problem("cannot create private socket");
+    if(bind(s,(const struct sockaddr*)&private_addr,sizeof private_addr)){
+        th_close(s); /* Never unlink another listener when bind fails. */
+        return problem("cannot bind thorn-http.sock");
+    }
+    if(listen(s,16)){
+        th_close(s);
+        unlink(private_addr.sun_path);
+        return problem("cannot listen on private socket");
+    }
+    private_listener=true;
+    listener=s;
+    return (ThornResult){true,"",0,NULL};
+#else
+    return problem("listen_private is currently supported only on Linux");
+#endif
 }
 ThornResult th_host_accept(void){
     if(listener==BAD||peer!=BAD)return problem("no idle HTTP listener");
@@ -388,6 +427,12 @@ int64_t th_host_respond(ThornView data){
 int64_t th_host_stop(void){
     if(peer!=BAD){th_close(peer);peer=BAD;}
     if(listener!=BAD){th_close(listener);listener=BAD;}
+#ifdef __linux__
+    if(private_listener){
+        private_listener=false;
+        if(unlink(private_addr.sun_path))return -1;
+    }
+#endif
     return 0;
 }
 ThornResult th_host_exchange(ThornView host,int64_t port,ThornView wire){
