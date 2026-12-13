@@ -1,0 +1,14 @@
+use session
+use pkg.pace
+use std.json
+if pace.clock(71425)!="1:11.425"||pace.clock(0)!="0:00.000":panic("clock")
+if pace.gap(4)!="+0.004"||pace.gap(0)!="BEST":panic("gap")
+s="car,lap,ms\r\nB,1,73010\r\nVéga,2,71001\r\nB,3,71001\r\nVéga,3,71002\r\n"
+cars=session.parse(s)?
+if cars.len!=2||cars[0].car!="B"||cars[1].mean!=71001||cars[0].best!=71001:panic("rank or mean")
+data=json.fields(json.parse(session.report(s)?)?)?
+if data["total"].raw!="4"||json.elements(data["cars"])?.len!=2:panic("report")
+for text in ["","a,b,c","A,1,0","A,0,1","A,1,9\nA,1,8","A,4,9\nA,3,8","A,1,86400001","A,1,","A,1.0,4"," ,1,4","A\t,1,4","A,1,2,3"]:
+ match session.parse("car,lap,ms\n"+text):
+  Ok(_):panic("accepted invalid input")
+  Err(_):continue
