@@ -153,7 +153,7 @@ pub fn new(path: &Path, library: bool) -> Result<(), String> {
 
 // This is deliberately a small, strict TOML subset: no inline tables, multiline
 // values or escapes. Never silently interpret misspellings as default settings.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Manifest {
     name: String,
     native: bool,
@@ -338,16 +338,25 @@ pub struct Project {
     manifest: Manifest,
     pub library: bool,
     pub files: Arc<ProjectSources>,
+    external_bridge: Option<PathBuf>,
 }
 
 impl Project {
     pub fn load(root: PathBuf) -> Result<Self, String> {
         let manifest = Manifest::parse(&read(&root.join(MANIFEST))?)
             .map_err(|e| format!("{MANIFEST}: {e}"))?;
-        let mut files = ProjectSources {
-            modules: modules(&root.join("src"))?,
-            ..ProjectSources::default()
-        };
+        Self::prepare(root, manifest, None, None)
+    }
+
+    fn prepare(
+        root: PathBuf,
+        manifest: Manifest,
+        workspace: Option<ProjectSources>,
+        external_bridge: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        let locked = workspace.is_some();
+        let mut files = workspace.unwrap_or_default();
+        files.modules.extend(modules(&root.join("src"))?);
         let library = !files.modules.contains_key("main");
         if library && !files.modules.contains_key("lib") {
             return Err("missing src/main.th or src/lib.th".into());
@@ -361,7 +370,9 @@ impl Project {
         if library && manifest.native && !manifest.c_library {
             return Err("a source library cannot provide a native bridge".into());
         }
-        packages::verify(&root, &manifest, &mut files)?;
+        if !locked {
+            packages::verify(&root, &manifest, &mut files)?;
+        }
         insert_std(&mut files);
         files.bind(include_str!("../std/host.abi"), true)?;
         if manifest.native
@@ -386,6 +397,7 @@ impl Project {
             manifest,
             library,
             files: Arc::new(files),
+            external_bridge,
         })
     }
 
@@ -411,7 +423,10 @@ impl Project {
         let code = thorn::compile_to_c(&mut src, Options { v1: true })?;
         let uses = |name: &str| src.imports.iter().any(|(_, m)| m == name);
         if uses("native") || uses("std._host") {
-            let bridge = self.root.join("native/bridge.c");
+            let bridge = self
+                .external_bridge
+                .clone()
+                .unwrap_or_else(|| self.root.join("native/bridge.c"));
             thorn::driver::build_native(
                 &code,
                 cc,

@@ -913,6 +913,20 @@ fn native_workspace() -> Result<NativeWorkspace, String> {
     Ok(workspace)
 }
 
+/// Keep a tool's private scratch files alive only for one operation.
+pub fn with_scratch<T>(action: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
+    #[cfg(any(unix, windows))]
+    {
+        let workspace = native_workspace()?;
+        action(&workspace.0)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = action;
+        Err("private workspaces require a supported desktop".into())
+    }
+}
+
 /// Link an ordinary generated program to WASI preview 1. No native hooks or
 /// cached host objects are linked. Only this opt-in target needs the Zig SDK.
 #[cfg(any(unix, windows))]

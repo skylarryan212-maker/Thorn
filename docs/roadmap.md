@@ -84,7 +84,7 @@ in the default compiler; it does not extend the experimental bootstrap CLI.
 
 ## Phases 13–24: From working examples to supported software
 
-The [detailed plan](roadmap-13-24.md) compares Thorn with established language ecosystems. Each planned phase has a new user-facing capability, end-to-end flagship, testable exit criteria and dependencies. Phase 13 has a [candidate](decisions/phase-13.md) under [#85](https://github.com/skylarryan212-maker/Thorn/issues/85); it still needs [an outside trial](https://github.com/skylarryan212-maker/Thorn/issues/88). The [Phase 14 library candidate](decisions/phase-14.md) tracks independent native callers under [#87](https://github.com/skylarryan212-maker/Thorn/issues/87). Phase 6 and ongoing compiler performance work remain separate.
+The [detailed plan](roadmap-13-24.md) compares Thorn with established language ecosystems. Each planned phase has a new user-facing capability, end-to-end flagship, testable exit criteria and dependencies. Phase 13 has a [candidate](decisions/phase-13.md) under [#85](https://github.com/skylarryan212-maker/Thorn/issues/85); it still needs [an outside trial](https://github.com/skylarryan212-maker/Thorn/issues/88). The [Phase 14 library](decisions/phase-14.md) merged in [#89](https://github.com/skylarryan212-maker/Thorn/pull/89). The [Phase 15 release workspace candidate](decisions/phase-15.md) is tracked under [#90](https://github.com/skylarryan212-maker/Thorn/issues/90). Phase 6 and ongoing compiler performance work remain separate.
 
 | Phase | Planned capability |
 | --- | --- |

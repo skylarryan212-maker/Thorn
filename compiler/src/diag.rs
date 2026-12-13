@@ -153,6 +153,9 @@ pub fn render_check_read_error_json(path: &str, message: &str) -> String {
 pub struct ProjectSources {
     /// Empty owner = application; dependency names are globally unique.
     pub package_deps: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    /// Empty for an application bridge. A workspace can instead opt into
+    /// the private bridge of one verified native release.
+    pub native_owner: String,
     pub bindings: Vec<crate::native::Binding>,
     pub modules: std::collections::BTreeMap<String, ModuleFile>,
 }

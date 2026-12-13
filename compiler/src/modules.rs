@@ -173,7 +173,10 @@ impl Loader<'_> {
                 .strip_prefix("pkg.")
                 .and_then(|p| p.split('.').next())
                 .unwrap_or("");
-            if !owner.is_empty() && path == "native" {
+            if path == "native" && owner != project.native_owner {
+                if !project.native_owner.is_empty() {
+                    return Err(ty(Diag::new(at, "the release's native bridge is private")));
+                }
                 return Err(ty(Diag::new(at, "only the application can import native")));
             }
             if let Some(tail) = path.strip_prefix("pkg.") {
