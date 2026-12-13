@@ -7,6 +7,7 @@ pub mod codegen;
 pub mod diag;
 pub mod driver;
 pub mod format;
+pub mod freestanding;
 pub mod lexer;
 pub mod modules;
 pub mod native;

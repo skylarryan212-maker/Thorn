@@ -39,6 +39,10 @@ pub const TASK_MARKER: &str = "#define THORN_TASKS 1\n";
 pub const RUNTIME: &str = include_str!("../../runtime/thorn_rt.h");
 
 pub fn generate(p: TProgram, src: &Source) -> String {
+    emit_program(p, src, None)
+}
+
+pub(crate) fn emit_program(p: TProgram, src: &Source, rv64im: Option<FnId>) -> String {
     // Parameters a function changes are passed with a reference of their own (+1), which the
     // function releases; it can then change them in place when the caller held the only one.
     let consumed = p
@@ -81,13 +85,27 @@ pub fn generate(p: TProgram, src: &Source) -> String {
         byte_stencils: Vec::new(),
         fnvals: String::new(),
         tasks: false,
+        hosted: rv64im.is_none(),
         has_no_alloc: p.fns.iter().any(|f| f.no_alloc),
         score_types: None,
         stream: streamed_stdin(&p.fns, p.main),
         stdin_once: stdin_once(&p.fns, p.main),
         consts,
     };
-    g.run(p.main)
+    if let Some(id) = rv64im {
+        let function = g.function(id as usize, false, None, None);
+        let name = &g.fns[id as usize].name;
+        let mut code = include_str!("../../runtime/rv64im.h").to_owned();
+        code.push_str(&function);
+        writeln!(
+            code,
+            "int64_t thorn_step(int64_t sample, int64_t state) {{ return {name}(sample, state); }}"
+        )
+        .unwrap();
+        code
+    } else {
+        g.run(p.main)
+    }
 }
 
 /// The loop that may read standard input in blocks instead of whole: the program's only use of
@@ -317,6 +335,7 @@ struct Gen<'a> {
     /// instances' prototypes.
     fnvals: String,
     tasks: bool,
+    hosted: bool,
     has_no_alloc: bool,
     score_types: Option<ScoreTypes>,
     /// The `stdin.lines` or `stdin.split` loop that streams its input (see `streamed_stdin`).
@@ -1942,7 +1961,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 "static {ret} score_project_{}({env} *env, ScoreItem {n})",
                 f.name
             )
-        } else if f.no_alloc {
+        } else if f.no_alloc && self.hosted {
             self.named_signature(f, &format!("hot_{}", f.name))
         } else {
             self.signature(f)
@@ -1956,7 +1975,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         }
         s += &fx.out;
         s += "}\n\n";
-        if f.no_alloc {
+        if f.no_alloc && self.hosted {
             s += &self.hot_wrapper(f);
         }
         s

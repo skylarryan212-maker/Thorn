@@ -73,6 +73,10 @@ The regular optimizing compiler remains the default.
 
 **Unlock:** Build useful Thorn programs that do not assume a desktop OS or a general-purpose heap.
 
+[The RV64IM sensor example](../examples/sensor) runs on an emulated board:
+[contract, measurements and scope](decisions/phase-12.md). This target is
+in the default compiler; it does not extend the experimental bootstrap CLI.
+
 - Define a supported bare-metal target and explicit memory and platform boundaries. Introduce low-level or unsafe primitives only after reviewing and documenting their contracts.
 - **Flagship and done when:** Run a freestanding program in a repeatable emulator or on a supported board. Report binary size, peak stack and heap use, and verified behavior when resources are exhausted. OS components and inline assembly are possible extensions, not prerequisites for this first freestanding milestone.
 

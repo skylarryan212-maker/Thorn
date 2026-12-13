@@ -131,6 +131,16 @@ pub fn check(prog: &ast::Program, opts: crate::Options) -> Result<TProgram> {
     c.finish(main_id)
 }
 
+/// A board, not a desktop main function, calls this root. The caller has
+/// checked its name and signature. Solve the normal v1 graph, including
+/// the existing no-allocation verification.
+pub(crate) fn check_step(prog: &ast::Program, span: Span) -> Result<(TProgram, FnId)> {
+    let (mut c, main_id) = start(prog, crate::Options { v1: true })?;
+    let (entry, _) = c.instantiate_fn("step", &[Ty::INT, Ty::INT], span)?;
+    c.solve()?;
+    Ok((c.finish(main_id)?, entry))
+}
+
 /// Public functions checked at their declared parameter types, and those for which
 /// only actual call sites can provide types. A generic may have some checked instances.
 #[derive(Default)]
@@ -1466,6 +1476,19 @@ impl<'p> Checker<'p> {
                     match &e.kind {
                         ExprKind::If { arms, els } => {
                             match self.if_expr(cx, arms, els.as_ref(), e.span, true)? {
+                                // A final if whose branches all leave the block is
+                                // control flow, not a non-scalar value for no_alloc
+                                // or the freestanding target to reject. Keep every
+                                // branch visible to the normal effect checks.
+                                Ok(TExpr {
+                                    ty: Ty::NEVER,
+                                    kind: TExprKind::If(arms, other),
+                                    ..
+                                }) if arms.iter().all(|(_, b)| block_diverges(b))
+                                    && block_diverges(&other) =>
+                                {
+                                    out.stmts.push(TStmt::If(arms, Some(other)));
+                                }
                                 Ok(v) => out.value = Some(Box::new(v)),
                                 Err(stmt) => out.stmts.push(stmt),
                             }
