@@ -23,4 +23,12 @@ typedef struct {
     ThornView error;
     void (*release)(const float *data);
 } ThornF32Result;
+/* As above, but an arbitrary byte sequence, not UTF-8. */
+typedef struct { const uint8_t *data; size_t len; } ThornU8View;
+typedef struct {
+    bool ok;
+    ThornU8View values;
+    ThornView error;
+    void (*release)(const uint8_t *data);
+} ThornU8Result;
 #endif

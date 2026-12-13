@@ -1,5 +1,5 @@
 # Thorn roadmap proposal: Phases 13–24
-December 13, 2026 · Phase 13 outside trial pending; Phase 14 merged; Phase 15 candidate; 16–24 planned
+December 13, 2026 · Phase 13 outside trial pending; 14–15 merged; Phase 16 candidate; 17–24 planned
 
 ## What the next twelve phases are for
 
@@ -37,13 +37,14 @@ These are comparisons to ecosystems, not claims that a compiler alone supplies t
 - **Depends on:** Phase 5 C bridge and the repeatable toolchain from 13.
 
 ### 15. Share and maintain dependencies between projects
-- **Status:** [Signed release workspace candidate](decisions/phase-15.md) under [#90](https://github.com/skylarryan212-maker/Thorn/issues/90). [Replay the two-repository workflow](../examples/workspaces). [Independent review](decisions/phase-15.md#independent-review) complete; verify CI on the corrected head.
+- **Status:** [Signed release workspace](decisions/phase-15.md) merged in [#92](https://github.com/skylarryan212-maker/Thorn/pull/92) after [independent review](decisions/phase-15.md#independent-review). [Replay the two-repository workflow](../examples/workspaces).
 - **Unlock:** Developers can publish, discover, pin, update and roll back libraries without hand-copying archives. Extend Phase 8's hash-pinned sources into multi-package workspaces, version resolution, a deterministic offline path and publisher provenance. Start with a small release-backed index; don't launch a public registry before there is a maintainer and abuse policy.
 - **Flagship:** Two independent repos publish and consume versioned releases of the Phase 14 library.
 - **Done when:** Clean online and offline builds agree; conflict, tampered archive and unavailable publisher tests fail clearly; upgrade and rollback preserve the old lock; no arbitrary dependency build scripts run by default. Provenance verifies origin, not code safety ([npm's distinction](https://docs.npmjs.com/generating-provenance-statements/)).
 - **Depends on:** 13–14 and Phase 8 distribution.
 
 ### 16. Build reliable data applications
+- **Status:** [Streaming and SQLite candidate](decisions/phase-16.md) under [#94](https://github.com/skylarryan212-maker/Thorn/issues/94). [Replay imports, queries and recovery](../examples/catalogue); verify independent review and the desktop matrix on the final head.
 - **Unlock:** Programs can read large files incrementally, validate data and persist it without depending on one-off glue. Prioritize byte/text streams, CSV/JSON reader and writer APIs, explicit Unicode behavior, and a SQLite package with transactions and schema migrations. Grow other libraries from actual use.
 - **Flagship:** An offline race telemetry catalogue that imports a large log, indexes it, and answers queries after restart.
 - **Done when:** Verify identical results to an independent reference, bounded peak memory as inputs grow, clean handling of truncated input, transaction rollback on interrupted import, and migration plus downgrade/restore instructions. Test the same fixture on all supported desktops.
@@ -103,4 +104,4 @@ These are comparisons to ecosystems, not claims that a compiler alone supplies t
 - **Separate the claims:** Correctness and compatibility are prerequisites. Report run time, memory, build time or AI tokens only for the actual measured workload, with matched controls. Favor measurable user benefits over feature counts. Avoid changing syntax just to shrink a code sample.
 - **Parallel work:** Phase 6 and performance can continue independently of Phase 13. After 14, 15/16 groundwork can overlap; 18 and 19 can proceed once their respective dependencies exist. 21 and 22 share interfaces but don't depend on each other's hardware. Preserve the roadmap's milestones as capability labels, not rigid start dates.
 - **Use the catalogue:** #57/#58 and catalogue IDs 1–3, 5–6, 9, 38–39 feed Phase 19; IDs 4, 17, 41–43 feed 19/20 only when evidence supports them; IDs 11–19, 44–45, 48–50 and 59 feed 23 with narrow scopes; IDs 21–36, 51–53 and 61 stay mostly under continuous performance (#38), with practical 20/21 deliverables. Reproducibility (#62 in the catalogue) spans 13, 15 and 24. General proof, automatic algorithm search/offload, new backends, and full compiler replacement stay research, not mandatory.
-- **Next:** Get an independent tester through the Phase 13 release trial and verify the corrected Phase 15 head on the native matrix. The signed HTTPS replay currently targets Linux only. In parallel, keep the Phase 6 methodology independent and finish the Phase 7 review before extending its service. Claim and scope implementation separately; listing a phase does not assign it.
+- **Next:** Get an independent tester through the Phase 13 release trial and verify the Phase 16 catalogue on the native matrix. The Phase 15 signed HTTPS replay currently targets Linux only. In parallel, keep the Phase 6 methodology independent and finish the Phase 7 review before extending its service. Claim and scope implementation separately; listing a phase does not assign it.

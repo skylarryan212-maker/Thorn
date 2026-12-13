@@ -1,0 +1,54 @@
+use std.sqlite as db
+
+rejected(result)=
+ match result:
+  Ok(_):panic("expected a SQLite error")
+  Err(msg):
+   if msg=="":panic("missing explanation")
+
+cancel(c:db.Database):int!str=
+ db.exec(c,"INSERT INTO numbers VALUES(9)")?
+ Err("cancel")
+
+c=db.open(":memory:")?
+rejected(db.prepare(c,""))
+rejected(db.prepare(c,"SELECT 1; SELECT 2"))
+rejected(db.migrate(c,[["CREATE TABLE a(n)"],["CREATE TABLE a(n)"]]))
+if db.version(c)?!=0||db.scalar(c,"SELECT count(*) FROM sqlite_master")?!="0":panic("migration failed to roll back")
+rejected(db.migrate(c,[["COMMIT"]]))
+if db.migrate(c,[["CREATE TABLE numbers(n INTEGER UNIQUE)"]])?!=1:panic("migration")
+rejected(db.migrate(c,[]))
+rejected(db.transaction(c,cancel))
+if db.scalar(c,"SELECT count(*) FROM numbers")?!="0":panic("transaction failed to roll back")
+s=db.prepare(c,"SELECT ?,?,?")?
+rejected(db.close(c))
+rejected(db.column(s,0))
+rejected(db.bind_text(s,1,"a\0b"))
+rejected(db.bind_int(s,4,3))
+db.bind_text(s,1,"雪")?
+db.bind_int(s,2,9223372036854775807)?
+rejected(db.step(s))
+db.bind_null(s,3)?
+if !db.step(s)?||db.column(s,0)?!="雪"||db.column(s,1)?!="9223372036854775807"||!db.is_null(s,2)?:panic("bind")
+rejected(db.column(s,2))
+rejected(db.column(s,3))
+rejected(db.bind_text(s,1,"X"))
+if db.step(s)?:panic("unexpected row")
+rejected(db.step(s))
+db.reset(s)?
+rejected(db.step(s))
+db.bind_text(s,1,"")?
+db.bind_int(s,2,-7)?
+db.bind_int(s,3,0)?
+if !db.step(s)?||db.column(s,0)?!=""||db.column(s,1)?!="-7":panic("reset")
+db.finish(s)?
+rejected(db.step(s))
+rejected(db.finish(s))
+rejected(db.scalar(c,"SELECT NULL"))
+rejected(db.scalar(c,"SELECT 1 UNION ALL SELECT 2"))
+rejected(db.scalar(c,"SELECT x'FF'"))
+db.close(c)?
+nextdb=db.open(":memory:")?
+rejected(db.close(c))
+rejected(db.prepare(c,"SELECT 1"))
+db.close(nextdb)?

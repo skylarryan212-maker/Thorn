@@ -298,6 +298,30 @@ static B b_worker_map(B batch,int64_t workers,int64_t depth,int64_t timeout,
     return result;
 }
 #endif
+static ThornU8View b_bytes_input(B x) {
+    int64_t n=b_len(x);
+    uint8_t *p=n ? rt_alloc(rt_array_bytes(0,n,sizeof(uint8_t))) : NULL;
+    for (int64_t i=0;i<n;++i) p[i]=(uint8_t)x.box->items[i].n;
+    return (ThornU8View){p,(size_t)n};
+}
+static B b_bytes_output(ThornU8Result result) {
+    const uint8_t *ptr=result.values.data;
+    size_t n=result.values.len;
+    B data={0};
+    if (!result.ok) {
+        ThornResult message={false,result.error.data,result.error.len,NULL};
+        data=b_s(th_copy_result(&message));
+    } else if (n>PTRDIFF_MAX/sizeof(B) || (n && !ptr)) {
+        static const char why[]="invalid u8 buffer returned by native function";
+        data=b_s(str_new(why,sizeof why-1));
+        result.ok=false;
+    } else if (n) {
+        b_reserve(&data,(int64_t)n);
+        for (size_t i=0;i<n;++i) data.box->items[data.box->len++]=b_i(ptr[i]);
+    }
+    if (result.release) result.release(ptr);
+    return b_result(data,!result.ok);
+}
 static ThornF32View b_native_input(B x) {
     int64_t n=b_len(x);
     float *p=n ? rt_alloc(rt_array_bytes(0,n,sizeof(float))) : NULL;

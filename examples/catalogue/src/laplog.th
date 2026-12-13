@@ -1,0 +1,57 @@
+use std.csv
+use std.json
+use std.jsonl
+use std.stream
+
+type Lap(car:str,lap:int,ms:int)
+type Reader(file:stream.Stream,table:bool)
+_limit=4096
+
+_number(s:str):int!str=
+ n=int(s)?
+ if str(n)!=s:return Err("expected a canonical decimal integer")
+ n
+
+_sample(name:str,lap:str,ms:str):Lap!str=
+ n=_number(lap)?
+ time=_number(ms)?
+ if !name||name.len>128||"\0" in name:return Err("expected a 1..128 scalar car name without NUL")
+ if n<1||n>1000000000:return Err("invalid lap number")
+ if time<10000||time>1200000:return Err("lap time outside 10000..1200000 ms")
+ Lap(name,n,time)
+
+start(source:Reader):()!str=
+ if source.table:
+  if csv.row(source.file,_limit)?!=["car","lap","ms"]:return Err("expected car,lap,ms header")
+
+# A missing final record is observable even at a clean line boundary.
+read_lap(source:Reader,count:int):(bool,Lap)!str=
+ done=Lap("",0,0)
+ if source.table:
+  r=csv.row(source.file,_limit)?
+  if !r:return Err("missing end count")
+  if r.len==2&&r[0]=="end":
+   if _number(r[1])?!=count:return Err("CSV end count mismatch")
+   if csv.row(source.file,_limit)?:return Err("data after CSV end")
+   return (false,done)
+  if r.len!=3:return Err("expected three columns")
+  return (true,_sample(r[0],r[1],r[2])?)
+ present,v=jsonl.next(source.file,_limit)?
+ if !present:return Err("missing end count")
+ fields=json.fields(v)?
+ if fields.len==1&&"end" in fields:
+  if _number(fields["end"].raw)?!=count:return Err("JSON end count mismatch")
+  if (jsonl.next(source.file,_limit)?)[0]:return Err("data after JSON end")
+  return (false,done)
+ if fields.len!=3||"car" !in fields||"lap" !in fields||"ms" !in fields:return Err("expected car,lap,ms fields")
+ (true,_sample(json.text(fields["car"])?,fields["lap"].raw,fields["ms"].raw)?)
+
+write_lap(out:stream.Stream,table:bool,l:Lap):()!str=
+ if table:csv.write_row(out,[l.car,str(l.lap),str(l.ms)])?
+ else:
+  raw="{\"car\":"+json.quote(l.car)+",\"lap\":"+str(l.lap)+",\"ms\":"+str(l.ms)+"}"
+  jsonl.write_value(out,json.Value("object",raw))?
+
+end(out:stream.Stream,table:bool,count:int):()!str=
+ if table:csv.write_row(out,["end",str(count)])?
+ else:jsonl.write_value(out,json.Value("object","{\"end\":"+str(count)+"}"))?

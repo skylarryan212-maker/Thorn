@@ -1,0 +1,26 @@
+use std.sqlite as sql
+use storage
+
+run(db:sql.Database,a:[str]):()!str=
+ storage.setup(db)?
+ cmd=a[0]
+ if cmd=="migrate"&&a.len==2:print("schema",storage.migrate(db)?)
+ elif cmd=="downgrade"&&a.len==2:print("schema",storage.downgrade(db)?)
+ elif cmd=="summary"&&a.len==2:storage.summary(db)?
+ elif cmd=="best"&&a.len==3:print(storage.best(db,a[2])?)
+ elif a.len==4&&a[2] in ["csv","jsonl"]:
+  table=a[2]=="csv"
+  if cmd=="import":
+   print("committed",storage.ingest(db,a[3],table)?)
+  elif cmd=="export":print("exported",storage.save(db,a[3],table)?)
+  else:return Err("expected import or export")
+ else:return Err("usage: catalogue migrate|downgrade|summary DB, best DB CAR, import|export DB csv|jsonl FILE")
+ ()
+
+if args.len<2:
+ print("usage: catalogue migrate|downgrade|summary DB, best DB CAR, import|export DB csv|jsonl FILE")
+ exit(2)
+db=args[0]=="migrate"&&args.len==2?sql.open(args[1])?:sql.existing(args[1])?
+result=run(db,args)
+sql.close(db)?
+result?

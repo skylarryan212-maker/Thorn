@@ -758,6 +758,78 @@ print(native.count())
 }
 
 #[test]
+fn native_bytes_copy_before_release_and_validate() {
+    let d = Scratch::project();
+    d.write(
+        "thorn.toml",
+        "[package]\nname=\"bytes\"\nversion=\"0.1.0\"\nedition=\"v1\"\nnative=\"bridge-v1\"\n",
+    );
+    fs::create_dir(d.0.join("native")).unwrap();
+    d.write(
+        "native/bridge.abi",
+        "probe([u8],int):[u8]!str\ncount():int\n",
+    );
+    d.write(
+        "native/bridge.c",
+        r#"
+#include "thorn.h"
+static int calls;
+static uint8_t tmp[2];
+static char problem[] = "bad";
+static void release(const uint8_t *p) {
+    ++calls;
+    problem[0] = '?';
+    tmp[0] = 42;
+}
+int64_t th_user_count(void) { return calls; }
+ThornU8Result th_user_probe(ThornU8View in, int64_t op) {
+    ThornU8Result r = {true, {NULL,0}, {NULL,0}, release};
+    if (op == 0 && in.len == 2) {
+        tmp[0] = in.data[1];
+        tmp[1] = in.data[0];
+        r.values = (ThornU8View){tmp,2};
+    } else if (op == 1 && !in.len) {
+        /* Empty. */
+    } else if (op == 2) {
+        r.values.len = 1;
+    } else if (op == 3) {
+        r.values = (ThornU8View){tmp,SIZE_MAX};
+    } else if (op == 4) {
+        problem[0] = 'b';
+        r.ok = false;
+        r.error = (ThornView){problem,3};
+    } else {
+        r.values = in;
+        r.release = NULL;
+    }
+    return r;
+}
+"#,
+    );
+    d.write(
+        "src/main.th",
+        r#"use native
+a:[u8]=[0,255]
+b=native.probe(a,0)?
+if b[0]!=255||b[1]!=0:panic("copy")
+if native.probe([],1)?.len!=0:panic("empty")
+for op in [2,3,4]:
+ match native.probe(a,op):
+  Err(e):print(e)
+  Ok(_):panic("accepted invalid result")
+c=native.probe(native.probe(a[:],5)?,5)?
+a[0]=8
+if c[0]!=0||b[0]!=255:panic("borrow escaped")
+print(native.count())
+"#,
+    );
+    assert_eq!(
+        d.ok(&["run"]),
+        "invalid u8 buffer returned by native function\ninvalid u8 buffer returned by native function\nbad\n5\n"
+    );
+}
+
+#[test]
 fn heat_grid_handles_unavailable_devices_without_a_gpu() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/heat_grid");
     let run = |args: &[&str]| {

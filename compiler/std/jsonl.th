@@ -1,0 +1,13 @@
+# One complete JSON value per UTF-8 line. A literal null is not EOF.
+use std.stream
+use std.json
+
+next(file:stream.Stream,limit:int):(bool,json.Value)!str=
+ s=stream.line(file,limit)?
+ if !s:return (false,json.Value("null","null"))
+ (true,json.parse(s)?)
+
+write_value(file:stream.Stream,v:json.Value):()!str=
+ if v.raw.len>65535||"\r" in v.raw||"\n" in v.raw:return Err("expected a single JSON line")
+ checked=json.parse(v.raw)?
+ stream.put(file,checked.raw+"\n")?
