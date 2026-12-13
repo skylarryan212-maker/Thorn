@@ -4,6 +4,36 @@
 
 pub const LIST_STRUCT: &str = "struct $L_ { int64_t rc, len, cap; $E data[]; };\n";
 
+/// Four independent comparisons avoid a serial chain of loads through a
+/// winning index. Called only with 0 <= lo <= hi <= len(a). The nonempty
+/// case proves lo+1 is representable; each group checks the remaining count.
+/// Each element is read in bounds, with exactly hi-lo-1 integer comparisons.
+pub const INT_EXTREME: &str = r#"
+static int64_t $NAME($L a, int64_t lo, int64_t hi, int line) {
+    if (lo == hi) rt_panic(line, "$MODE of an empty list");
+    int64_t x = a->data[lo];
+    int64_t i = lo + 1;
+    if (hi - i >= 3) {
+        int64_t y = a->data[i++];
+        int64_t z = a->data[i++];
+        int64_t w = a->data[i++];
+        for (; hi - i >= 4; i += 4) {
+            if (a->data[i] $OP x) x = a->data[i];
+            if (a->data[i+1] $OP y) y = a->data[i+1];
+            if (a->data[i+2] $OP z) z = a->data[i+2];
+            if (a->data[i+3] $OP w) w = a->data[i+3];
+        }
+        if (y $OP x) x = y;
+        if (z $OP x) x = z;
+        if (w $OP x) x = w;
+    }
+    for (; i < hi; i++) {
+        if (a->data[i] $OP x) x = a->data[i];
+    }
+    return x;
+}
+"#;
+
 pub const LIST_PROTOS: &str = "\
 static $L alloc_$K(int64_t cap);
 static inline $L retain_$K($L l);
@@ -358,7 +388,40 @@ static void heappush_$K($L *p, $E v) {
     }
     a[i] = v;
 }
-static $E heappop_$K($L *p, int line) {
+";
+
+/// Storage, copy-on-write, panic, tie order and sift policy are shared.
+/// Only strict less-than differs. A direct pop of plain signed pairs can
+/// select the right child's index without a branch on the winning side.
+pub fn heap_pop(pairs: &[(&str, &str)], int_pair: bool) -> String {
+    let (entry, pick, stop) = if int_pair {
+        (
+            "pair_pop",
+            "if (c + 1 < n) c += pair_less_$K(a[c + 1], a[c]);",
+            "!pair_less_$K(a[c], last)",
+        )
+    } else {
+        (
+            "heappop",
+            "if (c + 1 < n && cmp_$EK(a[c + 1], a[c]) < 0) c++;",
+            "cmp_$EK(a[c], last) >= 0",
+        )
+    };
+    let body = fill(
+        HEAP_POP,
+        &[("$ENTRY", entry), ("$PICK", pick), ("$STOP", stop)],
+    );
+    fill(&body, pairs)
+}
+
+pub const PAIR_LESS: &str = "\
+static inline int pair_less_$K($E a, $E b) {
+    return a.f0 == b.f0 ? a.f1 < b.f1 : a.f0 < b.f0;
+}
+";
+
+const HEAP_POP: &str = "\
+static $E $ENTRY_$K($L *p, int line) {
     if (!len_$K(*p)) rt_panic(line, \"pop from an empty heap\");
     $L l = unique_$K(p, 0);
     $E *a = l->data, top = a[0], last = a[--l->len];
@@ -367,8 +430,8 @@ static $E heappop_$K($L *p, int line) {
     for (;;) {
         int64_t c = 2 * i + 1;
         if (c >= n) break;
-        if (c + 1 < n && cmp_$EK(a[c + 1], a[c]) < 0) c++;
-        if (cmp_$EK(a[c], last) >= 0) break;
+        $PICK
+        if ($STOP) break;
         a[i] = a[c];
         i = c;
     }
