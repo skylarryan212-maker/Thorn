@@ -15,6 +15,8 @@ fn compile(s: &str) -> Result<String, String> {
 fn refuse_unproved_operations_in_specialized_bodies() {
     for source in [
         "no_alloc f(x)=str(x).len\nprint(f(1))",
+        "bump(&x)=x+=1\nno_alloc f(&xs)=bump(&xs[0])\na=[1]\nf(&a)",
+        "read(&xs)=xs[0]\nno_alloc f(&xs)=read(&xs)\na=[1]\nprint(f(&a))",
         "no_alloc f(xs)=xs[0]\nprint(f([1]))",
         "no_alloc f(&xs)=\n alias=xs\n xs[0]=2\n alias[0]\na=[1]\nprint(f(&a))",
         "no_alloc f(&xs)=\n for x in xs:xs[0]+=x\na=[1]\nf(&a)",
@@ -61,8 +63,43 @@ fn realtime_project_exercises_its_kernels() {
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/realtime");
     let o = Command::new(env!("CARGO_BIN_EXE_thorn"))
         .arg("test")
-        .current_dir(example)
+        .current_dir(&example)
         .output()
         .unwrap();
     assert!(o.status.success(), "{o:?}");
+
+    // Exercise the real host and its platform clock on every CI runner.
+    // Do not assume that a particular scheduler will meet a deadline.
+    for mode in ["sim", "audio"] {
+        let o = Command::new(env!("CARGO_BIN_EXE_thorn"))
+            .args(["run", "--", mode, "2", "paced"])
+            .current_dir(&example)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{o:?}");
+        let output = String::from_utf8(o.stdout).unwrap();
+        let mut lines = output.lines();
+        let stats: Vec<u64> = lines
+            .next()
+            .unwrap()
+            .strip_prefix("ns ")
+            .unwrap()
+            .split_whitespace()
+            .map(|s| s.parse().unwrap())
+            .collect();
+        assert_eq!(stats.len(), 7);
+        assert_eq!(stats[0], 2);
+        assert!(stats[1..=4].is_sorted());
+        assert_eq!(stats[5], stats[6]);
+        assert!(stats[5] <= 2);
+        let summary: Vec<f64> = lines
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .map(|s| s.parse().unwrap())
+            .collect();
+        assert_eq!(summary.len(), 2);
+        assert!(summary.iter().all(|x| x.is_finite()));
+        assert!(lines.next().is_none());
+    }
 }

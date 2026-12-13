@@ -31,8 +31,9 @@ Ordinary application checking verifies reachable specializations;
 actual argument types.
 
 The boundary starts **after argument evaluation**. Before entering the body,
-each nonempty buffer must have one owner, otherwise the call exits 101
-before mutation. This prevents implicit copy-on-write, even on a
+each allocated buffer must have one owner, even if its length is zero. An
+empty list with no backing storage needs no check. A shared buffer exits
+101 before mutation. This prevents implicit copy-on-write, even on a
 read-only path. Prefer fresh buffers or preallocate independent copies.
 Keep bounds, arithmetic and conversion checks; runtime errors still exit
 101. Existing unmarked functions called on their own are unchanged.
@@ -87,7 +88,39 @@ THORN_CC='gcc -DTHORN_DEBUG_ALLOC' python3 examples/realtime/tools/verify.py --t
 ASAN_OPTIONS=detect_leaks=0 THORN_CC='gcc -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -no-pie' python3 examples/realtime/tools/verify.py --thorn target/debug/thorn --verify-only
 ```
 
-## Review
+## Independent review
 
-Implementation evidence only. An independent review of the effect boundary,
-copy-on-write precondition, generated C and evidence is required before merge.
+A separate GPT-6.3 Astra (Max) review started from `cf205b8`. Two valid
+programs failed with exit 101 before the corrections:
+
+- A scalar index helper in `xs[0]=xs[next(&i)]` temporarily retained the
+  buffer until after the write, causing an unnecessary copy. Checked
+  index expressions can change scalar locals but cannot change the buffer.
+  The generated read now borrows it. Ordinary, unmarked reads are unchanged.
+- A temporary owner from a scalar argument such as `add(&xs,xs[:].len)`
+  was still live at the uniqueness check. The caller now saves that scalar
+  and releases its setup temporaries first. Genuine aliases still fail.
+
+[Golden coverage](../../tests/v1/run/no_alloc.th) exercises both fixes and
+early exits during argument setup. The [integration test](../../compiler/tests/no_alloc.rs)
+now also runs both paced hosts for two calls on each native CI platform,
+checking output shape and miss accounting, not latency thresholds.
+
+Rechecked the corrected code on Linux x86-64, Rust 1.92.0, GCC 14.2:
+
+- Formatting, Clippy with warnings denied, 147 workspace tests (one
+  optional browser test ignored), plus the reference and overload checks
+  under normal, debug-allocator and sanitizer builds above. The 38
+  unmarked benchmark sources emitted byte-identical C in v0 and v1 versus
+  `cf205b8` (76 comparisons). This is not a speed comparison.
+- A separate displacement-only simulation reference after 4,096 ticks
+  agreed within 5.83e-14 across 516 values. An extra 8,192 PCM samples
+  (silence, impulse, alternating input and seeded noise) agreed within
+  2.94e-8. With a scripted clock in a scratch host, a scheduler miss
+  coinciding with a budget miss counted once; subsequent audio retained
+  filter state and the simulation never retried a step.
+- One shared-VM run of 1,000 paced calls per kernel reported zero hot
+  requests, 308 outside requests each. Simulation: p50/p95/p99/max
+  1162/2103/2744/289213 ns, 784 KiB sampled peak, four schedule misses.
+  Audio: 571/1222/25488/262383 ns, 820 KiB, one schedule miss. These
+  are host observations, not sound-card measurements or a deadline guarantee.

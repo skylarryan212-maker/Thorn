@@ -13,3 +13,23 @@ print(xs,no_alloc(3),twice(1.5),twice(-2.0))
 empty:[f32]=[]
 gain(&empty,1.0)
 print(empty,"outside".upper)
+# An index helper may change a scalar without sharing the buffer.
+next(&i)=
+ i+=1
+ i
+no_alloc gather(&a)=
+ i=0
+ a[0]=a[next(&i)]
+ a[0]+=a[next(&i)]
+ i
+buf=[1,2,3]
+print(gather(&buf),buf)
+# Setup temporaries are not additional owners when the marked body starts.
+no_alloc add(&a,k)=a[0]+=k
+idx=0
+add(&buf,buf[next(&idx)])
+add(&buf,buf[:].len)
+print(buf,idx)
+# Setup may still leave a loop early; the call must not run then.
+for s in ["bad","2"]:add(&buf,buf[:].len+(int(s)??continue))
+print(buf)

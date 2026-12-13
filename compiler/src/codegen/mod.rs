@@ -4828,6 +4828,16 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             let after = tail.after(i);
             let v = match &a.kind {
                 TExprKind::Ref(p) => Err(self.place_ptr(fx, p)),
+                _ if !roots.is_empty() && self.fns[fid as usize].no_alloc => {
+                    // Only scalar values cross this boundary by value. Finish each
+                    // one and drop its setup temporaries before checking uniqueness:
+                    // e.g. f(&xs, xs[:].len) must not see the temporary slice as an
+                    // owner. Other arguments and their live snapshots stay intact.
+                    fx.frames.push(vec![]);
+                    let scalar = self.held_expr(fx, a);
+                    self.pop_frame(fx);
+                    Ok(scalar)
+                }
                 TExprKind::Local(l) if fx.moving == Some(*l) && self.consumed[fid as usize][i] => {
                     // `x=f(..x..)`: x is handed over below, once every argument is evaluated.
                     // Nothing else in the statement reads or changes x (`movable_into_call`).
@@ -5381,7 +5391,15 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                     }
                 }
                 let cursor = fx.unicode_slot(base, idx);
-                let b = self.operand_before(fx, base, std::iter::once(idx.as_ref()));
+                // In a checked kernel a list base can only be a flat & buffer,
+                // and index expressions can mutate scalar locals but cannot
+                // change or forward that buffer. Retaining it for xs[next(&i)]
+                // until statement end would force a copy on xs[j] = xs[next(&i)].
+                let b = if fx.f.no_alloc {
+                    self.expr(fx, base)
+                } else {
+                    self.operand_before(fx, base, std::iter::once(idx.as_ref()))
+                };
                 let i = self.expr(fx, idx);
                 if let Some((view, site)) = cursor {
                     return self.new_owned(
