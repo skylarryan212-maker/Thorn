@@ -7,6 +7,8 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+mod browser;
+mod distribution;
 mod tasks;
 
 pub struct Scratch(pub PathBuf);

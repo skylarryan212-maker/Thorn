@@ -1,0 +1,4 @@
+[package]
+name = "pace"
+version = "1.0.0"
+edition = "v1"

@@ -1,0 +1,5 @@
+use session
+use std.json
+match session.report(stdin):
+ Ok(document):print(document)
+ Err(reason):print("{\"error\":"+json.quote(reason)+"}")
