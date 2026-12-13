@@ -1,0 +1,7 @@
+# Clamp a 12-bit sensor reading, reject spikes, then apply a low-pass filter.
+no_alloc step(sample:int,state:int):int=
+ x=sample<0?0:sample>4095?4095:sample
+ delta=x-state
+ if delta>128:delta=128
+ if delta< -128:delta=-128
+ state+delta//4

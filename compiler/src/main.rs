@@ -31,6 +31,7 @@ usage:
   thorn check [--v1 [--library]] [--diagnostic-format text|json] FILE.th
                                           type-check only
   thorn emit-c [--v1] FILE.th [-o OUT]   write the generated C
+  thorn emit-c --target rv64im FILE.th [-o OUT]  emit a checked freestanding step
   thorn version
 
 --library also checks public functions with declared parameter types in the
@@ -275,9 +276,19 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         "check" => run_check(&args[1..], opts),
         "emit-c" => {
-            let mut src = load(&file()?)?;
-            let c = thorn::compile_to_c(&mut src, opts)?;
-            match output_flag(&args[2..])? {
+            let (src, c, rest) = if args.get(1).is_some_and(|s| s == "--target") {
+                if args.get(2).is_none_or(|s| s != "rv64im") || args.len() < 4 {
+                    return Err(format!("error: expected --target rv64im FILE.th\n{USAGE}"));
+                }
+                let src = load(&args[3])?;
+                let c = thorn::freestanding::emit(&src)?;
+                (src, c, &args[4..])
+            } else {
+                let mut src = load(&file()?)?;
+                let c = thorn::compile_to_c(&mut src, opts)?;
+                (src, c, &args[2..])
+            };
+            match output_flag(rest)? {
                 Some(out) => output::write_c(&src, &out, &c)?,
                 None => print!("{c}"),
             }

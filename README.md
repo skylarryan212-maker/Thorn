@@ -75,6 +75,12 @@ next generation on x86-64 Linux with GCC. It is separate from the normal
 optimizing compiler. See the [verification and speed comparison](docs/decisions/phase-11.md)
 before choosing a compiler.
 
+### Run a freestanding program
+
+The default compiler can [emit a bounded RV64IM sensor step](examples/sensor)
+for an emulated board with no OS, libc or heap. See [what the target supports
+and how resource limits were checked](docs/decisions/phase-12.md).
+
 ### Checking library exports
 
 Use `thorn check --v1 --library lib.th` to check a file without a caller. You can

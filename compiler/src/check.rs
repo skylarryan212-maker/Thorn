@@ -131,6 +131,16 @@ pub fn check(prog: &ast::Program, opts: crate::Options) -> Result<TProgram> {
     c.finish(main_id)
 }
 
+/// A board, not a desktop main function, calls this root. The caller has
+/// checked its name and signature. Solve the normal v1 graph, including
+/// the existing no-allocation verification.
+pub(crate) fn check_step(prog: &ast::Program, span: Span) -> Result<(TProgram, FnId)> {
+    let (mut c, main_id) = start(prog, crate::Options { v1: true })?;
+    let (entry, _) = c.instantiate_fn("step", &[Ty::INT, Ty::INT], span)?;
+    c.solve()?;
+    Ok((c.finish(main_id)?, entry))
+}
+
 /// Public functions checked at their declared parameter types, and those for which
 /// only actual call sites can provide types. A generic may have some checked instances.
 #[derive(Default)]
