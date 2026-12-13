@@ -13,4 +13,14 @@ typedef struct {
     size_t len;
     void (*release)(const char *data);
 } ThornResult;
+/* Counts are in elements, not bytes. Input is borrowed for this call.
+   Copy the selected output before releasing values.data once (even on
+   error). Error text must have at least that lifetime. */
+typedef struct { const float *data; size_t len; } ThornF32View;
+typedef struct {
+    bool ok;
+    ThornF32View values;
+    ThornView error;
+    void (*release)(const float *data);
+} ThornF32Result;
 #endif

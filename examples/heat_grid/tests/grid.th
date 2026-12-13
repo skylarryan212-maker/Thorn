@@ -1,0 +1,30 @@
+use grid
+use native
+seed:[f32]=[0.0]*9
+seed[4]=1.0
+one=grid.cpu(seed,3,1)?
+two=grid.cpu(seed,3,2)?
+if one[4]!=0.5||two[4]!=0.25||seed[4]!=1.0:panic("incorrect diffusion")
+for i in range(9):
+ if i!=4&&one[i]!=0.0:panic("boundary changed")
+larger:[f32]=[0.0]*25
+larger[12]=1.0
+res=grid.cpu(larger,5,2)?
+if res[12]!=0.3125||res[11]!=0.125||res[6]!=0.03125:panic("unexpected stencil")
+for side in [-1,2,4,2049]:
+ match grid.cpu(seed,side,1):
+  Err(_):continue
+  Ok(_):panic("invalid grid")
+for steps in [-1,0,257]:
+ match grid.cpu(seed,3,steps):
+  Err(_):continue
+  Ok(_):panic("invalid steps")
+seed[1]=1.25
+match grid.cpu(seed,3,1):
+ Err(_):print("range checked")
+ Ok(_):panic("invalid samples")
+match native.dispatch(seed,3,1):
+ Err(e):
+  if e!="no active GPU session (0)":panic("wrong dispatch error")
+ Ok(_):panic("no device opened")
+if !native.close()||!native.close():panic("close must be idempotent")
