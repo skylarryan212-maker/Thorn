@@ -1,0 +1,271 @@
+use laps::cli::{run, USAGE};
+use laps::parse::parse_laps;
+use laps::report::table as render_table;
+use laps::stats::standings;
+
+fn fixture() -> String {
+    format!("{}/fixtures/laps.csv", env!("CARGO_MANIFEST_DIR"))
+}
+
+fn run_args(args: &[&str]) -> Result<String, String> {
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    run(&args).map_err(|e| e.to_string())
+}
+
+/// A lap file in which every lap belongs to car `Ash`.
+fn ash_csv(times: &[u32]) -> String {
+    let mut text = String::from("car,lap,ms\n");
+    for (index, ms) in times.iter().enumerate() {
+        text.push_str(&format!("Ash,{},{ms}\n", index + 1));
+    }
+    text
+}
+
+/// The median lap time that `standings` reports for `Ash`.
+fn ash_median(times: &[u32]) -> u32 {
+    standings(&parse_laps(&ash_csv(times)).unwrap(), 1)[0].median_ms
+}
+
+/// The table for `csv` with each car needing `min_laps` laps, split into fields per line.
+fn table_text(csv: &str, min_laps: usize) -> String {
+    render_table(&standings(&parse_laps(csv).unwrap(), min_laps))
+}
+
+fn fields(text: &str) -> Vec<Vec<&str>> {
+    text.lines()
+        .map(|line| line.split_whitespace().collect())
+        .collect()
+}
+
+#[test]
+fn summary() {
+    assert_eq!(
+        run_args(&["summary", &fixture()]).unwrap(),
+        concat!(
+            r#"{"file":"laps.csv","results":["#,
+            r#"{"car":"Vega","laps":3,"best_ms":71425,"mean_ms":72248,"median_ms":72120},"#,
+            r#"{"car":"Comet","laps":3,"best_ms":72190,"mean_ms":72553,"median_ms":72460}]}"#
+        )
+    );
+}
+
+#[test]
+fn table() {
+    assert_eq!(
+        run_args(&["table", &fixture()]).unwrap(),
+        "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n\
+         \x20 1 Vega            3 1:11.425 1:12.248 1:12.120        -\n\
+         \x20 2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765"
+    );
+}
+
+#[test]
+fn car() {
+    assert_eq!(
+        run_args(&["car", &fixture(), "Vega"]).unwrap(),
+        "Vega: 3 laps, best 1:11.425 on lap 2\n\
+         \x20 1 1:13.200 +1.775\n\
+         \x20 2 1:11.425 best\n\
+         \x20 3 1:12.120 +0.695"
+    );
+}
+
+#[test]
+fn unknown_car() {
+    assert_eq!(
+        run_args(&["car", &fixture(), "Zed"]).unwrap_err(),
+        "no such car: Zed"
+    );
+}
+
+#[test]
+fn usage() {
+    assert_eq!(
+        USAGE,
+        "usage: laps summary [--min-laps N] FILE | laps table [--min-laps N] FILE | laps car FILE CAR"
+    );
+    let fixture = fixture();
+    for args in [
+        &[][..],
+        &["summary"][..],
+        &["table", "a", "b"][..],
+        &["lap", &fixture][..],
+        &["summary", "--min-laps", "3"][..],
+        &["summary", "--min-laps", &fixture][..],
+        &["summary", &fixture, "--min-laps", "3"][..],
+        &["car", "--min-laps", "3", &fixture, "Vega"][..],
+        &["car", &fixture, "Vega", "--min-laps", "3"][..],
+    ] {
+        assert_eq!(run_args(args).unwrap_err(), USAGE, "{args:?}");
+    }
+}
+
+#[test]
+fn min_laps_rejects_bad_values() {
+    let fixture = fixture();
+    for n in [
+        "0",
+        "000000000",
+        "",
+        "+3",
+        "-1",
+        "3x",
+        "3.0",
+        " 3",
+        "1000000000",
+        "abc",
+    ] {
+        for command in ["summary", "table"] {
+            assert_eq!(
+                run_args(&[command, "--min-laps", n, &fixture]).unwrap_err(),
+                USAGE,
+                "{command} {n:?}"
+            );
+        }
+    }
+    // The value is checked before the file is read.
+    assert_eq!(
+        run_args(&["summary", "--min-laps", "0", "missing.csv"]).unwrap_err(),
+        USAGE
+    );
+}
+
+#[test]
+fn min_laps_on_fixture() {
+    let fixture = fixture();
+    // Every car in the fixture has 3 laps, so 1 to 3 leaves the output unchanged.
+    for n in ["1", "2", "3", "03", "000000003"] {
+        assert_eq!(
+            run_args(&["summary", "--min-laps", n, &fixture]).unwrap(),
+            run_args(&["summary", &fixture]).unwrap(),
+            "summary {n}"
+        );
+        assert_eq!(
+            run_args(&["table", "--min-laps", n, &fixture]).unwrap(),
+            run_args(&["table", &fixture]).unwrap(),
+            "table {n}"
+        );
+    }
+    assert_eq!(
+        run_args(&["table", "--min-laps", "3", &fixture]).unwrap(),
+        "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n\
+         \x20 1 Vega            3 1:11.425 1:12.248 1:12.120        -\n\
+         \x20 2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765"
+    );
+    // Nobody has 4 laps: no results, and the table has only its header.
+    assert_eq!(
+        run_args(&["summary", "--min-laps", "4", &fixture]).unwrap(),
+        r#"{"file":"laps.csv","results":[]}"#
+    );
+    assert_eq!(
+        run_args(&["table", "--min-laps", "4", &fixture]).unwrap(),
+        "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP"
+    );
+}
+
+#[test]
+fn min_laps_leader_is_quickest_remaining_car() {
+    let csv = "car,lap,ms\nFast,1,60000\nSlow,1,70000\nSlow,2,70000\nSlow,3,70000\n";
+
+    let text = table_text(csv, 1);
+    let all = fields(&text);
+    assert_eq!(
+        all[1],
+        ["1", "Fast", "1", "1:00.000", "1:00.000", "1:00.000", "-"]
+    );
+    assert_eq!(
+        all[2],
+        ["2", "Slow", "3", "1:10.000", "1:10.000", "1:10.000", "+10.000"]
+    );
+
+    // Fast has one lap, so it is left out and Slow leads.
+    let text = table_text(csv, 2);
+    let filtered = fields(&text);
+    assert_eq!(filtered.len(), 2);
+    assert_eq!(
+        filtered[1],
+        ["1", "Slow", "3", "1:10.000", "1:10.000", "1:10.000", "-"]
+    );
+}
+
+#[test]
+fn clock_format() {
+    assert_eq!(laps::timefmt::clock(0), "0:00.000");
+    assert_eq!(laps::timefmt::clock(5_007), "0:05.007");
+    assert_eq!(laps::timefmt::clock(60_000), "1:00.000");
+    assert_eq!(laps::timefmt::clock(71_425), "1:11.425");
+    assert_eq!(laps::timefmt::clock(3_599_999), "59:59.999");
+}
+
+#[test]
+fn gap_is_measured_from_leader() {
+    let csv = "car,lap,ms\nA,1,60000\nB,1,61000\nC,1,62000\n";
+    let text = table_text(csv, 1);
+    let rows = fields(&text);
+    assert_eq!(rows[1][6], "-");
+    assert_eq!(rows[2][6], "+1.000");
+    assert_eq!(rows[3][6], "+2.000");
+}
+
+#[test]
+fn median_lap() {
+    // Odd count: the middle time once sorted.
+    assert_eq!(ash_median(&[60005, 60001, 60009]), 60005);
+    // Even count: mean of the two middle times, 60002.5 rounded down.
+    assert_eq!(ash_median(&[60001, 60004, 60002, 60003]), 60002);
+    // Two laps: 1.5 rounded down.
+    assert_eq!(ash_median(&[1, 2]), 1);
+    // The median is not the mean: mean is 34.
+    assert_eq!(ash_median(&[1, 1, 100]), 1);
+    // A single lap is its own median.
+    assert_eq!(ash_median(&[70000]), 70000);
+    assert_eq!(ash_median(&[86_400_000, 86_400_000]), 86_400_000);
+}
+
+#[test]
+fn header_only() {
+    assert_eq!(parse_laps("car,lap,ms\n").unwrap(), vec![]);
+}
+
+#[test]
+fn invalid_input() {
+    let cases = [
+        ("", "line 1: expected car,lap,ms"),
+        ("car,lap\nVega,1,2\n", "line 1: expected car,lap,ms"),
+        ("car,lap,ms\nVega,1\n", "line 2: expected car,lap,ms"),
+        (
+            "car,lap,ms\nVega,1,70000\n\n",
+            "line 3: expected car,lap,ms",
+        ),
+        ("car,lap,ms\nVe ga,1,70000\n", "line 2: bad car"),
+        ("car,lap,ms\nVega,one,70000\n", "line 2: bad lap"),
+        ("car,lap,ms\nVega,1,-5\n", "line 2: bad time"),
+        (
+            "car,lap,ms\nVega,0,70000\n",
+            "line 2: lap or time out of range",
+        ),
+        (
+            "car,lap,ms\nVega,1,86400001\n",
+            "line 2: lap or time out of range",
+        ),
+        (
+            "car,lap,ms\nVega,2,70000\nVega,2,71000\n",
+            "line 3: lap out of order",
+        ),
+    ];
+    for (text, message) in cases {
+        assert_eq!(
+            parse_laps(text).unwrap_err().to_string(),
+            message,
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn unreadable_file() {
+    assert_eq!(
+        run_args(&["summary", "missing.csv"]).unwrap_err(),
+        "cannot read missing.csv"
+    );
+}

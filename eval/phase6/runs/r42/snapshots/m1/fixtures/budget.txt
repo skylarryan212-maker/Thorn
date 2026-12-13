@@ -1,0 +1,11 @@
+# March 2026
+2026-03-01 +2500.00 salary March pay
+2026-03-01 -950.00 rent
+2026-03-02 -54.20 food weekly shop
+2026-03-09 -61.35 food
+2026-03-14 -23.00 transport bus pass
+2026-03-16 -138.65 food party
+
+2026-04-01 +2500.00 salary
+2026-04-01 -950.00 rent
+2026-04-03 -12.50 transport

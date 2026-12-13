@@ -1,0 +1,46 @@
+use cli
+use std.path
+f=path.join("fixtures","laps.csv")
+u=path.join("fixtures","uneven.csv")
+g=path.join("fixtures","gaps.csv")
+t=path.join("fixtures","tyres.csv")
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+check(cli.run(["summary",f])?,"{\"file\":\"laps.csv\",\"results\":[{\"car\":\"Vega\",\"laps\":3,\"best_ms\":71425,\"mean_ms\":72248,\"median_ms\":72120,\"tyres\":[]},{\"car\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460,\"tyres\":[]}]}")
+check(cli.run(["table",f])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            3 1:11.425 1:12.248 1:12.120        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765")
+check(cli.run(["car",f,"Vega"])?,"Vega: 3 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775\n  2 1:11.425 best\n  3 1:12.120 +0.695")
+# --min-laps: every car has 3 laps here, so any minimum up to 3 keeps both
+check(cli.run(["summary","--min-laps","3",f])?,"{\"file\":\"laps.csv\",\"results\":[{\"car\":\"Vega\",\"laps\":3,\"best_ms\":71425,\"mean_ms\":72248,\"median_ms\":72120,\"tyres\":[]},{\"car\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460,\"tyres\":[]}]}")
+check(cli.run(["table","--min-laps","3",f])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            3 1:11.425 1:12.248 1:12.120        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765")
+for n in ["1","01","000000001"]:check(cli.run(["table","--min-laps",n,f])?,cli.run(["table",f])?)
+check(cli.run(["summary","--min-laps","999999999",f])?,"{\"file\":\"laps.csv\",\"results\":[]}")
+check(cli.run(["table","--min-laps","4",f])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP")
+# uneven.csv: Bolt 2 laps, Ace 3 laps, Rex 4 laps. Ace's median is the middle time, Rex's the rounded-down mean of its middle two.
+check(cli.run(["summary",u])?,"{\"file\":\"uneven.csv\",\"results\":[{\"car\":\"Bolt\",\"laps\":2,\"best_ms\":87000,\"mean_ms\":87501,\"median_ms\":87501,\"tyres\":[]},{\"car\":\"Ace\",\"laps\":3,\"best_ms\":88500,\"mean_ms\":90333,\"median_ms\":89500,\"tyres\":[]},{\"car\":\"Rex\",\"laps\":4,\"best_ms\":89000,\"mean_ms\":91000,\"median_ms\":90000,\"tyres\":[]}]}")
+check(cli.run(["table",u])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Bolt            2 1:27.000 1:27.501 1:27.501        -\n  2 Ace             3 1:28.500 1:30.333 1:29.500   +1.500\n  3 Rex             4 1:29.000 1:31.000 1:30.000   +2.000")
+# Bolt is left out with --min-laps 3, so Ace leads and Rex's gap is measured from Ace.
+check(cli.run(["table","--min-laps","3",u])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Ace             3 1:28.500 1:30.333 1:29.500        -\n  2 Rex             4 1:29.000 1:31.000 1:30.000   +0.500")
+check(cli.run(["table","--min-laps","4",u])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Rex             4 1:29.000 1:31.000 1:30.000        -")
+check(cli.run(["summary","--min-laps","5",u])?,"{\"file\":\"uneven.csv\",\"results\":[]}")
+check(cli.run(["table","--min-laps","5",u])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP")
+# gaps.csv: three cars with best laps 1:05.123, 1:05.598 and 1:05.798. Each gap is from the leader, and seconds below ten are two digits.
+check(cli.run(["table",g])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Ace             1 1:05.123 1:05.123 1:05.123        -\n  2 Bee             1 1:05.598 1:05.598 1:05.598   +0.475\n  3 Cat             1 1:05.798 1:05.798 1:05.798   +0.675")
+check(cli.run(["car",g,"Ace"])?,"Ace: 1 laps, best 1:05.123 on lap 1\n  1 1:05.123 best")
+# tyres.csv: Vega used S, M, H, S and Comet S, S, M
+check(cli.run(["summary",t])?,"{\"file\":\"tyres.csv\",\"results\":[{\"car\":\"Vega\",\"laps\":4,\"best_ms\":71425,\"mean_ms\":72161,\"median_ms\":72010,\"tyres\":[\"S\",\"M\",\"H\"]},{\"car\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460,\"tyres\":[\"S\",\"M\"]}]}")
+check(cli.run(["car",t,"Vega"])?,"Vega: 4 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775 M\n  2 1:11.425 best S\n  3 1:12.120 +0.695 H\n  4 1:11.900 +0.475 S")
+check(cli.run(["tyres",t])?,"Vega S 2 1:11.425 1:11.662\nVega M 1 1:13.200 1:13.200\nVega H 1 1:12.120 1:12.120\nComet S 2 1:12.460 1:12.735\nComet M 1 1:12.190 1:12.190")
+# --min-laps does not apply to tyres; a file without tyres gives no output
+check(cli.run(["tyres",f])?,"")
+fails(a:[str],want:str)=
+ match cli.run(a):
+  Ok(_):panic("accepted {a}")
+  Err(e):check(e,want)
+fails(["car",f,"Zed"],"no such car: Zed")
+fails(["summary","missing.csv"],"cannot read missing.csv")
+fails(["summary","--min-laps","3","missing.csv"],"cannot read missing.csv")
+fails(["tyres","missing.csv"],"cannot read missing.csv")
+for a in [[],["summary"],["table","a","b"],["lap",f],["tyres"],["tyres",f,"x"]]:fails(a,cli.usage)
+# a bad N is a usage error, even when the file is missing too
+for a in [["summary","--min-laps","0",f],["table","--min-laps","1000000000",f],["table","--min-laps","x",f],["summary","--min-laps","-1",f],["summary","--min-laps","",f],["summary","--min-laps","1.5",f],["summary","--min-laps","0","missing.csv"]]:fails(a,cli.usage)
+# the option goes after the command and before the file; car and tyres take none
+for a in [["summary","--min-laps",f],["summary","--min-laps","3"],["--min-laps","3","summary",f],["summary","--min-laps","3","--min-laps","3",f],["car","--min-laps","3",f,"Vega"],["table","--min-laps","3","extra",f],["tyres","--min-laps","3",f]]:fails(a,cli.usage)

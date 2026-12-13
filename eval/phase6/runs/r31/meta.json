@@ -1,0 +1,42 @@
+{
+ "run": "r31",
+ "project": "budget",
+ "language": "rust",
+ "model": "sonnet",
+ "reference": null,
+ "dir": "%TEMP%/p6/r31",
+ "sessions": [
+  "f9c2a980-345f-46eb-9dcd-02f8bba173e3",
+  "f9c2a980-345f-46eb-9dcd-02f8bba173e3",
+  "f9c2a980-345f-46eb-9dcd-02f8bba173e3"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 484.9,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 1,
+   "reply": "The background task that just finished was the earlier hung command. Its perl edit had no effect, because I had already fixed the test by hand and the full suite passed afterwards.\n\nDONE",
+   "session": "f9c2a980-345f-46eb-9dcd-02f8bba173e3"
+  },
+  "2": {
+   "seconds": 37.0,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 4,
+   "reply": "DONE",
+   "session": "f9c2a980-345f-46eb-9dcd-02f8bba173e3"
+  },
+  "3": {
+   "seconds": 80.8,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 17,
+   "reply": "DONE",
+   "session": "f9c2a980-345f-46eb-9dcd-02f8bba173e3"
+  }
+ }
+}

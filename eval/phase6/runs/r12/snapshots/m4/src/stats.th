@@ -1,0 +1,31 @@
+use model
+# The median of a non-empty list of times; for an even count, the mean of the two middle times rounded down.
+median(ts:[int]):int=
+ s=ts.sort
+ n=s.len
+ n%2==1?s[n//2]:(s[n//2-1]+s[n//2])//2
+_order=["S","M","H"]
+# Each driver's results for drivers with at least `min` laps, quickest best lap first, ties broken by driver name.
+standings(laps:[model.Lap],min:int):[model.DriverStats]=
+ times:{str:[int]}={}
+ used:{str:[str]}={}
+ for l in laps:
+  times[l.driver].push(l.ms)
+  if l.tyre:used[l.driver].push(l.tyre)
+ rs=times.items.filter{_[1].len>=min}.map{model.DriverStats(_[0],_[1].len,_[1].min,_[1].sum//_[1].len,median(_[1]),_tyres(used.get(_[0],[])))}
+ rs.sort{(_.best,_.driver)}
+# The tyres in `used`, once each, in the order S, M, H.
+_tyres(used:[str]):[str]=_order.filter{_ in used}
+# Each driver's laps on each tyre: drivers in the order of standings, each driver's tyres in the order S, M, H.
+tyre_stats(laps:[model.Lap]):[model.TyreStats]=
+ times:{str:[int]}={}
+ for l in laps:
+  if l.tyre:times[l.driver+" "+l.tyre].push(l.ms)
+ out:[model.TyreStats]=[]
+ for c in standings(laps,1):
+  for t in _order:
+   k=c.driver+" "+t
+   if k in times:
+    ts=times[k]
+    out.push(model.TyreStats(c.driver,t,ts.len,ts.min,ts.sum//ts.len))
+ out

@@ -1,0 +1,21 @@
+use std.process as proc
+use std.files
+
+# runs the built program (thorn test builds it first): target/budget.exe on Windows, target/budget elsewhere
+status(argv)=proc.status("./target/budget.exe",argv)??proc.status("./target/budget",argv)??-1
+eq(got,want,name)=if got!=want:panic("{name}: got {got} want {want}")
+
+eq(status(["summary","fixtures/budget.txt"]),0,"summary")
+eq(status(["month","fixtures/budget.txt","2026-03"]),0,"month")
+eq(status(["month","fixtures/budget.txt","2030-01"]),0,"empty month")
+eq(status(["summary","fixtures/nope.txt"]),1,"unreadable")
+eq(status(["summary"]),1,"no file")
+eq(status(["summary","a","b"]),1,"too many")
+eq(status(["month","fixtures/budget.txt"]),1,"no month")
+eq(status(["month","fixtures/budget.txt","2026-3"]),1,"short month")
+eq(status(["month","fixtures/budget.txt","2026-13"]),1,"month 13")
+eq(status(["month","fixtures/budget.txt","1999-12"]),1,"year 1999")
+eq(status(["bogus","fixtures/budget.txt"]),1,"unknown command")
+eq(status([]),1,"no arguments")
+files.save("target/bad.txt","2026-03-01 +1.00 a\n2026-03-01 +1.00 A\n")?
+eq(status(["summary","target/bad.txt"]),1,"bad file")

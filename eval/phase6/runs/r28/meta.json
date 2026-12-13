@@ -1,0 +1,52 @@
+{
+ "run": "r28",
+ "project": "laps",
+ "language": "rust",
+ "model": "haiku",
+ "reference": null,
+ "dir": "%TEMP%/p6/r28",
+ "sessions": [
+  "e8e49819-72c2-4e4e-a1b1-3ec8ea0a20db",
+  "e8e49819-72c2-4e4e-a1b1-3ec8ea0a20db",
+  "e8e49819-72c2-4e4e-a1b1-3ec8ea0a20db",
+  "e8e49819-72c2-4e4e-a1b1-3ec8ea0a20db"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 133.8,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 24,
+   "reply": "`1:9.000`. It now prints `1:09.000`, matching the `m:ss.mmm` format.\n\nChanges are in `src/` (`cli.rs`, `stats.rs`, `report.rs`, `model.rs`, `parse.rs`, `timefmt.rs`), `tests/laps.rs`, the new `fixtures/uneven.csv`, and `README.md`. The project is not a git repository, so nothing was committed.\n\nDONE",
+   "session": "e8e49819-72c2-4e4e-a1b1-3ec8ea0a20db"
+  },
+  "2": {
+   "seconds": 62.7,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 24,
+   "reply": "d behaviours. Seven tests failed across the unit and integration suites. I then put the fixes back.\n\nFinal state: 25 tests pass (7 unit, 18 integration). Clippy and rustfmt are clean. The README test list now includes `gaps.csv`. Nothing is committed, since the project is not a git repository.\n\nDONE",
+   "session": "e8e49819-72c2-4e4e-a1b1-3ec8ea0a20db"
+  },
+  "3": {
+   "seconds": 134.3,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 28,
+   "reply": "ce the reports. I deleted them then, and I confirmed they're gone now.\n\nFiles changed: `src/` (`model.rs`, `parse.rs`, `stats.rs`, `report.rs`, `cli.rs`, `main.rs`), `tests/laps.rs`, the new `fixtures/tyres.csv`, and `README.md`. Nothing is committed, since the project is not a git repository.\n\nDONE",
+   "session": "e8e49819-72c2-4e4e-a1b1-3ec8ea0a20db"
+  },
+  "4": {
+   "seconds": 94.9,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 15,
+   "reply": "report`. The `car` alias match is the only remaining code reference to the old name.\n- **`cargo` left alone.** The rename skipped `cargo` and `CARGO_MANIFEST_DIR`.\n\nThe remaining \"car\" occurrences are intentional: the legacy headers, the alias, and the tests and README text that describe them.\n\nDONE",
+   "session": "e8e49819-72c2-4e4e-a1b1-3ec8ea0a20db"
+  }
+ }
+}

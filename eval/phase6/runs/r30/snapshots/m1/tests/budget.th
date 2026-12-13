@@ -1,0 +1,89 @@
+use ledger
+eq(got,want,what)=if got!=want:panic("{what}: got {got} want {want}")
+
+# parse error for one text, or "ok"
+perr(t:str)=
+ match ledger.parse(t):
+  Ok(_):"ok"
+  Err(e):e
+
+L="2026-03-01 -1.00 a"
+eq(perr(L),"ok","valid")
+eq(perr("{L}\n\n   \n# c\n#x y\n2026-03-01   +0.01   b-2   note here\n"),"ok","blank, comment, extra spaces")
+eq(perr(""),"ok","empty file")
+eq(perr("2026-03-01 -1.00"),"line 1: expected DATE AMOUNT CATEGORY","few fields")
+eq(perr("# x\n\n2026-03-01"),"line 3: expected DATE AMOUNT CATEGORY","line number")
+eq(perr("2026-3-01 -1.00 a"),"line 1: bad date","short date")
+eq(perr("1999-12-31 -1.00 a"),"line 1: bad date","year 1999")
+eq(perr("2100-01-01 -1.00 a"),"line 1: bad date","year 2100")
+eq(perr("2026-02-29 -1.00 a"),"line 1: bad date","no feb 29")
+eq(perr("2024-02-29 -1.00 a"),"ok","leap day")
+eq(perr("2100-02-29 -1.00 a"),"line 1: bad date","2100 not leap")
+eq(perr("2026-04-31 -1.00 a"),"line 1: bad date","april 31")
+eq(perr("2026-13-01 -1.00 a"),"line 1: bad date","month 13")
+eq(perr("2026-00-10 -1.00 a"),"line 1: bad date","month 0")
+eq(perr("2026-01-00 -1.00 a"),"line 1: bad date","day 0")
+eq(perr("2026-01-1x -1.00 a"),"line 1: bad date","letter")
+eq(perr("2026/01/10 -1.00 a"),"line 1: bad date","slashes")
+eq(perr("2026-01-10 1 a"),"line 1: bad amount","no point")
+eq(perr("2026-01-10 1.0 a"),"line 1: bad amount","one decimal")
+eq(perr("2026-01-10 1.000 a"),"line 1: bad amount","three decimals")
+eq(perr("2026-01-10 .50 a"),"line 1: bad amount","no integer part")
+eq(perr("2026-01-10 0.00 a"),"line 1: bad amount","zero")
+eq(perr("2026-01-10 -0.00 a"),"line 1: bad amount","negative zero")
+eq(perr("2026-01-10 12345678.00 a"),"line 1: bad amount","8 digits")
+eq(perr("2026-01-10 9999999.99 a"),"ok","7 digits")
+eq(perr("2026-01-10 ++1.00 a"),"line 1: bad amount","double sign")
+eq(perr("2026-01-10 1,00 a"),"line 1: bad amount","comma")
+eq(perr("2026-01-10 +.00 a"),"line 1: bad amount","sign only")
+eq(perr("2026-01-10 -1.00 A"),"line 1: bad category","uppercase")
+eq(perr("2026-01-10 -1.00 a_b"),"line 1: bad category","underscore")
+eq(perr("2026-01-10 -1.00 abcdefghijklmnopqrst"),"ok","20 chars")
+eq(perr("2026-01-10 -1.00 abcdefghijklmnopqrstu"),"line 1: bad category","21 chars")
+eq(perr("2026-01-10 -1.00 -9z"),"ok","dash and digit")
+eq(perr("2026-01-10 -1.00 a\n2026-01-09 -1.00 a"),"line 2: out of date order","order")
+eq(perr("2026-01-10 -1.00 a\n2026-01-10 -1.00 a\n2026-02-01 -1 a"),"line 3: bad amount","same date ok, then bad")
+eq(perr("2026-01-10 -1.00 a\n2025-01-10 -1.00 a"),"line 2: out of date order","earlier year")
+eq(perr("x y\n2026-01-10 -1.00 a"),"line 1: expected DATE AMOUNT CATEGORY","first bad line")
+eq(perr("x y z"),"line 1: bad date","check order: date first")
+eq(perr("2026-01-10 x Q"),"line 1: bad amount","check order: amount before category")
+eq(perr("2026-01-10 -1.00 Q\n2026-01-09 -1.00 a"),"line 1: bad category","check order: first bad line")
+eq(perr("2026-01-10 -1.00 a\n2026-01-09 -1.00 Q"),"line 2: bad category","category before order")
+
+eq(ledger.money(0),"0.00","money 0")
+eq(ledger.money(5),"0.05","money 5")
+eq(ledger.money(-5),"-0.05","money -5")
+eq(ledger.money(123456),"1234.56","money big")
+eq(ledger.money(-100),"-1.00","money -1")
+
+# whole commands on the fixture
+eq(ledger.run(["summary","fixtures/budget.txt"])??[],["entries 9","income 5000.00","spending 2189.70","balance 2810.30"],"summary")
+eq(ledger.run(["month","fixtures/budget.txt","2026-03"])??[],["rent                    -950.00","food                    -254.20","transport                -23.00","salary                  2500.00","TOTAL                   1272.80"],"month 03")
+eq(ledger.run(["month","fixtures/budget.txt","2026-04"])??[],["rent                    -950.00","transport                -12.50","salary                  2500.00","TOTAL                   1537.50"],"month 04")
+eq(ledger.run(["month","fixtures/budget.txt","2026-05"])??[],["TOTAL                      0.00"],"empty month")
+eq(ledger.run(["month","fixtures/budget.txt","2026-02"])??[],["TOTAL                      0.00"],"empty month before")
+
+# errors
+err(a:[str])=
+ match ledger.run(a):
+  Ok(_):"ok"
+  Err(e):e
+u="usage: budget summary FILE | budget month FILE YYYY-MM"
+eq(err([]),u,"no args")
+eq(err(["list","fixtures/budget.txt"]),u,"unknown command")
+eq(err(["summary"]),u,"summary no file")
+eq(err(["summary","a","b"]),u,"summary extra")
+eq(err(["month","fixtures/budget.txt"]),u,"month no month")
+eq(err(["month","fixtures/budget.txt","2026-3"]),u,"month short")
+eq(err(["month","fixtures/budget.txt","2026-13"]),u,"month 13")
+eq(err(["month","fixtures/budget.txt","2026-00"]),u,"month 00")
+eq(err(["month","fixtures/budget.txt","1999-12"]),u,"year 1999")
+eq(err(["month","fixtures/budget.txt","2100-01"]),u,"year 2100")
+eq(err(["month","fixtures/budget.txt","2026-03-01"]),u,"month with day")
+eq(err(["month","missing.txt","2026-13"]),u,"usage before read")
+eq(err(["summary","no/such.txt"]),"cannot read no/such.txt","unreadable")
+eq(err(["month","no/such.txt","2026-03"]),"cannot read no/such.txt","unreadable month")
+
+# equal totals are ordered by name
+es=ledger.parse("2026-05-01 -5.00 zeta\n2026-05-02 -5.00 alpha\n2026-05-03 +1.00 mid\n2026-06-01 -9.00 other")??[]
+eq(ledger.month(es,"2026-05"),["alpha                     -5.00","zeta                      -5.00","mid                        1.00","TOTAL                     -9.00"],"ties by name")

@@ -1,0 +1,39 @@
+use cli
+use parse
+use std.path
+t=path.join("fixtures","tyres.csv")
+f=path.join("fixtures","laps.csv")
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+fails(a:[str],want:str)=
+ match cli.run(a):
+  Ok(_):panic("accepted {a}")
+  Err(e):check(e,want)
+
+check(cli.usage,"usage: laps summary [--min-laps N] FILE | laps table [--min-laps N] FILE | laps driver FILE DRIVER | laps tyres FILE")
+check(cli.run(["tyres",t])?,"Vega S 2 1:11.425 1:11.662\nVega M 1 1:13.200 1:13.200\nVega H 1 1:12.120 1:12.120\nComet S 2 1:12.460 1:12.735\nComet M 1 1:12.190 1:12.190")
+check(cli.run(["driver",t,"Vega"])?,"Vega: 4 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775 M\n  2 1:11.425 best S\n  3 1:12.120 +0.695 H\n  4 1:11.900 +0.475 S")
+check(cli.run(["summary",t])?,"{\"file\":\"tyres.csv\",\"results\":[{\"driver\":\"Vega\",\"laps\":4,\"best_ms\":71425,\"mean_ms\":72161,\"median_ms\":72010,\"tyres\":[\"S\",\"M\",\"H\"]},{\"driver\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460,\"tyres\":[\"S\",\"M\"]}]}")
+# --min-laps does not apply to tyres
+fails(["tyres","--min-laps","3",t],cli.usage)
+check(cli.run(["summary","--min-laps","4",t])?,"{\"file\":\"tyres.csv\",\"results\":[{\"driver\":\"Vega\",\"laps\":4,\"best_ms\":71425,\"mean_ms\":72161,\"median_ms\":72010,\"tyres\":[\"S\",\"M\",\"H\"]}]}")
+# files without tyres: nothing for tyres, no tyre on driver lines
+check(cli.run(["tyres",f])?,"")
+check(cli.run(["driver",f,"Vega"])?,"Vega: 3 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775\n  2 1:11.425 best\n  3 1:12.120 +0.695")
+fails(["tyres","missing.csv"],"cannot read missing.csv")
+fails(["tyres"],cli.usage)
+fails(["tyres",t,"x"],cli.usage)
+
+# a tyre header with no records
+check(cli.run(["tyres",path.join("fixtures","tyres_empty.csv")])?,"")
+if parse.laps("car,lap,ms,tyre\n")?.len!=0:panic("a tyre file with only the header has no laps")
+laps=parse.laps("car,lap,ms,tyre\nVega,1,70000,H\n")?
+if laps[0].tyre!="H":panic("tyre not read")
+plain=parse.laps("car,lap,ms\nVega,1,70000\n")?
+if plain[0].tyre!="":panic("no tyre expected")
+
+cases=[("car,lap,ms,tyre\nVega,1,70000\n","line 2: expected driver,lap,ms,tyre"),("car,lap,ms,tyre\nVega,1,70000,S,x\n","line 2: expected driver,lap,ms,tyre"),("car,lap,ms\nVega,1,70000,S\n","line 2: expected driver,lap,ms"),("car,lap,ms,tyre\nVega,1,70000,X\n","line 2: bad tyre"),("car,lap,ms,tyre\nVega,1,70000,s\n","line 2: bad tyre"),("car,lap,ms,tyre\nVega,1,70000,\n","line 2: bad tyre"),("car,lap,ms,tyre\nVega,1,70000,SM\n","line 2: bad tyre"),("car,lap,ms,tyre\nVega,1,70000,S\nVega,2,70000,Q\n","line 3: bad tyre"),("car,lap,ms,tyre\nVega,1,70000,S\n\n","line 3: expected driver,lap,ms,tyre"),("car,lap,tyre\nVega,1,S\n","line 1: expected driver,lap,ms"),("car,lap,ms,tyre,x\n","line 1: expected driver,lap,ms"),("car,lap,ms,tyre\nVe ga,1,70000,S\n","line 2: bad driver"),("car,lap,ms,tyre\nVega,1,x,S\n","line 2: bad time"),("car,lap,ms,tyre\nVega,2,70000,S\nVega,2,70000,S\n","line 3: lap out of order")]
+for text,want in cases:
+ match parse.laps(text):
+  Ok(_):panic("accepted {text}")
+  Err(e):
+   if e!=want:panic("{text}: got {e}, want {want}")

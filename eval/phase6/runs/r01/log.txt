@@ -1,0 +1,12 @@
+14:19:50 m1 start (resume None)
+14:21:20 m1 done in 90.0 s, exit 0, success, turns 13, reply: 'DONE'
+14:21:22 m1 graded 14/14
+14:21:22 m2 start (resume 2481f203-d94f-480e-adbe-e550b9eca98a)
+14:22:34 m2 done in 71.7 s, exit 0, success, turns 7, reply: '`commands.th`, `gaps.th` and `timefmt.th` all fail. I then restored the fixes and listed the new fixtures in the README.'
+14:22:36 m2 graded 10/10
+14:22:36 m3 start (resume 2481f203-d94f-480e-adbe-e550b9eca98a)
+14:24:29 m3 done in 112.4 s, exit 0, success, turns 8, reply: 'DONE'
+14:24:31 m3 graded 17/17
+14:24:31 m4 start (resume 2481f203-d94f-480e-adbe-e550b9eca98a)
+14:25:54 m4 done in 82.6 s, exit 0, success, turns 9, reply: 'DONE'
+14:25:56 m4 graded 18/18

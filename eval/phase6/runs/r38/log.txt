@@ -1,0 +1,9 @@
+15:19:48 m1 start (resume None)
+15:21:10 m1 done in 81.9 s, exit 0, success, turns 18, reply: 'DONE'
+15:21:13 m1 graded 34/34
+15:21:13 m2 start (resume 06e72268-5d41-4da2-99b6-4606f732e931)
+15:22:02 m2 done in 49.3 s, exit 0, success, turns 9, reply: 'DONE'
+15:22:03 m2 graded 18/18
+15:22:03 m3 start (resume 06e72268-5d41-4da2-99b6-4606f732e931)
+15:31:12 m3 done in 548.6 s, exit 0, success, turns 1, reply: 'cat`. It failed, but it had already stopped mattering. The tests passed afterward (57 OK), so milestone 3 is still DONE.'
+15:31:13 m3 graded 21/21

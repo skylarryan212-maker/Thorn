@@ -1,0 +1,42 @@
+{
+ "run": "r37",
+ "project": "budget",
+ "language": "rust",
+ "model": "sonnet",
+ "reference": null,
+ "dir": "%TEMP%/p6/r37",
+ "sessions": [
+  "e268fd37-c434-4522-ba6b-ea59b109f1c7",
+  "e268fd37-c434-4522-ba6b-ea59b109f1c7",
+  "e268fd37-c434-4522-ba6b-ea59b109f1c7"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 60.3,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 6,
+   "reply": "Milestone 1 is finished, so I'm sending the completion line.\n\nDONE",
+   "session": "e268fd37-c434-4522-ba6b-ea59b109f1c7"
+  },
+  "2": {
+   "seconds": 35.3,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 2,
+   "reply": "DONE",
+   "session": "e268fd37-c434-4522-ba6b-ea59b109f1c7"
+  },
+  "3": {
+   "seconds": 35.2,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 3,
+   "reply": "DONE",
+   "session": "e268fd37-c434-4522-ba6b-ea59b109f1c7"
+  }
+ }
+}

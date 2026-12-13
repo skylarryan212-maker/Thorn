@@ -1,0 +1,12 @@
+14:42:43 m1 start (resume None)
+14:43:44 m1 done in 60.1 s, exit 0, success, turns 13, reply: 'DONE'
+14:43:45 m1 graded 14/14
+14:43:45 m2 start (resume b67c3c71-1ddc-4426-a8ab-f21bdd55e6db)
+14:44:17 m2 done in 32.4 s, exit 0, success, turns 5, reply: 'Six tests failed, including the older `test_table_gap_is_from_leader`. With the fixes restored, all 20 tests pass.\n\nDONE'
+14:44:19 m2 graded 10/10
+14:44:19 m3 start (resume b67c3c71-1ddc-4426-a8ab-f21bdd55e6db)
+14:45:19 m3 done in 59.9 s, exit 0, success, turns 11, reply: 'DONE'
+14:45:20 m3 graded 17/17
+14:45:20 m4 start (resume b67c3c71-1ddc-4426-a8ab-f21bdd55e6db)
+14:46:10 m4 done in 49.5 s, exit 0, success, turns 9, reply: 'DONE'
+14:46:12 m4 graded 18/18

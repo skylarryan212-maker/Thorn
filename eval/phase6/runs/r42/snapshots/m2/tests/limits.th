@@ -1,0 +1,102 @@
+use ledger
+
+# the entries of a budget text, or a failed test when it does not parse
+ents(text)=match ledger.parse(text):
+ Ok(es):es
+ Err(e):panic("test budget rejected: {e}")
+
+# the limits of a limits text, or a failed test when it does not parse
+lims(text)=match ledger.parse_limits(text):
+ Ok(ls):ls
+ Err(e):panic("test limits rejected: {e}")
+
+# got must equal want
+same(got,want)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+
+# the limits text is rejected with the error want
+fails(text,want)=
+ r=ledger.parse_limits(text)
+ if r!=Err(want):panic("wrong error, want {want}: {text}")
+
+# the number of limits in text, or -1 when text is rejected
+count(text)=match ledger.parse_limits(text):
+ Ok(ls):ls.len
+ Err(e):-1
+
+# lines that are ignored or valid
+same(count(""),0)
+same(count("   \n  \n"),0)
+same(count("# monthly limits\n"),0)
+same(count("food 200.00\ntransport 30.00\nrent 950.00\nfun 50.00\n"),4)
+same(count("  food   200.00  \n"),1)
+same(count("food 200.00\r\nfun 5.00\r\n"),2)
+same(count("food 200.00"),1)
+same(count("food 9999999.99\n"),1)
+same(count("food 0.01\n"),1)
+same(count("food 1.00\n# note\n\nfun 1.00\n"),2)
+same(count("a 1.00\n"+"b"*20+" 1.00\n"),2)
+same(count("-- 1.00\n"),1)
+
+# the amount of a limit is read in cents
+same(lims("food 200.00\n")[0].cents,20000)
+same(lims("food 0.07\n")[0].cents,7)
+
+# the fields of a limit
+fails("food\n","limits line 1: expected CATEGORY AMOUNT")
+fails("food 200.00 note\n","limits line 1: expected CATEGORY AMOUNT")
+fails("# c\nfood 200.00 extra\n","limits line 2: expected CATEGORY AMOUNT")
+fails("food 200.00\nfun\n","limits line 2: expected CATEGORY AMOUNT")
+
+# categories follow the rules of budget files
+fails("Food 200.00\n","limits line 1: bad category")
+fails("food_x 200.00\n","limits line 1: bad category")
+fails("café 200.00\n","limits line 1: bad category")
+fails("a"*21+" 200.00\n","limits line 1: bad category")
+
+# amounts: no sign, 1 to 7 digits, a point and exactly two digits, not zero
+fails("food 200\n","limits line 1: bad amount")
+fails("food 200.0\n","limits line 1: bad amount")
+fails("food 0.00\n","limits line 1: bad amount")
+fails("food +200.00\n","limits line 1: bad amount")
+fails("food -200.00\n","limits line 1: bad amount")
+fails("food .50\n","limits line 1: bad amount")
+fails("food 12345678.00\n","limits line 1: bad amount")
+fails("food 2,00\n","limits line 1: bad amount")
+
+# a category has at most one limit
+fails("food 200.00\nfood 100.00\n","limits line 2: duplicate category")
+fails("food 200.00\nfun 5.00\nfood 200.00\n","limits line 3: duplicate category")
+
+# the first bad line is reported, and the checks run in order
+fails("fun 5\nFood 0.00\n","limits line 1: bad amount")
+fails("Food 0.00\n","limits line 1: bad category")
+fails("food 200.00\nfood 0.00\n","limits line 2: bad amount")
+fails("food 200.00\nfun 5\nfood 1.00\n","limits line 2: bad amount")
+
+# a category over its limit: the difference and both amounts
+same(ledger.check(ents("2026-03-01 -254.20 food\n"),lims("food 200.00\n"),"2026-03"),
+ "food over by 54.20 (spent 254.20 of 200.00)")
+
+# the largest excess first, equal excesses by name; categories without a limit are not checked
+same(ledger.check(ents("2026-03-01 -10.00 a\n2026-03-01 -30.00 b\n2026-03-01 -30.00 c\n2026-03-01 -5.00 d\n2026-03-01 -500.00 misc\n"),
+  lims("a 5.00\nb 10.00\nc 10.00\nd 1.00\n"),"2026-03"),
+ "b over by 20.00 (spent 30.00 of 10.00)\nc over by 20.00 (spent 30.00 of 10.00)\na over by 5.00 (spent 10.00 of 5.00)\nd over by 4.00 (spent 5.00 of 1.00)")
+
+# a category at its limit is within it
+same(ledger.check(ents("2026-03-01 -10.00 a\n"),lims("a 10.00\n"),"2026-03"),"within limits")
+
+# income does not count towards spending
+same(ledger.check(ents("2026-03-01 +500.00 a\n"),lims("a 10.00\n"),"2026-03"),"within limits")
+same(ledger.check(ents("2026-03-01 +100.00 a\n2026-03-02 -4.00 a\n"),lims("a 3.00\n"),"2026-03"),"a over by 1.00 (spent 4.00 of 3.00)")
+
+# only the entries of the month count
+same(ledger.check(ents("2026-02-28 -50.00 a\n2026-03-01 -5.00 a\n2026-04-01 -50.00 a\n"),lims("a 10.00\n"),"2026-03"),"within limits")
+same(ledger.check(ents("2026-03-01 -5.00 a\n2026-03-02 -6.00 a\n"),lims("a 10.00\n"),"2026-03"),"a over by 1.00 (spent 11.00 of 10.00)")
+
+# a limit with no spending in the month is within it
+same(ledger.check(ents(""),lims("a 1.00\n"),"2026-03"),"within limits")
+same(ledger.check(ents("2026-03-01 -500.00 misc\n"),lims("a 1.00\n"),"2026-03"),"within limits")
+
+# the money in an excess is formatted like the rest of the report
+same(ledger.check(ents("2026-03-01 -1234567.89 a\n"),lims("a 0.01\n"),"2026-03"),
+ "a over by 1234567.88 (spent 1234567.89 of 0.01)")

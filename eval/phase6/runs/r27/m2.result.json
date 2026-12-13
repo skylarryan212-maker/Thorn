@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 8,
+ "duration_ms": 32886,
+ "duration_api_ms": 145632,
+ "result": "Both bugs are fixed and all four test files pass (`thorn fmt --check` is clean too).\n\n- **GAP from the row above:** `report.th` `table` computed each gap as `rs[i-1].best`, which is the previous row. It now uses `rs[0].best`, the leader's best.\n- **Seconds under ten:** `timefmt.th` `clock` printed seconds with `{ms%60000//1000}`, which has no padding. It now uses `{ms%60000//1000:02}`.\n\nThe new `tests/format.th` covers both. It checks `clock` at 65123, 5000, 9999, 10000, 60000 and 600000 ms, plus `car` output with a lap under ten seconds. Its table test uses your three-car case and expects +0.475 and +0.675. The clock case failed before the fix, as shown by the `1:5.123` run. The GAP case has not been run against the old code, since the test stopped at the clock failure first. The old code computes +0.200 for that row, which matches your report.\n\nDONE",
+ "total_cost_usd": 0.03858808,
+ "usage": {
+  "input_tokens": 8,
+  "cache_creation_input_tokens": 5461,
+  "cache_read_input_tokens": 237688,
+  "output_tokens": 3787,
+  "output_tokens_details": {
+   "thinking_tokens": 1769
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 5461,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 732,
+    "cache_read_input_tokens": 61881,
+    "cache_creation_input_tokens": 1037,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 1037
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 50,
+   "outputTokens": 34744,
+   "thinkingTokens": 21606,
+   "cacheReadInputTokens": 1008828,
+   "cacheCreationInputTokens": 55614,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 55614,
+   "webSearchRequests": 0,
+   "costUSD": 0.03858808,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "canonicalModel": "claude-haiku-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 33.5
+}

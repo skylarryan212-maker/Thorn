@@ -1,0 +1,59 @@
+use limits
+
+expect(got,want)=if got!=want:panic("expected {want}, got {got}")
+
+# the error text of a limits text, or "ok"
+msg(text:str)=match limits.parse_limits(text):
+ Ok(_):"ok"
+ Err(e):e
+
+# the fixture parses to four limits in file order, amounts in cents
+ls=limits.parse_limits(read("fixtures/limits.txt")?)?
+expect(len(ls),4)
+expect(ls[0].cat,"food")
+expect(ls[0].cents,20000)
+expect(ls[1].cents,3000)
+expect(ls[2].cat,"rent")
+expect(ls[2].cents,95000)
+expect(ls[3].cat,"fun")
+expect(ls[3].cents,5000)
+
+# comments, blank lines and lines of spaces are ignored; fields may be separated by several spaces
+expect(len(limits.parse_limits("\n   \n# x\n  # indented\nfood    1.00\n")?),1)
+expect(len(limits.parse_limits("")?),0)
+expect(msg("food 0.01"),"ok")
+expect(msg("food 1234567.99"),"ok")
+expect(msg("0-9 0012.50"),"ok")
+expect(msg("abcdefghijklmnopqrst 1.00"),"ok")
+
+# fewer or more than two fields
+expect(msg("food"),"line 1: expected CATEGORY AMOUNT")
+expect(msg("food 1.00 extra"),"line 1: expected CATEGORY AMOUNT")
+expect(msg("food 1.00 # note"),"line 1: expected CATEGORY AMOUNT")
+
+# categories follow the budget rules
+expect(msg("Food 1.00"),"line 1: bad category")
+expect(msg("food_1 1.00"),"line 1: bad category")
+expect(msg("abcdefghijklmnopqrstu 1.00"),"line 1: bad category")
+expect(msg("café 1.00"),"line 1: bad category")
+
+# amounts: no sign, 1 to 7 digits, a point, exactly two digits, not zero
+expect(msg("food +1.00"),"line 1: bad amount")
+expect(msg("food -1.00"),"line 1: bad amount")
+expect(msg("food 1"),"line 1: bad amount")
+expect(msg("food 1.0"),"line 1: bad amount")
+expect(msg("food 1.000"),"line 1: bad amount")
+expect(msg("food .50"),"line 1: bad amount")
+expect(msg("food 1,00.00"),"line 1: bad amount")
+expect(msg("food 12345678.00"),"line 1: bad amount")
+expect(msg("food 0.00"),"line 1: bad amount")
+
+# a category has at most one limit
+expect(msg("food 2.00\nfood 1.00"),"line 2: duplicate category")
+expect(msg("food 2.00\nfun 1.00\nFOOD 1.00"),"line 3: bad category")
+
+# the first bad line is reported, checking the rules in order
+expect(msg("food 1.00\n\nbad\nfood 2.00"),"line 3: expected CATEGORY AMOUNT")
+expect(msg("food 1.00\nfood 0.00"),"line 2: bad amount")
+expect(msg("food 1.00\nfood 2.00 x"),"line 2: expected CATEGORY AMOUNT")
+expect(msg("Food -1.00"),"line 1: bad category")

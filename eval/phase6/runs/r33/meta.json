@@ -1,0 +1,42 @@
+{
+ "run": "r33",
+ "project": "budget",
+ "language": "thorn",
+ "model": "sonnet",
+ "reference": "full",
+ "dir": "%TEMP%/p6/r33",
+ "sessions": [
+  "9cf2d1de-019b-4516-8a83-813abe914684",
+  "9cf2d1de-019b-4516-8a83-813abe914684",
+  "9cf2d1de-019b-4516-8a83-813abe914684"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 115.9,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 19,
+   "reply": "DONE",
+   "session": "9cf2d1de-019b-4516-8a83-813abe914684"
+  },
+  "2": {
+   "seconds": 76.2,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 11,
+   "reply": "DONE",
+   "session": "9cf2d1de-019b-4516-8a83-813abe914684"
+  },
+  "3": {
+   "seconds": 67.1,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 5,
+   "reply": "DONE",
+   "session": "9cf2d1de-019b-4516-8a83-813abe914684"
+  }
+ }
+}

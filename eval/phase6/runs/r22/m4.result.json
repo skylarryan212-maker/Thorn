@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 25,
+ "duration_ms": 101065,
+ "duration_api_ms": 347862,
+ "result": "DONE\n\nNotes:\n\n- **Renamed:** the JSON key, the `DRIVER` column header (still 12 wide), the `driver` command, `bad driver`, `no such driver`, and the code identifiers. That covers `DriverStats`, `driver_report`, `valid_driver`, the `driver` fields, and the test names. No source file had \"car\" in its name, so no files were renamed.\n- **Compatibility:** `car` still works as a command alias, but it is not in the usage line. The old `car,lap,ms` and `car,lap,ms,tyre` headers are still accepted. Every header-related error message now quotes the `driver` form, as the spec asks.\n- **Fixtures:** `fixtures/tyres.csv` now has the `driver` header. I left `fixtures/laps.csv` on the old `car` header on purpose, so a real file still covers the legacy path. That is a judgment call; say if you want it renamed too.\n- **Checks:** `cargo test` passes all 24 tests, and `cargo fmt --check` and `cargo clippy --all-targets` are clean. I also checked the binary against the spec: the usage line, the `DRIVER` header, the `car` alias, and the error messages all match.",
+ "total_cost_usd": 0.3023477500000001,
+ "usage": {
+  "input_tokens": 26,
+  "cache_creation_input_tokens": 42929,
+  "cache_read_input_tokens": 1745157,
+  "output_tokens": 21994,
+  "output_tokens_details": {
+   "thinking_tokens": 14772
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 42929,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 616,
+    "cache_read_input_tokens": 150699,
+    "cache_creation_input_tokens": 1466,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 1466
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 110,
+   "outputTokens": 85421,
+   "thinkingTokens": 45820,
+   "cacheReadInputTokens": 4316297,
+   "cacheCreationInputTokens": 144861,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 144861,
+   "webSearchRequests": 0,
+   "costUSD": 0.3023477500000001,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "canonicalModel": "claude-haiku-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 101.7
+}

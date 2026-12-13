@@ -1,0 +1,52 @@
+{
+ "run": "r13",
+ "project": "laps",
+ "language": "rust",
+ "model": "sonnet",
+ "reference": null,
+ "dir": "%TEMP%/p6/r13",
+ "sessions": [
+  "5ff243a8-c870-4428-a4b0-ad3b576fc813",
+  "5ff243a8-c870-4428-a4b0-ad3b576fc813",
+  "5ff243a8-c870-4428-a4b0-ad3b576fc813",
+  "5ff243a8-c870-4428-a4b0-ad3b576fc813"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 57.1,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 8,
+   "reply": "DONE",
+   "session": "5ff243a8-c870-4428-a4b0-ad3b576fc813"
+  },
+  "2": {
+   "seconds": 15.9,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 3,
+   "reply": "rs`:\n- **`gap_is_from_the_leader`:** uses your three best laps and a fourth car tied with the third. It expects `+0.475`, `+0.675` and `+0.675`.\n- **`seconds_are_zero_padded_everywhere`:** checks `0:09.999`, `1:05.123` and `1:00.000` in both `table` and `car`.\n\nAll 13 tests pass and clippy is clean.",
+   "session": "5ff243a8-c870-4428-a4b0-ad3b576fc813"
+  },
+  "3": {
+   "seconds": 75.3,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 10,
+   "reply": "DONE",
+   "session": "5ff243a8-c870-4428-a4b0-ad3b576fc813"
+  },
+  "4": {
+   "seconds": 41.2,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 7,
+   "reply": "DONE",
+   "session": "5ff243a8-c870-4428-a4b0-ad3b576fc813"
+  }
+ }
+}

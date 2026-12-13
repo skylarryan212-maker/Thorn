@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 22,
+ "duration_ms": 98391,
+ "duration_api_ms": 239869,
+ "result": "DONE\n\nMilestone 3 is finished: tyre-aware parsing, the `tyres` command, and the tyre additions to `summary` and `car`. All 33 tests pass, clippy reports no warnings, and `cargo fmt --check` passes.\n\n**What changed**\n- **Parsing:** the header picks the record shape. `car,lap,ms,tyre` requires four fields and a tyre of `S`, `M` or `H`. Errors are `expected car,lap,ms,tyre`, `bad tyre`, and `expected car,lap,ms` for a tyre-free file with a fourth field. The tyre is checked last, after the other fields.\n- **`summary`:** each result ends with `\"tyres\":[...]`, `[]` for a tyre-free file. This changes the existing tyre-free expectations, which now end in `\"tyres\":[]`, as the spec requires.\n- **`car`:** lap lines end with the tyre in tyre files only.\n- **`laps tyres FILE`:** one line per car and tyre, in summary order, with the mean rounded down. It ignores `--min-laps`.\n- **Output for `tyres` on a tyre-free file:** `main` now prints nothing when the output is empty, so this case produces no output at all, not a blank line.\n- **Usage:** the message now includes `laps tyres FILE`.\n- **Fixture and README:** `fixtures/tyres.csv` holds your example file. The README covers the header forms, the new errors, the `tyres` command and the tyre fields.\n\n**Tests added:** the summary and `car` outputs from the spec, the `tyres` output, the rounded-down mean, empty output for a tyre-free file (including through the binary, to check that `main` prints nothing), the tyre header and record errors, and records carrying their tyre.\n\n**My choices**\n- In a tyre file, a record with a bad tyre reports `bad tyre` only after the car, lap, time and range checks pass, so a record with several problems reports the first one from the left.\n- `tyres` output is separated by single spaces, as in your example, not aligned into columns.",
+ "total_cost_usd": 0.07128364000000001,
+ "usage": {
+  "input_tokens": 34,
+  "cache_creation_input_tokens": 32040,
+  "cache_read_input_tokens": 1379159,
+  "output_tokens": 23939,
+  "output_tokens_details": {
+   "thinking_tokens": 9540
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 32040,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 685,
+    "cache_read_input_tokens": 92930,
+    "cache_creation_input_tokens": 527,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 527
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 84,
+   "outputTokens": 60333,
+   "thinkingTokens": 29347,
+   "cacheReadInputTokens": 2387814,
+   "cacheCreationInputTokens": 86153,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 86153,
+   "webSearchRequests": 0,
+   "costUSD": 0.07128364000000001,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "canonicalModel": "claude-haiku-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 99.0
+}

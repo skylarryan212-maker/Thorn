@@ -1,0 +1,37 @@
+# The command line of budget: run(args) gives the text to print, or the error to report.
+use ledger
+use limits
+use report
+
+usage="usage: budget summary FILE... | budget month YYYY-MM FILE... | budget check LIMITS YYYY-MM FILE..."
+
+# true when ym is YYYY-MM with a year from 2000 to 2099 and a month from 01 to 12
+month_ok(ym)=len(ym)==7&&ledger.date_ok(ym+"-01")
+
+# an error from the text of a file names the file, as given
+tag(path:str,r)=match r:
+ Ok(v):Ok(v)
+ Err(e):Err("{path} {e}")
+
+# the value of the file at path, read by parser; a file that cannot be read is named in the error
+read_with(path:str,parser)=
+ match read(path):
+  Ok(t):tag(path,parser(t))
+  Err(_):Err("cannot read {path}")
+
+# the entries of all the files, each checked by itself; the files are read in the order named
+load_all(paths:[str]):[ledger.Entry]!str=
+ out:[ledger.Entry]=[]
+ for p in paths:
+  es=read_with(p,ledger.parse)?
+  for e in es:out.push(e)
+ out
+
+run(a:[str]):str!str=
+ if len(a)>=2&&a[0]=="summary":return report.summary(load_all(a[1:])?)
+ if len(a)>=3&&a[0]=="month"&&month_ok(a[1]):return report.month(load_all(a[2:])?,a[1])
+ if len(a)>=4&&a[0]=="check"&&month_ok(a[2]):
+  ls=read_with(a[1],limits.parse_limits)?
+  es=load_all(a[3:])?
+  return report.check(es,ls,a[2])
+ Err(usage)

@@ -1,0 +1,12 @@
+use timefmt
+check(got:str,want:str)=if got!=want:panic("got {got}, want {want}")
+check(timefmt.clock(65123),"1:05.123")
+check(timefmt.clock(60000),"1:00.000")
+check(timefmt.clock(9999),"0:09.999")
+check(timefmt.clock(1),"0:00.001")
+check(timefmt.clock(71425),"1:11.425")
+check(timefmt.clock(600000),"10:00.000")
+check(timefmt.clock(86400000),"1440:00.000")
+check(timefmt.gap(0),"+0.000")
+check(timefmt.gap(675),"+0.675")
+check(timefmt.gap(5001),"+5.001")

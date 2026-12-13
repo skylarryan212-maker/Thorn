@@ -1,0 +1,39 @@
+use budget
+chk(name:str,got,want)=if got!=want:panic("{name}: got {got}, want {want}")
+bad(name,text,want)=
+ match budget.parse(text):
+  Ok(_):panic("{name}: accepted")
+  Err(e):chk(name,e,want)
+good(name,text,n)=
+ match budget.parse(text):
+  Ok(es):chk(name,es.len,n)
+  Err(e):panic("{name}: {e}")
+
+good("empty","",0)
+good("blank and comments","\n   \n# x\n  # y\n",0)
+good("note","2026-03-01 +2500.00 salary March pay # more\n",1)
+good("no sign","2026-03-01 1.00 a",1)
+good("extra spaces","  2026-03-01   -1.00   a  \n",1)
+good("same date","2026-03-01 1.00 a\n2026-03-01 -1.00 a\n",2)
+good("limits","2000-01-01 9999999.99 a-b-c-d-e-f-g-h-i-j\n2099-12-31 -0.01 0",2)
+good("leap","2000-02-29 1.00 a\n2024-02-29 1.00 a\n2096-02-29 1.00 a",3)
+good("comment hash note","2026-03-01 1.00 a #x",1)
+
+bad("two fields","2026-03-01 1.00","line 1: expected DATE AMOUNT CATEGORY")
+bad("one field","x","line 1: expected DATE AMOUNT CATEGORY")
+bad("fields before date","x y","line 1: expected DATE AMOUNT CATEGORY")
+bad("line number","# c\n\n2026-03-01 1.00 a\n2026-03-02 1.00","line 4: expected DATE AMOUNT CATEGORY")
+bad("tab","2026-03-01\t1.00\ta","line 1: expected DATE AMOUNT CATEGORY")
+for d in ["2026-3-01","2026-02-29","2100-01-01","1999-12-31","2026-13-01","2026-00-10","2026-01-00","2026-04-31","2026-01-32","2026/01/01","2026-01-011","x026-01-01","2026-0a-01","+026-01-01","1900-02-29"]:
+ bad("date "+d,"{d} 1.00 a","line 1: bad date")
+for a in ["0.00","+0.00","-0.00","1","1.0","1.000",".50","+","-","++1.00","--1.00","1.0a","12345678.00","1,00","a.bc","+-1.00","1e5.00","1 .00"]:
+ bad("amount "+a,"2026-01-01 {a} a","line 1: bad amount")
+for c in ["A","a_b","a.b","abcdefghijklmnopqrstu","é","a+b"]:
+ bad("category "+c,"2026-01-01 1.00 {c}","line 1: bad category")
+bad("order","2026-03-02 1.00 a\n2026-03-01 1.00 a","line 2: out of date order")
+bad("order year","2027-01-01 1.00 a\n2026-12-31 1.00 a","line 2: out of date order")
+bad("first bad","2026-03-02 1.00 a\n2026-03-01 1.00 A\n2026-13-01 1.00 a","line 2: bad category")
+bad("check order date","2026-13-01 0 A","line 1: bad date")
+bad("check order amount","2026-01-01 0 A","line 1: bad amount")
+bad("check order category","2026-01-02 1.00 a\n2026-01-01 1.00 A","line 2: bad category")
+bad("later line","2026-01-01 1.00 a\n\n# c\n2026-01-02 1.00 a\n2026-01-03 x a","line 5: bad amount")

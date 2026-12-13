@@ -1,0 +1,38 @@
+r01: /tmp names ['edit.py', 'fix.py', 'm3.py', 'readme.py', 'readme3.py', 'readme4.py']
+r02: /tmp names ['fix.py', 'm3.py', 'm4.py', 'r.bak', 't.bak', 't3.py']
+r03: /tmp names ['fix.py', 'fix3.py', 'fix4.py', 'm3.py', 'm4.py', 'readme3.py', 'readme4.py', 'readme_edit.py', 'report.bak', 'timefmt.bak']
+r04: /tmp names ['ed.py', 'ed2.py', 'r.bak', 't.bak', 'x']
+r06: /tmp names ['fix.py', 'x.csv']
+r07: /tmp names ['r.bak', 't.bak', 'ty.csv']
+r08: /tmp names ['report.bak', 't.csv', 'timefmt.bak']
+r09: /tmp names ['r.bak', 't.bak']
+r10: /tmp names ['t.csv']
+r11: /tmp names ['r.bak', 't.bak']
+r12: /tmp names ['r.bak', 't.bak', 'ty.csv']
+r13: /tmp names ['fix.py']
+r14: /tmp names ['x']
+r15: /tmp names ['edit.py', 'fix.py', 'm2.py', 'm2b.py', 'm2c.py', 'm3.py', 'm3b.py', 'm3c.py', 'm3d.py', 'm4.py', 'm4b.py', 'm4c.py', 'm4d.py', 'tf.bak']
+r16: /tmp names ['report.bak', 'timefmt.bak']
+r18: /tmp names ['edit2.py', 'edit3.py', 'm3.py', 'm3r.py', 'm3t.py', 'm4.py', 'm4r.py', 'm4r2.py', 'm4r3.py', 'm4t.py', 'readme_edit.py', 'rp.bak', 't.csv', 'tf.bak', 'x.py']
+r20: /tmp names ['fix.py', 'r.th', 'rd.py', 'readme.py']
+r21: /tmp names ['s.out']
+r22: /tmp names ['x.csv']
+r24: /tmp names ['err.txt', 'out.txt', 'report.bak']
+r25: /tmp names ['x.csv']
+r27: /tmp names ['t.out']
+r29: /tmp names ['gap3.csv', 'slow.csv']
+r30: /tmp names ['R.md', 'err.md', 'l.th', 'new.th', 'sec.md', 'x']
+r31: /tmp names ['README.new', 'claude', 'edit.pl']
+r32: /tmp names ['tc.py', 'tp.py']
+r33: /tmp names ['bt']
+r34: /tmp names ['edit.sh', 'lib_head.rs', 'lib_head2.rs', 'readme_edit.txt']
+r36: /tmp names ['x']
+r38: /tmp names ['tb.py', 'tc.py']
+r40: /tmp names ['ord.txt']
+r42: /tmp names ['e', 'o']
+
+runs whose use of the same /tmp name overlapped in time (first use to last use):
+0 overlapping pairs
+
+shell commands that do not start with cd into the run directory: 1 of 1251
+  r22: 'ps -W 2>/dev/null | grep -iE "python|cargo|laps" | head; echo "checked"'

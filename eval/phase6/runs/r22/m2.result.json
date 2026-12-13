@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 6,
+ "duration_ms": 36181,
+ "duration_api_ms": 141658,
+ "result": "DONE\n\nBoth bugs were already present in the code I wrote in milestone 1, and milestone 1 fixed both. The reports probably came from an older build. I confirmed the fixes in the current tree rather than assuming them:\n\n- **GAP:** the table measured each row from the row above it. It now measures from the leader (`src/report.rs:33`). The reported case now gives `+0.475` and `+0.675`.\n- **Seconds padding:** `clock` used `{}` for seconds, so 65,123 ms printed as `1:5.123`. It now uses `{:02}` (`src/timefmt.rs:3`), which prints `1:05.123`. `clock` is used by the `table`, `car` and `min-laps` output, so every printed time is covered.\n\nNew tests in `tests/laps.rs`:\n- `gap_from_leader_reported_case` uses the user's exact three laps.\n- `sub_ten_second_times_keep_leading_zero` covers the `table` and `car` output for 65,123 ms.\n- `clock_format` now also checks 65,123, 9,999 and 10,000 ms.\n\nTo confirm the tests would have caught the bugs, I reintroduced both in a scratch copy of the sources. Five tests failed. I then restored the fixes, and all 16 tests pass. `cargo fmt --check` and `cargo clippy --all-targets` are clean.",
+ "total_cost_usd": 0.036542660000000005,
+ "usage": {
+  "input_tokens": 12,
+  "cache_creation_input_tokens": 13466,
+  "cache_read_input_tokens": 331213,
+  "output_tokens": 6360,
+  "output_tokens_details": {
+   "thinking_tokens": 3225
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 13466,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 575,
+    "cache_read_input_tokens": 61720,
+    "cache_creation_input_tokens": 668,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 668
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 42,
+   "outputTokens": 34693,
+   "thinkingTokens": 19396,
+   "cacheReadInputTokens": 817516,
+   "cacheCreationInputTokens": 55084,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 55084,
+   "webSearchRequests": 0,
+   "costUSD": 0.036542660000000005,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "canonicalModel": "claude-haiku-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 36.7
+}

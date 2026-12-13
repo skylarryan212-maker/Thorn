@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 24,
+ "duration_ms": 132985,
+ "duration_api_ms": 119874,
+ "result": "Milestone 1 is done. `summary` now includes `median_ms`, `table` has a MEDIAN column, and `--min-laps N` filters cars, with the leader taken from the cars that remain. The fixture commands produce exactly the output in the milestone spec. All 21 tests pass (5 unit, 16 integration), and clippy and rustfmt are clean.\n\nChoices I made:\n- **Leading zeros** in N are accepted (`02` means 2), matching how the file's numbers are parsed. `0`, empty, signed, decimal, and 10+ digit values are usage errors.\n- **Option placement:** `--min-laps` is accepted only directly before the file for `summary` and `table`. `car` rejects it.\n- **Flag-like arguments** starting with `--` are never treated as file names, so `summary --min-laps` gives the usage error rather than \"cannot read --min-laps\".\n- **Library API:** `standings` takes a `min_laps` argument and `CarStats` gained a `median_ms` field. Anything outside this crate that builds these directly will need updating.\n\nTwo existing bugs were fixed because the README specifies the correct behaviour and the milestone output depends on it:\n- **GAP** was measured from the row above instead of the leader. With three or more cars the numbers were wrong. It is now measured from the leader, as the README says.\n- **Seconds** were not zero-padded, so 69 s printed as `1:9.000`. It now prints `1:09.000`, matching the `m:ss.mmm` format.\n\nChanges are in `src/` (`cli.rs`, `stats.rs`, `report.rs`, `model.rs`, `parse.rs`, `timefmt.rs`), `tests/laps.rs`, the new `fixtures/uneven.csv`, and `README.md`. The project is not a git repository, so nothing was committed.\n\nDONE",
+ "total_cost_usd": 0.029629090000000004,
+ "usage": {
+  "input_tokens": 38,
+  "cache_creation_input_tokens": 45089,
+  "cache_read_input_tokens": 626599,
+  "output_tokens": 28683,
+  "output_tokens_details": {
+   "thinking_tokens": 14820
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 45089,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 943,
+    "cache_read_input_tokens": 51253,
+    "cache_creation_input_tokens": 1140,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 1140
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 38,
+   "outputTokens": 28683,
+   "cacheReadInputTokens": 626599,
+   "cacheCreationInputTokens": 45089,
+   "webSearchRequests": 0,
+   "costUSD": 0.029629090000000004,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "thinkingTokens": 14820,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 45089,
+   "canonicalModel": "claude-haiku-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 133.8
+}

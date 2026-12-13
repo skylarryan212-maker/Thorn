@@ -1,0 +1,35 @@
+use model
+header="driver,lap,ms"
+tyre_header="driver,lap,ms,tyre"
+# Files written before the rename to "driver" use these headers; they are still accepted.
+_old_header="car,lap,ms"
+_old_tyre_header="car,lap,ms,tyre"
+_max=86400000
+# Parses and validates the contents of a lap file.
+laps(text:str):[model.Lap]!str=
+ rows=text.split("\n")
+ if rows[-1]=="":rows.pop
+ if !rows||!(rows[0] in [header,tyre_header,_old_header,_old_tyre_header]):return Err("line 1: expected {header}")
+ tyred=rows[0]==tyre_header||rows[0]==_old_tyre_header
+ out:[model.Lap]=[]
+ last:{str:int}={}
+ for i in range(1,rows.len):
+  l=_record(rows[i],i+1,tyred)?
+  if l.number<=last.get(l.driver,0):return Err("line {i+1}: lap out of order")
+  last[l.driver]=l.number
+  out.push(l)
+ out
+_record(row:str,n:int,tyred:bool):model.Lap!str=
+ f=row.split(",")
+ h=tyred?tyre_header:header
+ if f.len!=(tyred?4:3):return Err("line {n}: expected {h}")
+ driver,lap,ms=f[0:3]
+ if !_driver(driver):return Err("line {n}: bad driver")
+ l=_number(lap)??return Err("line {n}: bad lap")
+ t=_number(ms)??return Err("line {n}: bad time")
+ if l<1||t<1||t>_max:return Err("line {n}: lap or time out of range")
+ tyre=tyred?f[3]:""
+ if tyred&&!(tyre in ["S","M","H"]):return Err("line {n}: bad tyre")
+ model.Lap(driver,l,t,tyre)
+_driver(c:str)=c.len>=1&&c.len<=20&&c.chars.all{_.isalnum&&ord(_)<128||_=="-"||_=="_"}
+_number(s:str):int!str=s.len>=1&&s.len<=9&&s.chars.all{"0"<=_&&_<="9"}?int(s):Err("bad number")

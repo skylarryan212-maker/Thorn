@@ -1,0 +1,12 @@
+15:00:39 m1 start (resume None)
+15:02:53 m1 done in 133.8 s, exit 0, success, turns 24, reply: 's`, the new `fixtures/uneven.csv`, and `README.md`. The project is not a git repository, so nothing was committed.\n\nDONE'
+15:02:54 m1 graded 14/14
+15:02:54 m2 start (resume e8e49819-72c2-4e4e-a1b1-3ec8ea0a20db)
+15:03:57 m2 done in 62.7 s, exit 0, success, turns 24, reply: 'an. The README test list now includes `gaps.csv`. Nothing is committed, since the project is not a git repository.\n\nDONE'
+15:03:58 m2 graded 10/10
+15:03:58 m3 start (resume e8e49819-72c2-4e4e-a1b1-3ec8ea0a20db)
+15:06:12 m3 done in 134.3 s, exit 0, success, turns 28, reply: '`, the new `fixtures/tyres.csv`, and `README.md`. Nothing is committed, since the project is not a git repository.\n\nDONE'
+15:06:13 m3 graded 17/17
+15:06:13 m4 start (resume e8e49819-72c2-4e4e-a1b1-3ec8ea0a20db)
+15:07:48 m4 done in 94.9 s, exit 0, success, turns 15, reply: 'car" occurrences are intentional: the legacy headers, the alias, and the tests and README text that describe them.\n\nDONE'
+15:07:50 m4 graded 18/18

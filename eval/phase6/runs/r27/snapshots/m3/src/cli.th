@@ -1,0 +1,27 @@
+use std.files
+use std.path
+use model
+use parse
+use stats
+use report
+usage="usage: laps summary [--min-laps N] FILE | laps table [--min-laps N] FILE | laps car FILE CAR | laps tyres FILE"
+# Runs one command and returns its output. The --min-laps count is checked before the file is read.
+run(a:[str]):str!str=
+ match a:
+  ["summary",p]:_summary(p,0)
+  ["summary","--min-laps",n,p]:_summary(p,_min(n)?)
+  ["table",p]:_table(p,0)
+  ["table","--min-laps",n,p]:_table(p,_min(n)?)
+  ["car",p,c]:report.car_report(_load(p)?,c)?
+  ["tyres",p]:_tyres(p)
+  _:Err(usage)
+_summary(p:str,minlaps:int):str!str=report.summary(path.name(p),stats.standings(_load(p)?,minlaps))
+_table(p:str,minlaps:int):str!str=report.table(stats.standings(_load(p)?,minlaps))
+_tyres(p:str):str!str=
+ laps=_load(p)?
+ report.tyres(laps,stats.standings(laps,0))
+# A --min-laps count: 1 to 9 decimal digits, at least 1.
+_min(s:str):int!str=s.len>=1&&s.len<=9&&s.chars.all{"0"<=_&&_<="9"}&&int(s)>=1?int(s):Err(usage)
+_load(p:str):[model.Lap]!str=
+ t=files.text(p)??return Err("cannot read {p}")
+ parse.laps(t)

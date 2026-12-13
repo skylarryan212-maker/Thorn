@@ -1515,6 +1515,14 @@ workereffects(g:G)=
    if why!="":suggest(n,"a task cannot "+why,"keep effects in the owner; use worker-local values and return data or Err")
    for child in n.cs:todo.push(child)
 
+# A field read can precede the first constructor (e.g. reading the
+# previous item before appending a new one). All reads and constructors
+# must constrain the same slot, not a fresh variable at each use.
+readfield(&g:G,id:int,slot:int,index:int):str=
+ if g.ns[slot].ty=="":g.ns[slot].ty="?"+str(slot)
+ ty=deref(g,g.ns[slot].ty)
+ mark(&g,id,ty,"field",index)
+
 callnode(&g:G,&s:Scope,id:int,hint:str):str=
  n=g.ns[id]
  receiver=g.ns[n.cs[0]]
@@ -1550,8 +1558,8 @@ callnode(&g:G,&s:Scope,id:int,hint:str):str=
     for j in range(owner.a):
      field=g.ns[owner.cs[j]]
      if name==field.key:
+      if n.a<0:return readfield(&g,id,owner.cs[j],j)
       if field.ty=="":bad(n,"use the record constructor before accessing inferred fields")
-      if n.a<0:return mark(&g,id,field.ty,"field",j)
       if field.ty.starts("F"):
        if q in g.defs&&g.ns[g.defs[q]].a//4==n.cs.len:
         tick=chr(96)
@@ -1594,6 +1602,7 @@ callnode(&g:G,&s:Scope,id:int,hint:str):str=
   for i in range(need):
    a=n.cs[first+i]
    f=g.ns[fn.cs[i]]
+   if fn.k==29&&f.ty.starts("?"):f.ty=deref(g,f.ty)
    if f.a>=2&&g.ns[a].k!=13:suggest(g.ns[a],title+" changes its argument "+tick+f.key+tick+" in place: pass it with "+tick+"&"+tick,"write "+quoted(name+"(&x,..)")+" or "+quoted("x."+name+"(..)")+", where "+quoted("x")+" is a variable")
    if f.a<2&&g.ns[a].k==13:suggest(g.ns[a],title+" does not change "+tick+f.key+tick+", so it takes no "+tick+"&"+tick,"remove the "+quoted("&")+", or declare the parameter as "+quoted("&"+f.key)+" so that "+title+" can change it")
    if f.a>=2:
@@ -1782,8 +1791,7 @@ callnode(&g:G,&s:Scope,id:int,hint:str):str=
    for j in range(rec.cs.len):
     field=g.ns[rec.cs[j]]
     if name==field.key:
-     if field.ty=="":bad(n,"use the record constructor before accessing inferred fields")
-     return mark(&g,id,field.ty,"field",j)
+     return readfield(&g,id,rec.cs[j],j)
   ts.push(ty)
  if name=="get"&&ts.len==3&&ts[0].starts("M")&&"?" in ts[0]:
   fixkey(&g,n,ts[0],ts[1])
@@ -3508,7 +3516,9 @@ compilefile(file:str,base:str,library:str,exports:bool,v1:bool,inspect:bool,nati
   if header.k in [28,29]&&header.a>0:
    for member in header.cs:
     field=g.ns[member]
-    if field.ty=="":suggest(named(header),"cannot infer the type of field "+chr(96)+field.key+chr(96)+" of "+chr(96)+header.key+chr(96),"annotate it, e.g. `type P(x:float)`")
+    if field.ty==""||deref(g,field.ty).starts("?"):
+     title=header.unit==g.root?header.key:header.unit.replace("/",".")+"."+header.key
+     suggest(named(header),"cannot infer the type of field "+quoted(field.key)+" of "+quoted(title),"annotate it, e.g. `type P(x:float)`")
   if g.ns[id].k==31:
    if !(id in g.checked):bad(g.ns[id],"cannot infer unused helper parameters")
    current=g.checked[id]

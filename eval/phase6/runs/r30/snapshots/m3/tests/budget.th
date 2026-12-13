@@ -1,0 +1,160 @@
+use ledger
+eq(got,want,what)=if got!=want:panic("{what}: got {got} want {want}")
+
+# parse error for one text, or "ok"
+perr(t:str)=
+ match ledger.parse(t):
+  Ok(_):"ok"
+  Err(e):e
+
+L="2026-03-01 -1.00 a"
+eq(perr(L),"ok","valid")
+eq(perr("{L}\n\n   \n# c\n#x y\n2026-03-01   +0.01   b-2   note here\n"),"ok","blank, comment, extra spaces")
+eq(perr(""),"ok","empty file")
+eq(perr("2026-03-01 -1.00"),"line 1: expected DATE AMOUNT CATEGORY","few fields")
+eq(perr("# x\n\n2026-03-01"),"line 3: expected DATE AMOUNT CATEGORY","line number")
+eq(perr("2026-3-01 -1.00 a"),"line 1: bad date","short date")
+eq(perr("1999-12-31 -1.00 a"),"line 1: bad date","year 1999")
+eq(perr("2100-01-01 -1.00 a"),"line 1: bad date","year 2100")
+eq(perr("2026-02-29 -1.00 a"),"line 1: bad date","no feb 29")
+eq(perr("2024-02-29 -1.00 a"),"ok","leap day")
+eq(perr("2100-02-29 -1.00 a"),"line 1: bad date","2100 not leap")
+eq(perr("2026-04-31 -1.00 a"),"line 1: bad date","april 31")
+eq(perr("2026-13-01 -1.00 a"),"line 1: bad date","month 13")
+eq(perr("2026-00-10 -1.00 a"),"line 1: bad date","month 0")
+eq(perr("2026-01-00 -1.00 a"),"line 1: bad date","day 0")
+eq(perr("2026-01-1x -1.00 a"),"line 1: bad date","letter")
+eq(perr("2026/01/10 -1.00 a"),"line 1: bad date","slashes")
+eq(perr("2026-01-10 1 a"),"line 1: bad amount","no point")
+eq(perr("2026-01-10 1.0 a"),"line 1: bad amount","one decimal")
+eq(perr("2026-01-10 1.000 a"),"line 1: bad amount","three decimals")
+eq(perr("2026-01-10 .50 a"),"line 1: bad amount","no integer part")
+eq(perr("2026-01-10 0.00 a"),"line 1: bad amount","zero")
+eq(perr("2026-01-10 -0.00 a"),"line 1: bad amount","negative zero")
+eq(perr("2026-01-10 12345678.00 a"),"line 1: bad amount","8 digits")
+eq(perr("2026-01-10 9999999.99 a"),"ok","7 digits")
+eq(perr("2026-01-10 ++1.00 a"),"line 1: bad amount","double sign")
+eq(perr("2026-01-10 1,00 a"),"line 1: bad amount","comma")
+eq(perr("2026-01-10 +.00 a"),"line 1: bad amount","sign only")
+eq(perr("2026-01-10 -1.00 A"),"line 1: bad category","uppercase")
+eq(perr("2026-01-10 -1.00 a_b"),"line 1: bad category","underscore")
+eq(perr("2026-01-10 -1.00 abcdefghijklmnopqrst"),"ok","20 chars")
+eq(perr("2026-01-10 -1.00 abcdefghijklmnopqrstu"),"line 1: bad category","21 chars")
+eq(perr("2026-01-10 -1.00 -9z"),"ok","dash and digit")
+eq(perr("2026-01-10 -1.00 a\n2026-01-09 -1.00 a"),"line 2: out of date order","order")
+eq(perr("2026-01-10 -1.00 a\n2026-01-10 -1.00 a\n2026-02-01 -1 a"),"line 3: bad amount","same date ok, then bad")
+eq(perr("2026-01-10 -1.00 a\n2025-01-10 -1.00 a"),"line 2: out of date order","earlier year")
+eq(perr("x y\n2026-01-10 -1.00 a"),"line 1: expected DATE AMOUNT CATEGORY","first bad line")
+eq(perr("x y z"),"line 1: bad date","check order: date first")
+eq(perr("2026-01-10 x Q"),"line 1: bad amount","check order: amount before category")
+eq(perr("2026-01-10 -1.00 Q\n2026-01-09 -1.00 a"),"line 1: bad category","check order: first bad line")
+eq(perr("2026-01-10 -1.00 a\n2026-01-09 -1.00 Q"),"line 2: bad category","category before order")
+
+eq(ledger.money(0),"0.00","money 0")
+eq(ledger.money(5),"0.05","money 5")
+eq(ledger.money(-5),"-0.05","money -5")
+eq(ledger.money(123456),"1234.56","money big")
+eq(ledger.money(-100),"-1.00","money -1")
+
+# whole commands on the fixture
+
+# errors
+err(a:[str])=
+ match ledger.run(a):
+  Ok(_):"ok"
+  Err(e):e
+u="usage: budget summary FILE... | budget month YYYY-MM FILE... | budget check LIMITS YYYY-MM FILE..."
+
+# equal totals are ordered by name
+es=ledger.parse("2026-05-01 -5.00 zeta\n2026-05-02 -5.00 alpha\n2026-05-03 +1.00 mid\n2026-06-01 -9.00 other")??[]
+eq(ledger.month(es,"2026-05"),["alpha                     -5.00","zeta                      -5.00","mid                        1.00","TOTAL                     -9.00"],"ties by name")
+
+# limits files
+lerr(t:str)=
+ match ledger.parse_limits(t):
+  Ok(_):"ok"
+  Err(e):e
+eq(lerr("a 1.00"),"ok","limit ok")
+eq(lerr(""),"ok","empty limits")
+eq(lerr("# c\n\n   \nfood   200.00  \n#x\ny-1 0.01"),"ok","limits blanks and comments")
+eq(lerr("food"),"line 1: expected CATEGORY AMOUNT","one field")
+eq(lerr("# c\nfood 1.00 note"),"line 2: expected CATEGORY AMOUNT","three fields")
+eq(lerr("Food 1.00"),"line 1: bad category","bad category")
+eq(lerr("food 1"),"line 1: bad amount","no point")
+eq(lerr("food +1.00"),"line 1: bad amount","plus sign")
+eq(lerr("food -1.00"),"line 1: bad amount","minus sign")
+eq(lerr("food 0.00"),"line 1: bad amount","zero")
+eq(lerr("food 12345678.00"),"line 1: bad amount","8 digits")
+eq(lerr("food 1.00\nfood 2.00"),"line 2: duplicate category","duplicate")
+eq(lerr("food 1.00\nrent 1.00\nfood x"),"line 3: bad amount","amount before duplicate")
+eq(lerr("food 1.00\nfood"),"line 2: expected CATEGORY AMOUNT","fields before duplicate")
+eq(lerr("Food 1.00\nfood"),"line 1: bad category","first bad line")
+
+# check
+fx="fixtures/budget.txt"
+lm="fixtures/limits.txt"
+cs=ledger.parse("2026-05-01 -30.00 b\n2026-05-01 -30.00 a\n2026-05-02 -10.01 c\n2026-05-03 +99.00 a\n2026-05-04 -1.00 free\n2026-06-01 -99.00 b")??[]
+ls=ledger.parse_limits("a 10.00\nb 10.00\nc 10.00\nd 1.00")??{}
+eq(ledger.check(cs,ls,"2026-05"),["a over by 20.00 (spent 30.00 of 10.00)","b over by 20.00 (spent 30.00 of 10.00)","c over by 0.01 (spent 10.01 of 10.00)"],"excess order, ties by name, income ignored")
+eq(ledger.check(cs,ledger.parse_limits("a 30.00\nc 10.01")??{},"2026-05"),["within limits"],"spending equal to the limit")
+eq(ledger.check(cs,ledger.parse_limits("a 29.99")??{},"2026-05"),["a over by 0.01 (spent 30.00 of 29.99)"],"one cent over")
+eq(ledger.check(cs,ledger.parse_limits("a 50.00")??{},"2026-05"),["within limits"],"income does not reduce spending")
+
+# check errors
+
+# several files
+ex="fixtures/extra.txt"
+eq(ledger.run(["summary",fx])??[],["entries 9","income 5000.00","spending 2189.70","balance 2810.30"],"summary")
+eq(ledger.run(["summary",fx,ex])??[],["entries 12","income 5000.00","spending 2334.80","balance 2665.20"],"summary of two")
+eq(ledger.run(["summary",ex,fx])??[],["entries 12","income 5000.00","spending 2334.80","balance 2665.20"],"file order does not matter")
+eq(ledger.run(["summary",fx,fx])??[],["entries 18","income 10000.00","spending 4379.40","balance 5620.60"],"same file twice")
+eq(ledger.run(["month","2026-03",fx])??[],["rent                    -950.00","food                    -254.20","transport                -23.00","salary                  2500.00","TOTAL                   1272.80"],"month 03")
+eq(ledger.run(["month","2026-03",fx,ex])??[],["rent                    -950.00","food                    -279.30","fun                      -40.00","transport                -23.00","salary                  2500.00","TOTAL                   1207.70"],"month 03 of two")
+eq(ledger.run(["month","2026-03",ex,fx])??[],["rent                    -950.00","food                    -279.30","fun                      -40.00","transport                -23.00","salary                  2500.00","TOTAL                   1207.70"],"month 03 other order")
+eq(ledger.run(["month","2026-04",fx,ex])??[],["rent                    -950.00","fun                      -80.00","transport                -12.50","salary                  2500.00","TOTAL                   1457.50"],"month 04 of two")
+eq(ledger.run(["month","2026-05",fx,ex])??[],["TOTAL                      0.00"],"empty month")
+eq(ledger.run(["check",lm,"2026-03",fx])??[],["food over by 54.20 (spent 254.20 of 200.00)"],"check march")
+eq(ledger.run(["check",lm,"2026-03",fx,ex])??[],["food over by 79.30 (spent 279.30 of 200.00)"],"check march of two")
+eq(ledger.run(["check",lm,"2026-04",fx])??[],["within limits"],"check april")
+eq(ledger.run(["check",lm,"2026-04",fx,ex])??[],["fun over by 30.00 (spent 80.00 of 50.00)"],"check april of two")
+eq(ledger.run(["check",lm,"2026-05",fx,ex])??[],["within limits"],"check empty month")
+
+# each file must be in order by itself; files may interleave
+eq(ledger.run(["summary",ex,fx,ex])??[],["entries 15","income 5000.00","spending 2479.90","balance 2520.10"],"repeated file")
+
+# usage
+eq(err([]),u,"no args")
+eq(err(["list",fx]),u,"unknown command")
+eq(err(["summary"]),u,"summary no file")
+eq(err(["month"]),u,"month alone")
+eq(err(["month","2026-03"]),u,"month no file")
+eq(err(["month",fx,"2026-03"]),u,"old month order")
+eq(err(["month","2026-3",fx]),u,"month short")
+eq(err(["month","2026-13",fx]),u,"month 13")
+eq(err(["month","2026-00",fx]),u,"month 00")
+eq(err(["month","1999-12",fx]),u,"year 1999")
+eq(err(["month","2100-01",fx]),u,"year 2100")
+eq(err(["month","2026-03-01",fx]),u,"month with day")
+eq(err(["month","2026-13","missing.txt"]),u,"usage before read")
+eq(err(["check"]),u,"check alone")
+eq(err(["check",lm]),u,"check no month")
+eq(err(["check",lm,"2026-03"]),u,"check no file")
+eq(err(["check",fx,lm,"2026-03"]),u,"old check order")
+eq(err(["check",lm,"2026-13",fx]),u,"check bad month")
+eq(err(["check","no/such.txt","2026-3","no/such2.txt"]),u,"check usage before read")
+
+# file errors name the file as given
+eq(err(["summary","no/such.txt"]),"cannot read no/such.txt","unreadable")
+eq(err(["summary",fx,"no/such.txt",ex]),"cannot read no/such.txt","unreadable second")
+eq(err(["month","2026-03","no/such.txt"]),"cannot read no/such.txt","unreadable month")
+eq(err(["check","no/such.txt","2026-03",fx]),"cannot read no/such.txt","check unreadable limits")
+eq(err(["check",lm,"2026-03",fx,"no/such.txt"]),"cannot read no/such.txt","check unreadable file")
+eq(err(["check","no/such.txt","2026-03","no/such2.txt"]),"cannot read no/such.txt","limits first")
+eq(err(["summary",lm]),"fixtures/limits.txt line 2: expected DATE AMOUNT CATEGORY","limits as budget")
+eq(err(["summary",fx,lm,ex]),"fixtures/limits.txt line 2: expected DATE AMOUNT CATEGORY","error in second file")
+eq(err(["summary","./fixtures/../fixtures/limits.txt"]),"./fixtures/../fixtures/limits.txt line 2: expected DATE AMOUNT CATEGORY","path as given")
+eq(err(["summary",lm,"no/such.txt"]),"fixtures/limits.txt line 2: expected DATE AMOUNT CATEGORY","files in order, bad before unreadable")
+eq(err(["summary","no/such.txt",lm]),"cannot read no/such.txt","files in order, unreadable before bad")
+eq(err(["check",fx,"2026-03",fx]),"fixtures/budget.txt line 2: expected CATEGORY AMOUNT","budget file as limits")
+eq(err(["check",lm,"2026-03",fx,lm]),"fixtures/limits.txt line 2: expected DATE AMOUNT CATEGORY","limits file as budget")
+eq(err(["check",fx,"2026-03",lm]),"fixtures/budget.txt line 2: expected CATEGORY AMOUNT","limits error before file error")

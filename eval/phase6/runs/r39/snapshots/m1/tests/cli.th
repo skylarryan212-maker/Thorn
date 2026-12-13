@@ -1,0 +1,35 @@
+use cli
+
+expect(got,want)=if got!=want:panic("expected {want}, got {got}")
+
+usage="usage: budget summary FILE | budget month FILE YYYY-MM"
+
+# the summary and month commands print the text of the report
+expect(cli.run(["summary","fixtures/budget.txt"]),Ok("entries 9\nincome 5000.00\nspending 2189.70\nbalance 2810.30"))
+expect(cli.run(["month","fixtures/budget.txt","2026-03"]),Ok("rent"+" "*20+"-950.00\nfood"+" "*20+"-254.20\ntransport"+" "*16+"-23.00\nsalary"+" "*18+"2500.00\nTOTAL"+" "*19+"1272.80"))
+expect(cli.run(["month","fixtures/budget.txt","2000-01"]),Ok("TOTAL"+" "*22+"0.00"))
+expect(cli.run(["month","fixtures/budget.txt","2099-12"]),Ok("TOTAL"+" "*22+"0.00"))
+
+# unknown command, wrong number of arguments, or a month that is not YYYY-MM from 2000 to 2099 and 01 to 12
+expect(cli.run([]),Err(usage))
+expect(cli.run(["list","fixtures/budget.txt"]),Err(usage))
+expect(cli.run(["Summary","fixtures/budget.txt"]),Err(usage))
+expect(cli.run(["summary"]),Err(usage))
+expect(cli.run(["summary","fixtures/budget.txt","x"]),Err(usage))
+expect(cli.run(["month","fixtures/budget.txt"]),Err(usage))
+expect(cli.run(["month","fixtures/budget.txt","2026-3"]),Err(usage))
+expect(cli.run(["month","fixtures/budget.txt","2026-00"]),Err(usage))
+expect(cli.run(["month","fixtures/budget.txt","2026-13"]),Err(usage))
+expect(cli.run(["month","fixtures/budget.txt","1999-12"]),Err(usage))
+expect(cli.run(["month","fixtures/budget.txt","2100-01"]),Err(usage))
+expect(cli.run(["month","fixtures/budget.txt","2026/03"]),Err(usage))
+expect(cli.run(["month","fixtures/budget.txt","2026-03-01"]),Err(usage))
+expect(cli.run(["month","fixtures/budget.txt","2026-03","x"]),Err(usage))
+expect(cli.run(["month","nope.txt","2026-13"]),Err(usage))
+
+# a file that cannot be read, and a file with a bad line
+expect(cli.run(["summary","nope.txt"]),Err("cannot read nope.txt"))
+expect(cli.run(["month","nope.txt","2026-03"]),Err("cannot read nope.txt"))
+expect(cli.run(["summary","fixtures"]),Err("cannot read fixtures"))
+expect(cli.run(["summary","fixtures/bad.txt"]),Err("line 2: bad amount"))
+expect(cli.run(["month","fixtures/bad.txt","2026-03"]),Err("line 2: bad amount"))

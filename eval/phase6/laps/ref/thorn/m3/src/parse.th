@@ -1,0 +1,31 @@
+use model
+header="car,lap,ms"
+tyre_header="car,lap,ms,tyre"
+_max=86400000
+# Parses and validates the contents of a lap file.
+laps(text:str):[model.Lap]!str=
+ rows=text.split("\n")
+ if rows[-1]=="":rows.pop
+ if !rows||rows[0]!=header&&rows[0]!=tyre_header:return Err("line 1: expected {header}")
+ h=rows[0]
+ out:[model.Lap]=[]
+ last:{str:int}={}
+ for i in range(1,rows.len):
+  l=_record(rows[i],i+1,h)?
+  if l.number<=last.get(l.car,0):return Err("line {i+1}: lap out of order")
+  last[l.car]=l.number
+  out.push(l)
+ out
+_record(row:str,n:int,h:str):model.Lap!str=
+ f=row.split(",")
+ if f.len!=h.split(",").len:return Err("line {n}: expected {h}")
+ car=f[0]
+ if !_car(car):return Err("line {n}: bad car")
+ l=_number(f[1])??return Err("line {n}: bad lap")
+ t=_number(f[2])??return Err("line {n}: bad time")
+ if l<1||t<1||t>_max:return Err("line {n}: lap or time out of range")
+ tyre=f.len==4?f[3]:""
+ if f.len==4&&tyre !in model.tyres:return Err("line {n}: bad tyre")
+ model.Lap(car,l,t,tyre)
+_car(c:str)=c.len>=1&&c.len<=20&&c.chars.all{_.isalnum&&ord(_)<128||_=="-"||_=="_"}
+_number(s:str):int!str=s.len>=1&&s.len<=9&&s.chars.all{"0"<=_&&_<="9"}?int(s):Err("bad number")

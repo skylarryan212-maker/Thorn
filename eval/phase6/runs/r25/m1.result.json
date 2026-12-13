@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 33,
+ "duration_ms": 136893,
+ "duration_api_ms": 125155,
+ "result": "DONE\n\nMilestone 1 is finished: all 21 tests pass, clippy is clean, and `cargo fmt --check` passes.\n\n**What was added**\n- **Median:** `summary` gives `\"median_ms\"` after `\"mean_ms\"`, and `table` has a `MEDIAN` column between `MEAN` and `GAP`. Odd counts use the middle time; even counts use the floored mean of the two middle times.\n- **`--min-laps N`:** accepted before the file in `summary` and `table`. Cars with fewer laps are dropped before ranking, so the leader is the quickest remaining car. The usage message is updated as specified.\n- **Fixture and tests:** added `fixtures/uneven.csv` (a car with one lap) to exercise the filter. Tests cover the median rules, the filter, boundary values for N, and usage errors.\n- **README:** updated for the new fields, the option, the usage message, the fixture, and the code layout.\n\nThe spec's examples match the binary's output exactly.\n\n**Two existing bugs fixed along the way.** Both contradicted the README, and the new table would have shown them:\n- `clock` did not zero-pad seconds, so `60000` printed as `1:0.000`. It now prints `1:00.000`.\n- GAP was measured from the previous row rather than the leader. With three cars, Comet showed `+0.765` (its gap to Vega) instead of `+12.190` (its gap to the leader). It is now measured from the leader.\n\nWith only two cars, as in the project's fixture, the old and new results are identical, which is why the existing tests missed these.\n\n**Choices I made**\n- N accepts leading zeros (`03` means 3), matching how `lap` and `ms` are parsed. The rule is 1 to 9 ASCII digits with a value of at least 1; `0`, signs, decimals, spaces and 10-digit values are usage errors.\n- `--min-laps` is an option only for `summary` and `table`. `car` rejects it.",
+ "total_cost_usd": 0.031827610000000006,
+ "usage": {
+  "input_tokens": 38,
+  "cache_creation_input_tokens": 47260,
+  "cache_read_input_tokens": 662231,
+  "output_tokens": 31499,
+  "output_tokens_details": {
+   "thinking_tokens": 17381
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 47260,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 651,
+    "cache_read_input_tokens": 54083,
+    "cache_creation_input_tokens": 481,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 481
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 38,
+   "outputTokens": 31499,
+   "cacheReadInputTokens": 662231,
+   "cacheCreationInputTokens": 47260,
+   "webSearchRequests": 0,
+   "costUSD": 0.031827610000000006,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "thinkingTokens": 17381,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 47260,
+   "canonicalModel": "claude-haiku-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 137.4
+}

@@ -78,6 +78,13 @@ usefirst(a:str)=
  n=int(a)??return 3
  n
 print(usefirst("one"),usefirst("7"))
+type Earlier(key)
+seen:[Earlier]=[]
+for item in ["c","a","c"]:
+ print(seen.any{_.key==item})
+ if seen.len>0:print(item<seen[-1].key)
+ seen.push(Earlier(item))
+print(seen)
 type Pair(a,b)
 pairs=[(3,"b"),(3,"a"),(1,"c")]
 sortedpairs=pairs.sort
@@ -290,6 +297,8 @@ match [("a",2),("b",3)]:
 """
 
 REJECT = [
+    ('type Earlier(key)\nxs:[Earlier]=[]\nprint(xs.any{_.key=="x"})\nxs.push(Earlier(2))',
+     b"field `key` of `Earlier`: expected str but found int"),
     ('if (1,2):print(1)', b"a condition must be bool"),
     ('while (1,2):break', b"a condition must be bool"),
     ('print((1,2)?2:3)', b"a condition must be bool"),

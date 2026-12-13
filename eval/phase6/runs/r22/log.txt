@@ -1,0 +1,12 @@
+14:46:19 m1 start (resume None)
+14:48:20 m1 done in 120.9 s, exit 0, success, turns 20, reply: 'e. The README covers the new JSON field, the MEDIAN column, the `--min-laps` section, the usage line and the error list.'
+14:48:20 m1 graded 14/14
+14:48:20 m2 start (resume 1b706466-79d9-4a1b-99c4-a3fd1c7ad5bc)
+14:48:57 m2 done in 36.7 s, exit 0, success, turns 6, reply: 'ailed. I then restored the fixes, and all 16 tests pass. `cargo fmt --check` and `cargo clippy --all-targets` are clean.'
+14:48:58 m2 graded 10/10
+14:48:58 m3 start (resume 1b706466-79d9-4a1b-99c4-a3fd1c7ad5bc)
+15:01:57 m3 done in 778.6 s, exit 0, success, turns 1, reply: 'pass, the spec outputs match, and fmt and clippy are clean. So nothing needs restarting. Milestone 3 stands as reported.'
+15:01:58 m3 graded 17/17
+15:01:58 m4 start (resume 1b706466-79d9-4a1b-99c4-a3fd1c7ad5bc)
+15:03:40 m4 done in 101.7 s, exit 0, success, turns 25, reply: 'ked the binary against the spec: the usage line, the `DRIVER` header, the `car` alias, and the error messages all match.'
+15:03:41 m4 graded 18/18
