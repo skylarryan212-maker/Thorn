@@ -1,0 +1,52 @@
+{
+ "run": "r19",
+ "project": "laps",
+ "language": "thorn",
+ "model": "sonnet",
+ "reference": "quick",
+ "dir": "%TEMP%/p6/r19",
+ "sessions": [
+  "ab3d64fd-6077-4fe7-a776-4b072184a94e",
+  "ab3d64fd-6077-4fe7-a776-4b072184a94e",
+  "ab3d64fd-6077-4fe7-a776-4b072184a94e",
+  "ab3d64fd-6077-4fe7-a776-4b072184a94e"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 76.3,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 10,
+   "reply": "DONE",
+   "session": "ab3d64fd-6077-4fe7-a776-4b072184a94e"
+  },
+  "2": {
+   "seconds": 101.9,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 12,
+   "reply": "fmt.th` covers the clock and gap formatting.\n- **README:** it now describes the new fixtures.\n\nI also briefly wrote a scratch script to `%TEMP%/p6/fix_r19.py`, which is outside the project. I deleted it straight away, and nothing else outside the project was touched.\n\nDONE",
+   "session": "ab3d64fd-6077-4fe7-a776-4b072184a94e"
+  },
+  "3": {
+   "seconds": 151.1,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 23,
+   "reply": " project. It only showed folder names, and I didn't act on it.\n\nNothing outside the project was changed.\n\nI also found that a Python script I used to edit files had rewritten some of them with CRLF line endings, which broke a string in `src/report.th`. I converted all project files back to LF.\n\nDONE",
+   "session": "ab3d64fd-6077-4fe7-a776-4b072184a94e"
+  },
+  "4": {
+   "seconds": 82.3,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 12,
+   "reply": "he new headers. The older fixtures keep their `car` headers so both forms are tested. The README now covers the rename, the accepted old headers and the alias.\n\nI ran `ls ..` once again by mistake and discarded the output. It read the parent folder's names and nothing else outside the project.\n\nDONE",
+   "session": "ab3d64fd-6077-4fe7-a776-4b072184a94e"
+  }
+ }
+}

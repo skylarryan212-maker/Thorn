@@ -1,0 +1,243 @@
+[
+ {
+  "id": "m4-summary",
+  "args": [
+   "summary",
+   "laps.csv"
+  ],
+  "files": {
+   "laps.csv": "car,lap,ms\nComet,1,73010\nVega,1,73200\nComet,2,72460\nVega,2,71425\nComet,3,72190\nVega,3,72120\n"
+  },
+  "stdout": "{\"file\":\"laps.csv\",\"results\":[{\"driver\":\"Vega\",\"laps\":3,\"best_ms\":71425,\"mean_ms\":72248,\"median_ms\":72120,\"tyres\":[]},{\"driver\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460,\"tyres\":[]}]}\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m4-table",
+  "args": [
+   "table",
+   "laps.csv"
+  ],
+  "files": {
+   "laps.csv": "car,lap,ms\nComet,1,73010\nVega,1,73200\nComet,2,72460\nVega,2,71425\nComet,3,72190\nVega,3,72120\n"
+  },
+  "stdout": "POS DRIVER       LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            3 1:11.425 1:12.248 1:12.120        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m4-driver",
+  "args": [
+   "driver",
+   "laps.csv",
+   "Vega"
+  ],
+  "files": {
+   "laps.csv": "car,lap,ms\nComet,1,73010\nVega,1,73200\nComet,2,72460\nVega,2,71425\nComet,3,72190\nVega,3,72120\n"
+  },
+  "stdout": "Vega: 3 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775\n  2 1:11.425 best\n  3 1:12.120 +0.695\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m4-car-alias",
+  "args": [
+   "car",
+   "laps.csv",
+   "Vega"
+  ],
+  "files": {
+   "laps.csv": "car,lap,ms\nComet,1,73010\nVega,1,73200\nComet,2,72460\nVega,2,71425\nComet,3,72190\nVega,3,72120\n"
+  },
+  "stdout": "Vega: 3 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775\n  2 1:11.425 best\n  3 1:12.120 +0.695\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m4-driver-header",
+  "args": [
+   "summary",
+   "d3.csv"
+  ],
+  "files": {
+   "d3.csv": "driver,lap,ms\nVega,1,71425\nComet,1,72190\nVega,2,71900\n"
+  },
+  "stdout": "{\"file\":\"d3.csv\",\"results\":[{\"driver\":\"Vega\",\"laps\":2,\"best_ms\":71425,\"mean_ms\":71662,\"median_ms\":71662,\"tyres\":[]},{\"driver\":\"Comet\",\"laps\":1,\"best_ms\":72190,\"mean_ms\":72190,\"median_ms\":72190,\"tyres\":[]}]}\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m4-driver-header-tyres",
+  "args": [
+   "tyres",
+   "tyd.csv"
+  ],
+  "files": {
+   "tyd.csv": "driver,lap,ms,tyre\nVega,1,73200,M\nComet,1,73010,S\nVega,2,71425,S\nComet,2,72460,S\n"
+  },
+  "stdout": "Vega S 1 1:11.425 1:11.425\nVega M 1 1:13.200 1:13.200\nComet S 2 1:12.460 1:12.735\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m4-driver-tyres",
+  "args": [
+   "driver",
+   "tyd.csv",
+   "Vega"
+  ],
+  "files": {
+   "tyd.csv": "driver,lap,ms,tyre\nVega,1,73200,M\nComet,1,73010,S\nVega,2,71425,S\nComet,2,72460,S\n"
+  },
+  "stdout": "Vega: 2 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775 M\n  2 1:11.425 best S\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m4-summary-tyres",
+  "args": [
+   "summary",
+   "ty.csv"
+  ],
+  "files": {
+   "ty.csv": "car,lap,ms,tyre\nVega,1,73200,M\nComet,1,73010,S\nVega,2,71425,S\nComet,2,72460,S\nVega,3,72120,H\nComet,3,72190,M\nVega,4,71900,S\n"
+  },
+  "stdout": "{\"file\":\"ty.csv\",\"results\":[{\"driver\":\"Vega\",\"laps\":4,\"best_ms\":71425,\"mean_ms\":72161,\"median_ms\":72010,\"tyres\":[\"S\",\"M\",\"H\"]},{\"driver\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460,\"tyres\":[\"S\",\"M\"]}]}\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m4-no-such-driver",
+  "args": [
+   "driver",
+   "laps.csv",
+   "Zed"
+  ],
+  "files": {
+   "laps.csv": "car,lap,ms\nComet,1,73010\nVega,1,73200\nComet,2,72460\nVega,2,71425\nComet,3,72190\nVega,3,72120\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "no such driver: Zed"
+ },
+ {
+  "id": "m4-bad-driver",
+  "args": [
+   "summary",
+   "badcar.csv"
+  ],
+  "files": {
+   "badcar.csv": "car,lap,ms\nVe ga,1,70000\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "line 2: bad driver"
+ },
+ {
+  "id": "m4-bad-header",
+  "args": [
+   "summary",
+   "pilot.csv"
+  ],
+  "files": {
+   "pilot.csv": "pilot,lap,ms\nVega,1,70000\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "line 1: expected driver,lap,ms"
+ },
+ {
+  "id": "m4-short-record",
+  "args": [
+   "summary",
+   "short3d.csv"
+  ],
+  "files": {
+   "short3d.csv": "driver,lap,ms\nVega,1\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "line 2: expected driver,lap,ms"
+ },
+ {
+  "id": "m4-short-record-tyres",
+  "args": [
+   "summary",
+   "short4.csv"
+  ],
+  "files": {
+   "short4.csv": "car,lap,ms,tyre\nVega,1,70000\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "line 2: expected driver,lap,ms,tyre"
+ },
+ {
+  "id": "m4-usage",
+  "args": [
+   "lap",
+   "laps.csv"
+  ],
+  "files": {
+   "laps.csv": "car,lap,ms\nComet,1,73010\nVega,1,73200\nComet,2,72460\nVega,2,71425\nComet,3,72190\nVega,3,72120\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "usage: laps summary [--min-laps N] FILE | laps table [--min-laps N] FILE | laps driver FILE DRIVER | laps tyres FILE"
+ },
+ {
+  "id": "m4-gap-3-cars",
+  "args": [
+   "table",
+   "t3.csv"
+  ],
+  "files": {
+   "t3.csv": "car,lap,ms\nVega,1,71425\nOrion,1,71900\nAtlas,1,72100\nVega,2,72000\nOrion,2,72300\nAtlas,2,72400\n"
+  },
+  "stdout": "POS DRIVER       LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            2 1:11.425 1:11.712 1:11.712        -\n  2 Orion           2 1:11.900 1:12.100 1:12.100   +0.475\n  3 Atlas           2 1:12.100 1:12.250 1:12.250   +0.675\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m4-table-min-2",
+  "args": [
+   "table",
+   "--min-laps",
+   "2",
+   "min.csv"
+  ],
+  "files": {
+   "min.csv": "car,lap,ms\nAce,1,70500\nAce,2,70101\nBee,1,69900\nCat,1,71200\nCat,2,70800\nCat,3,70950\n"
+  },
+  "stdout": "POS DRIVER       LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Ace             2 1:10.101 1:10.300 1:10.300        -\n  2 Cat             3 1:10.800 1:10.983 1:10.950   +0.699\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m4-pad-car-alias",
+  "args": [
+   "car",
+   "slow.csv",
+   "Kite"
+  ],
+  "files": {
+   "slow.csv": "car,lap,ms\nKite,1,65123\nBolt,1,66500\nKite,2,64010\nBolt,2,61009\n"
+  },
+  "stdout": "Kite: 2 laps, best 1:04.010 on lap 2\n  1 1:05.123 +1.113\n  2 1:04.010 best\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m4-bad-tyre",
+  "args": [
+   "summary",
+   "badtyre.csv"
+  ],
+  "files": {
+   "badtyre.csv": "car,lap,ms,tyre\nVega,1,70000,X\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "line 2: bad tyre"
+ }
+]

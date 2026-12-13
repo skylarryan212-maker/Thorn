@@ -1,0 +1,2 @@
+type Lap(car:str,number:int,ms:int)
+type CarStats(car:str,laps:int,best:int,mean:int)

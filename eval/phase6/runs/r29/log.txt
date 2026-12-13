@@ -1,0 +1,12 @@
+15:00:49 m1 start (resume None)
+15:02:25 m1 done in 95.7 s, exit 0, success, turns 31, reply: 'DONE'
+15:02:26 m1 graded 14/14
+15:02:26 m2 start (resume 18b84686-4bce-409b-bd17-d1c98fb655bc)
+15:02:52 m2 done in 25.9 s, exit 0, success, turns 9, reply: 'le`, `car` and `summary` against a file containing a 65,123 ms lap, plus a direct `clock()` test from milestone 1.\n\nDONE'
+15:02:53 m2 graded 10/10
+15:02:53 m3 start (resume 18b84686-4bce-409b-bd17-d1c98fb655bc)
+15:04:16 m3 done in 82.5 s, exit 0, success, turns 28, reply: 'DONE'
+15:04:18 m3 graded 17/17
+15:04:18 m4 start (resume 18b84686-4bce-409b-bd17-d1c98fb655bc)
+15:05:46 m4 done in 88.2 s, exit 0, success, turns 22, reply: 'DONE'
+15:05:47 m4 graded 18/18

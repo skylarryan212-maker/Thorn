@@ -1,0 +1,7 @@
+use timefmt
+for ms,want in [(1,"0:00.001"),(9000,"0:09.000"),(69000,"1:09.000"),(71425,"1:11.425"),(86400000,"1440:00.000")]:
+ if timefmt.clock(ms)!=want:panic("clock {ms}: got {timefmt.clock(ms)}, want {want}")
+if timefmt.gap(765)!="+0.765":panic("gap")
+for ms,want in [(65123,"1:05.123"),(60000,"1:00.000"),(59999,"0:59.999"),(600001,"10:00.001")]:
+ if timefmt.clock(ms)!=want:panic("clock {ms}: got {timefmt.clock(ms)}, want {want}")
+if timefmt.gap(675)!="+0.675"||timefmt.gap(6302)!="+6.302":panic("gap")

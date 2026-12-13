@@ -1,0 +1,16 @@
+use money
+use entries
+# Parses and validates a limits file: each category's limit in cents.
+parse(text:str):{str:int}!str=
+ out:{str:int}={}
+ for i,line in text.split("\n").enumerate:
+  f=line.split
+  if !f||f[0].starts("#"):continue
+  n=i+1
+  if f.len!=2:return Err("limits line {n}: expected CATEGORY AMOUNT")
+  if !entries.category_ok(f[0]):return Err("limits line {n}: bad category")
+  c=money.cents(f[1],false)??0
+  if c==0:return Err("limits line {n}: bad amount")
+  if f[0] in out:return Err("limits line {n}: duplicate category")
+  out[f[0]]=c
+ out

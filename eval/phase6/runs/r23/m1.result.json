@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 21,
+ "duration_ms": 86976,
+ "duration_api_ms": 83677,
+ "result": "DONE\n\nNotes on the choices I made:\n\n- **Leading zeros:** `--min-laps 003` is accepted as 3. This follows how the file's numbers are already parsed. Values of 0, a sign, a decimal point, spaces, or more than 9 digits are usage errors.\n- **Option placement:** `--min-laps` is accepted only right after `summary` or `table`. It is rejected with `car`, and a repeated option is rejected.\n- **Existing discrepancy, not changed:** `table` computes GAP against the previous row, but the README says GAP is measured against the leader. The two agree for two cars, but differ for three or more. The new tests avoid pinning this. It needs a decision on which behavior is intended.\n\nTests: 21 pass (`python -m unittest`), up from 8. The spec's examples produce the exact output shown.",
+ "total_cost_usd": 0.020134820000000005,
+ "usage": {
+  "input_tokens": 28,
+  "cache_creation_input_tokens": 31408,
+  "cache_read_input_tokens": 318342,
+  "output_tokens": 21334,
+  "output_tokens_details": {
+   "thinking_tokens": 9749
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 31408,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 927,
+    "cache_read_input_tokens": 37815,
+    "cache_creation_input_tokens": 897,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 897
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 28,
+   "outputTokens": 21334,
+   "cacheReadInputTokens": 318342,
+   "cacheCreationInputTokens": 31408,
+   "webSearchRequests": 0,
+   "costUSD": 0.020134820000000005,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "thinkingTokens": 9749,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 31408,
+   "canonicalModel": "claude-haiku-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 87.5
+}

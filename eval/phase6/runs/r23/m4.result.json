@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 7,
+ "duration_ms": 75559,
+ "duration_api_ms": 272234,
+ "result": "DONE\n\nNotes on the choices:\n\n- **Fixtures:** I changed the header line in `fixtures/laps.csv` and `fixtures/tyres.csv` to `driver,...`. The data is unchanged, so every output is the same. If you'd rather keep the fixtures as they were, that's a one-line revert.\n- **Legacy support:** the `car,...` headers and the `car` command are still accepted, and tests cover both. Error messages always quote the new `driver` names. An unknown name under the `car` alias reports `no such driver: NAME`.\n- **Remaining \"car\" text:** the only uses left are the legacy headers, the alias, and tests for them. The word also appears inside \"carry\" in one test name, which is unrelated.\n\nThe suite passes with 39 tests, up from 36. The spot checks show the new `DRIVER` header, the `driver` summary key, and `no such driver: Zed`.",
+ "total_cost_usd": 0.10544642000000001,
+ "usage": {
+  "input_tokens": 14,
+  "cache_creation_input_tokens": 29672,
+  "cache_read_input_tokens": 633514,
+  "output_tokens": 20906,
+  "output_tokens_details": {
+   "thinking_tokens": 5790
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 29672,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 506,
+    "cache_read_input_tokens": 105036,
+    "cache_creation_input_tokens": 1264,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 1264
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 80,
+   "outputTokens": 71354,
+   "thinkingTokens": 28322,
+   "cacheReadInputTokens": 1999226,
+   "cacheCreationInputTokens": 98996,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 98996,
+   "webSearchRequests": 0,
+   "costUSD": 0.10544642000000001,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "canonicalModel": "claude-haiku-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 76.2
+}

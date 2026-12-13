@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 19,
+ "duration_ms": 91291,
+ "duration_api_ms": 306622,
+ "result": "DONE\n\nThe rename is finished and the suite passes (5 test files). `thorn fmt --check` is clean, and the renamed commands give the expected output end to end.\n\nChoices I made:\n- **Fixtures:** I changed the headers in `fixtures/laps.csv` and `fixtures/tyres.csv` to `driver,...`. The old `car,...` headers are still tested in `tests/parse.th`.\n- **Alias:** `car` is accepted only as a command name. Header and JSON keys use `driver` alone.\n- **Old headers:** the wrong-header and wrong-field-count messages quote the new headers, even for a file that uses the old ones.\n- **Leftovers:** a search of the source and tests finds \"car\" only in the `car` alias, the old-header support, and the tests that cover them.",
+ "total_cost_usd": 0.15671424000000003,
+ "usage": {
+  "input_tokens": 16,
+  "cache_creation_input_tokens": 25933,
+  "cache_read_input_tokens": 844571,
+  "output_tokens": 21117,
+  "output_tokens_details": {
+   "thinking_tokens": 7807
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 25933,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 264,
+    "cache_read_input_tokens": 115689,
+    "cache_creation_input_tokens": 1076,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 1076
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 80,
+   "outputTokens": 79266,
+   "thinkingTokens": 42966,
+   "cacheReadInputTokens": 2470668,
+   "cacheCreationInputTokens": 109461,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 109461,
+   "webSearchRequests": 0,
+   "costUSD": 0.15671424000000003,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "canonicalModel": "claude-haiku-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 91.8
+}

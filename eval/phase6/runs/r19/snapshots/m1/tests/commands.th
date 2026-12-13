@@ -1,0 +1,28 @@
+use cli
+use std.path
+f=path.join("fixtures","laps.csv")
+m=path.join("fixtures","many.csv")
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+check(cli.run(["summary",f])?,"{\"file\":\"laps.csv\",\"results\":[{\"car\":\"Vega\",\"laps\":3,\"best_ms\":71425,\"mean_ms\":72248,\"median_ms\":72120},{\"car\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460}]}")
+check(cli.run(["table",f])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            3 1:11.425 1:12.248 1:12.120        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765")
+check(cli.run(["table","--min-laps","3",f])?,cli.run(["table",f])?)
+check(cli.run(["car",f,"Vega"])?,"Vega: 3 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775\n  2 1:11.425 best\n  3 1:12.120 +0.695")
+H="POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP"
+check(cli.run(["table",m])?,H+"\n  1 Beta            2 1:09.000 1:19.500 1:19.500        -\n  2 Alpha           4 1:10.000 1:11.500 1:11.500   +1.000\n  3 Gamma           3 1:11.000 1:12.500 1:11.500   +2.000")
+check(cli.run(["table","--min-laps","3",m])?,H+"\n  1 Alpha           4 1:10.000 1:11.500 1:11.500        -\n  2 Gamma           3 1:11.000 1:12.500 1:11.500   +1.000")
+check(cli.run(["table","--min-laps","5",m])?,H)
+check(cli.run(["summary","--min-laps","4",m])?,"{\"file\":\"many.csv\",\"results\":[{\"car\":\"Alpha\",\"laps\":4,\"best_ms\":70000,\"mean_ms\":71500,\"median_ms\":71500}]}")
+check(cli.run(["summary","--min-laps","1",m])?,cli.run(["summary",m])?)
+check(cli.run(["summary","--min-laps","000000002",m])?,cli.run(["summary","--min-laps","2",m])?)
+check(cli.run(["summary","--min-laps","999999999",m])?,"{\"file\":\"many.csv\",\"results\":[]}")
+fails(a:[str],want:str)=
+ match cli.run(a):
+  Ok(_):panic("accepted {a}")
+  Err(e):check(e,want)
+fails(["car",f,"Zed"],"no such car: Zed")
+fails(["summary","missing.csv"],"cannot read missing.csv")
+fails(["table","--min-laps","3","missing.csv"],"cannot read missing.csv")
+for a in [[],["summary"],["table","a","b"],["lap",f],["summary","--min-laps",m],["table","--min-laps","3"],["table",m,"--min-laps","3"],["car","--min-laps","3",m,"Alpha"]]:fails(a,cli.usage)
+for n in ["0","00","","-1","+1","1.5","x","1000000000","٣"," 3","3 "]:
+ fails(["summary","--min-laps",n,m],cli.usage)
+ fails(["table","--min-laps",n,m],cli.usage)

@@ -1,0 +1,46 @@
+use cli
+use std.path
+f=path.join("fixtures","laps.csv")
+g=path.join("fixtures","mixed.csv")
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+check(cli.run(["summary",f])?,"{\"file\":\"laps.csv\",\"results\":[{\"car\":\"Vega\",\"laps\":3,\"best_ms\":71425,\"mean_ms\":72248,\"median_ms\":72120,\"tyres\":[]},{\"car\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460,\"tyres\":[]}]}")
+check(cli.run(["table",f])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            3 1:11.425 1:12.248 1:12.120        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765")
+check(cli.run(["table","--min-laps","3",f])?,cli.run(["table",f])?)
+check(cli.run(["car",f,"Vega"])?,"Vega: 3 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775\n  2 1:11.425 best\n  3 1:12.120 +0.695")
+# mixed.csv: Beta 1 lap, Alpha 4 laps (even median), Gamma 3 laps; GAP is relative to the leader.
+check(cli.run(["summary",g])?,"{\"file\":\"mixed.csv\",\"results\":[{\"car\":\"Beta\",\"laps\":1,\"best_ms\":69000,\"mean_ms\":69000,\"median_ms\":69000,\"tyres\":[]},{\"car\":\"Alpha\",\"laps\":4,\"best_ms\":70000,\"mean_ms\":71500,\"median_ms\":71500,\"tyres\":[]},{\"car\":\"Gamma\",\"laps\":3,\"best_ms\":71500,\"mean_ms\":78833,\"median_ms\":75000,\"tyres\":[]}]}")
+check(cli.run(["table",g])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Beta            1 1:09.000 1:09.000 1:09.000        -\n  2 Alpha           4 1:10.000 1:11.500 1:11.500   +1.000\n  3 Gamma           3 1:11.500 1:18.833 1:15.000   +2.500")
+check(cli.run(["table","--min-laps","2",g])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Alpha           4 1:10.000 1:11.500 1:11.500        -\n  2 Gamma           3 1:11.500 1:18.833 1:15.000   +1.500")
+check(cli.run(["summary","--min-laps","004",g])?,"{\"file\":\"mixed.csv\",\"results\":[{\"car\":\"Alpha\",\"laps\":4,\"best_ms\":70000,\"mean_ms\":71500,\"median_ms\":71500,\"tyres\":[]}]}")
+check(cli.run(["summary","--min-laps","1",g])?,cli.run(["summary",g])?)
+check(cli.run(["summary","--min-laps","5",g])?,"{\"file\":\"mixed.csv\",\"results\":[]}")
+check(cli.run(["table","--min-laps","5",g])?,"POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP")
+fails(a:[str],want:str)=
+ match cli.run(a):
+  Ok(_):panic("accepted {a}")
+  Err(e):check(e,want)
+fails(["car",f,"Zed"],"no such car: Zed")
+fails(["summary","missing.csv"],"cannot read missing.csv")
+fails(["table","--min-laps","2","missing.csv"],"cannot read missing.csv")
+for a in [[],["summary"],["table","a","b"],["lap",f]]:fails(a,cli.usage)
+for n in ["0","000","-1","+1","1.5","x","","1234567890","١"]:
+ fails(["summary","--min-laps",n,f],cli.usage)
+ fails(["table","--min-laps",n,f],cli.usage)
+fails(["table","--min-laps","3"],cli.usage)
+fails(["table",f,"--min-laps","3"],cli.usage)
+fails(["table","--min-laps","2","--min-laps","2",f],cli.usage)
+fails(["car","--min-laps","2",f,"Vega"],cli.usage)
+# Tyres.
+y=path.join("fixtures","tyres.csv")
+check(cli.run(["tyres",y])?,"Vega S 2 1:11.425 1:11.662\nVega M 1 1:13.200 1:13.200\nVega H 1 1:12.120 1:12.120\nComet S 2 1:12.460 1:12.735\nComet M 1 1:12.190 1:12.190")
+check(cli.run(["car",y,"Vega"])?,"Vega: 4 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775 M\n  2 1:11.425 best S\n  3 1:12.120 +0.695 H\n  4 1:11.900 +0.475 S")
+check(cli.run(["summary",y])?,"{\"file\":\"tyres.csv\",\"results\":[{\"car\":\"Vega\",\"laps\":4,\"best_ms\":71425,\"mean_ms\":72161,\"median_ms\":72010,\"tyres\":[\"S\",\"M\",\"H\"]},{\"car\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460,\"tyres\":[\"S\",\"M\"]}]}")
+check(cli.run(["table",y])?,cli.run(["table","--min-laps","1",y])?)
+# --min-laps does not apply to tyres; a file without tyres gives no output.
+check(cli.run(["tyres",f])?,"")
+check(cli.run(["tyres",g])?,"")
+fails(["tyres"],cli.usage)
+fails(["tyres","--min-laps","2",y],cli.usage)
+fails(["tyres",y,"x"],cli.usage)
+fails(["tyres","missing.csv"],"cannot read missing.csv")
+check(cli.usage,"usage: laps summary [--min-laps N] FILE | laps table [--min-laps N] FILE | laps car FILE CAR | laps tyres FILE")

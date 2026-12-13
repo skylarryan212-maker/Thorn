@@ -1,0 +1,42 @@
+{
+ "run": "r35",
+ "project": "budget",
+ "language": "python",
+ "model": "sonnet",
+ "reference": null,
+ "dir": "%TEMP%/p6/r35",
+ "sessions": [
+  "1830a42d-0444-4772-8649-c33aefc5a1c1",
+  "1830a42d-0444-4772-8649-c33aefc5a1c1",
+  "1830a42d-0444-4772-8649-c33aefc5a1c1"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 63.6,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 12,
+   "reply": "DONE",
+   "session": "1830a42d-0444-4772-8649-c33aefc5a1c1"
+  },
+  "2": {
+   "seconds": 63.1,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 7,
+   "reply": "DONE",
+   "session": "1830a42d-0444-4772-8649-c33aefc5a1c1"
+  },
+  "3": {
+   "seconds": 58.7,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 8,
+   "reply": "DONE",
+   "session": "1830a42d-0444-4772-8649-c33aefc5a1c1"
+  }
+ }
+}

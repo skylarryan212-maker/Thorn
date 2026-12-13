@@ -1,0 +1,52 @@
+{
+ "run": "r04",
+ "project": "laps",
+ "language": "thorn",
+ "model": "sonnet",
+ "reference": "full",
+ "dir": "%TEMP%/p6/r04",
+ "sessions": [
+  "5d71b11b-b50a-4d4e-b9ca-0f1ea767002b",
+  "5d71b11b-b50a-4d4e-b9ca-0f1ea767002b",
+  "5d71b11b-b50a-4d4e-b9ca-0f1ea767002b",
+  "5d71b11b-b50a-4d4e-b9ca-0f1ea767002b"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 64.2,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 10,
+   "reply": "DONE",
+   "session": "5d71b11b-b50a-4d4e-b9ca-0f1ea767002b"
+  },
+  "2": {
+   "seconds": 57.0,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 4,
+   "reply": "DONE",
+   "session": "5d71b11b-b50a-4d4e-b9ca-0f1ea767002b"
+  },
+  "3": {
+   "seconds": 134.9,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 23,
+   "reply": "DONE",
+   "session": "5d71b11b-b50a-4d4e-b9ca-0f1ea767002b"
+  },
+  "4": {
+   "seconds": 82.7,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 10,
+   "reply": "DONE",
+   "session": "5d71b11b-b50a-4d4e-b9ca-0f1ea767002b"
+  }
+ }
+}

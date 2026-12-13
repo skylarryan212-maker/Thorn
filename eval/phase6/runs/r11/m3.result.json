@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 15,
+ "duration_ms": 116545,
+ "duration_api_ms": 135444,
+ "result": "DONE",
+ "total_cost_usd": 0.465071,
+ "usage": {
+  "input_tokens": 30,
+  "cache_creation_input_tokens": 18047,
+  "cache_read_input_tokens": 540921,
+  "output_tokens": 9574,
+  "output_tokens_details": {
+   "thinking_tokens": 1667
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 18047,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 31,
+    "cache_read_input_tokens": 45676,
+    "cache_creation_input_tokens": 2244,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 2244
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-sonnet-5-5": {
+   "inputTokens": 64,
+   "outputTokens": 21322,
+   "thinkingTokens": 3556,
+   "cacheReadInputTokens": 860470,
+   "cacheCreationInputTokens": 41419,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 41419,
+   "webSearchRequests": 0,
+   "costUSD": 0.465071,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "canonicalModel": "claude-sonnet-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 117.0
+}

@@ -1,0 +1,21 @@
+use std.process
+
+# the exit status of the built program: target/budget, or target/budget.exe on Windows
+exit_of(args:[str])=match process.status("./target/budget",args):
+ Ok(c):c
+ Err(e):process.status("./target/budget.exe",args)??-1
+
+# got must equal want
+same(got,want)=if got!=want:panic("exit status {got}, want {want}")
+
+same(exit_of(["summary","fixtures/budget.txt"]),0)
+same(exit_of(["month","fixtures/budget.txt","2026-03"]),0)
+same(exit_of(["month","fixtures/budget.txt","2026-05"]),0)
+same(exit_of([]),1)
+same(exit_of(["month","fixtures/budget.txt","2026-13"]),1)
+same(exit_of(["summary","nope/missing.txt"]),1)
+same(exit_of(["summary","target/bad-budget.txt"]),1)
+same(exit_of(["check","fixtures/budget.txt","fixtures/limits.txt","2026-03"]),0)
+same(exit_of(["check","fixtures/budget.txt","fixtures/limits.txt","2026-04"]),0)
+same(exit_of(["check","fixtures/budget.txt","nope/limits.txt","2026-03"]),1)
+same(exit_of(["check","fixtures/budget.txt","target/bad-limits.txt","2026-03"]),1)

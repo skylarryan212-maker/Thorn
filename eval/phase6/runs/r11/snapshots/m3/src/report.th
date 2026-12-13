@@ -1,0 +1,24 @@
+use model
+use timefmt
+use std.json
+summary(file:str,rs:[model.CarStats])=
+ items=rs.map{"{\"car\":"+json.quote(_.car)+",\"laps\":{_.laps},\"best_ms\":{_.best},\"mean_ms\":{_.mean},\"median_ms\":{_.median},\"tyres\":["+_.tyres.map{json.quote(_)}.join(",")+"]}"}
+ "{\"file\":"+json.quote(file)+",\"results\":["+items.join(",")+"]}"
+table(rs:[model.CarStats])=
+ out=["POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP"]
+ for i,r in rs.enumerate:
+  d=i==0?"-":timefmt.gap(r.best-rs[0].best)
+  out.push("{i+1:>3} {r.car:<12} {r.laps:>4} {timefmt.clock(r.best):>8} {timefmt.clock(r.mean):>8} {timefmt.clock(r.median):>8} {d:>8}")
+ out.join("\n")
+car_report(laps:[model.Lap],name:str):str!str=
+ own=laps.filter{_.car==name}
+ if !own:return Err("no such car: {name}")
+ b=own.map{_.ms}.min
+ bi=own.find{_.ms==b}
+ out=["{name}: {own.len} laps, best {timefmt.clock(b)} on lap {own[bi].number}"]
+ for i,l in own.enumerate:
+  d=i==bi?"best":timefmt.gap(l.ms-b)
+  out.push("{l.number:>3} {timefmt.clock(l.ms)} {d}"+(l.tyre==""?"":" "+l.tyre))
+ out.join("\n")
+tyres(ts:[model.TyreStats])=
+ ts.map{"{_.car} {_.tyre} {_.laps} {timefmt.clock(_.best)} {timefmt.clock(_.mean)}"}.join("\n")

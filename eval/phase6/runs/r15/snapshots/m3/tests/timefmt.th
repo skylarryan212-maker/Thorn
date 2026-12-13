@@ -1,0 +1,14 @@
+use timefmt
+check(got:str,want:str)=if got!=want:panic("got: {got}, want: {want}")
+# seconds below ten keep their leading zero
+check(timefmt.clock(65123),"1:05.123")
+check(timefmt.clock(60000),"1:00.000")
+check(timefmt.clock(9005),"0:09.005")
+check(timefmt.clock(59999),"0:59.999")
+check(timefmt.clock(71425),"1:11.425")
+check(timefmt.clock(3600000),"60:00.000")
+check(timefmt.clock(1),"0:00.001")
+# a gap is s.mmm with no padded seconds
+check(timefmt.gap(475),"+0.475")
+check(timefmt.gap(675),"+0.675")
+check(timefmt.gap(12005),"+12.005")

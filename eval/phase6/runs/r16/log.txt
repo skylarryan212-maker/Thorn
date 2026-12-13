@@ -1,0 +1,12 @@
+14:39:53 m1 start (resume None)
+14:41:27 m1 done in 93.6 s, exit 0, success, turns 13, reply: 'DONE'
+14:41:29 m1 graded 14/14
+14:41:29 m2 start (resume edca470f-004a-4cda-96ee-f82e8ed42d7d)
+14:42:26 m2 done in 57.3 s, exit 0, success, turns 7, reply: "mat bug). With the fixes restored, `thorn test` passes all 3 files. The README's fixtures and tests entries are updated."
+14:42:29 m2 graded 10/10
+14:42:29 m3 start (resume edca470f-004a-4cda-96ee-f82e8ed42d7d)
+14:44:13 m3 done in 104.1 s, exit 0, success, turns 13, reply: 'er, the tyre field, `tyres`, the changed `car` and `summary` output, the new errors, the usage line and the code layout.'
+14:44:15 m3 graded 17/17
+14:44:15 m4 start (resume edca470f-004a-4cda-96ee-f82e8ed42d7d)
+14:46:07 m4 done in 111.3 s, exit 0, success, turns 11, reply: 'rivers.csv` and `fixtures/drivers_plain.csv`.\n- **README:** it is updated, including the new header forms and the alias.'
+14:46:10 m4 graded 18/18

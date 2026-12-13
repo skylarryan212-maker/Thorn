@@ -1,0 +1,52 @@
+{
+ "run": "r10",
+ "project": "laps",
+ "language": "python",
+ "model": "sonnet",
+ "reference": null,
+ "dir": "%TEMP%/p6/r10",
+ "sessions": [
+  "35ec7a6d-71cc-4cea-a249-9549f1b40ad5",
+  "35ec7a6d-71cc-4cea-a249-9549f1b40ad5",
+  "35ec7a6d-71cc-4cea-a249-9549f1b40ad5",
+  "35ec7a6d-71cc-4cea-a249-9549f1b40ad5"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 39.9,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 8,
+   "reply": "DONE",
+   "session": "35ec7a6d-71cc-4cea-a249-9549f1b40ad5"
+  },
+  "2": {
+   "seconds": 20.2,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 6,
+   "reply": "ed times, so the affected commands are `table` and `car`. New tests cover `clock()` directly and the `table` and `car` output for a 65,123 ms lap.\n\nI didn't run the new tests against the old code to confirm they fail on it.\n\nI also added a short note to the README that seconds are always two digits.",
+   "session": "35ec7a6d-71cc-4cea-a249-9549f1b40ad5"
+  },
+  "3": {
+   "seconds": 90.1,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 25,
+   "reply": "DONE",
+   "session": "35ec7a6d-71cc-4cea-a249-9549f1b40ad5"
+  },
+  "4": {
+   "seconds": 40.8,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 13,
+   "reply": "DONE",
+   "session": "35ec7a6d-71cc-4cea-a249-9549f1b40ad5"
+  }
+ }
+}

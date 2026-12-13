@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 13,
+ "duration_ms": 103512,
+ "duration_api_ms": 143150,
+ "result": "DONE\n\nTyre compounds are in: `laps tyres FILE`, the `\"tyres\"` field in `summary`, and a tyre at the end of each `car` lap line. The new tyre header form and its two error messages are in too. I ran your example file through all three outputs and they match the spec. `thorn test` passes all 4 test files and `thorn fmt --check` is clean.\n\n- **`src/main.th`:** it now prints only when the output is non-empty, so `laps tyres` on a file without tyres prints nothing, not a blank line. Every other command always has output.\n- **New fixture and tests:** `fixtures/tyres.csv` is your example file. `tests/tyres.th` covers the commands and the parse errors. The existing summary checks now expect `\"tyres\":[]`.\n- **README:** it covers the new header, the tyre field, `tyres`, the changed `car` and `summary` output, the new errors, the usage line and the code layout.",
+ "total_cost_usd": 0.48550280000000007,
+ "usage": {
+  "input_tokens": 22,
+  "cache_creation_input_tokens": 14777,
+  "cache_read_input_tokens": 434162,
+  "output_tokens": 9876,
+  "output_tokens_details": {
+   "thinking_tokens": 1693
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 14777,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 310,
+    "cache_read_input_tokens": 50364,
+    "cache_creation_input_tokens": 117,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 117
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-sonnet-5-5": {
+   "inputTokens": 62,
+   "outputTokens": 21536,
+   "thinkingTokens": 4713,
+   "cacheReadInputTokens": 940988,
+   "cacheCreationInputTokens": 43980,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 43980,
+   "webSearchRequests": 0,
+   "costUSD": 0.48550280000000007,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "canonicalModel": "claude-sonnet-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 104.1
+}

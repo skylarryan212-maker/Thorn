@@ -1,0 +1,9 @@
+15:08:03 m1 start (resume None)
+15:09:08 m1 done in 65.0 s, exit 0, success, turns 11, reply: 'DONE'
+15:09:11 m1 graded 34/34
+15:09:11 m2 start (resume 54aaa5ad-3136-40eb-85a2-9c73f8b9f448)
+15:10:45 m2 done in 94.1 s, exit 0, success, turns 16, reply: "/limits.txt 2026-03` prints the README's example output. I added `fixtures/limits.txt` as the example limits file.\n\nDONE"
+15:10:46 m2 graded 18/18
+15:10:46 m3 start (resume 54aaa5ad-3136-40eb-85a2-9c73f8b9f448)
+15:11:59 m3 done in 73.6 s, exit 0, success, turns 21, reply: 'DONE'
+15:12:01 m3 graded 21/21

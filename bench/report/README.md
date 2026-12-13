@@ -30,3 +30,10 @@ New benchmark runs compile native programs in private temporary directories, wit
    [phase4-scorecard.json](phase4-scorecard.json).
 2. [Guarded loops](../../docs/research/phase-4-guarded-loops.md): what the proof accepts and its
    effect on N-body.
+
+# Phase 6 evidence
+
+1. [Long sessions](phase6-long-sessions.md): Claude Sonnet 5.5 and Haiku 5.5, as Claude Code
+   agents, growing the same two projects in Thorn, Rust and Python over one session each: tokens per
+   accepted milestone, and what fills the context. Protocol, materials, hidden tests, tools and
+   every run's snapshots and grades: [eval/phase6](../../eval/phase6/README.md).

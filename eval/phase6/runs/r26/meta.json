@@ -1,0 +1,52 @@
+{
+ "run": "r26",
+ "project": "laps",
+ "language": "python",
+ "model": "haiku",
+ "reference": null,
+ "dir": "%TEMP%/p6/r26",
+ "sessions": [
+  "798d3193-eb20-4500-8b31-eaae531e9656",
+  "798d3193-eb20-4500-8b31-eaae531e9656",
+  "798d3193-eb20-4500-8b31-eaae531e9656",
+  "798d3193-eb20-4500-8b31-eaae531e9656"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 80.6,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 22,
+   "reply": "acement:** the option is accepted only directly after the command, before the file, and only once. `laps car` does not take it.\n\nChanges are in `laps/model.py`, `laps/stats.py`, `laps/report.py`, `laps/cli.py`, `tests/test_laps.py` and `README.md`. The project isn't a git repo, so there's no commit.",
+   "session": "798d3193-eb20-4500-8b31-eaae531e9656"
+  },
+  "2": {
+   "seconds": 34.1,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 10,
+   "reply": "()`. I ran them against a scratch copy with the old code restored. Six of them fail there, and that copy is deleted. The `tests/test_laps.py` file changed on disk during this milestone. I read it and kept the current content. The only fault was a broken string literal in one new test, which I fixed.",
+   "session": "798d3193-eb20-4500-8b31-eaae531e9656"
+  },
+  "3": {
+   "seconds": 109.3,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 24,
+   "reply": "`tyres` field, the `tyres` command, the `car` tyre suffix, the new errors and the usage message. The tests cover parsing errors, each command on the example, ordering on a temp file, and `python -m laps` end to end. I also checked that the tyre-ordering tests fail on a copy with the ordering broken.",
+   "session": "798d3193-eb20-4500-8b31-eaae531e9656"
+  },
+  "4": {
+   "seconds": 90.7,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 14,
+   "reply": " the code and README.\n- **Fixtures:** `fixtures/laps.csv` and `fixtures/tyres.csv` still have `car` headers, so the old-header path stays tested end to end. Say if you want them renamed.\n- **Messages:** as the spec says, record-level errors quote the new headers, even for files with the old headers.",
+   "session": "798d3193-eb20-4500-8b31-eaae531e9656"
+  }
+ }
+}

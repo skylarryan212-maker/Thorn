@@ -1,0 +1,9 @@
+15:16:28 m1 start (resume None)
+15:17:32 m1 done in 63.6 s, exit 0, success, turns 12, reply: 'DONE'
+15:17:36 m1 graded 34/34
+15:17:36 m2 start (resume 1830a42d-0444-4772-8649-c33aefc5a1c1)
+15:18:39 m2 done in 63.1 s, exit 0, success, turns 7, reply: 'DONE'
+15:18:40 m2 graded 18/18
+15:18:40 m3 start (resume 1830a42d-0444-4772-8649-c33aefc5a1c1)
+15:19:39 m3 done in 58.7 s, exit 0, success, turns 8, reply: 'DONE'
+15:19:40 m3 graded 21/21

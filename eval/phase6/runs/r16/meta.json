@@ -1,0 +1,52 @@
+{
+ "run": "r16",
+ "project": "laps",
+ "language": "thorn",
+ "model": "sonnet",
+ "reference": "full",
+ "dir": "%TEMP%/p6/r16",
+ "sessions": [
+  "edca470f-004a-4cda-96ee-f82e8ed42d7d",
+  "edca470f-004a-4cda-96ee-f82e8ed42d7d",
+  "edca470f-004a-4cda-96ee-f82e8ed42d7d",
+  "edca470f-004a-4cda-96ee-f82e8ed42d7d"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 93.6,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 13,
+   "reply": "DONE",
+   "session": "edca470f-004a-4cda-96ee-f82e8ed42d7d"
+  },
+  "2": {
+   "seconds": 57.3,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 7,
+   "reply": "e` check includes a third row, and `--min-laps`.\n\n**Checks:** I put each bug back temporarily and the tests failed both times (one test file failed for the GAP bug, two for the format bug). With the fixes restored, `thorn test` passes all 3 files. The README's fixtures and tests entries are updated.",
+   "session": "edca470f-004a-4cda-96ee-f82e8ed42d7d"
+  },
+  "3": {
+   "seconds": 104.1,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 13,
+   "reply": "yres.csv` is your example file. `tests/tyres.th` covers the commands and the parse errors. The existing summary checks now expect `\"tyres\":[]`.\n- **README:** it covers the new header, the tyre field, `tyres`, the changed `car` and `summary` output, the new errors, the usage line and the code layout.",
+   "session": "edca470f-004a-4cda-96ee-f82e8ed42d7d"
+  },
+  "4": {
+   "seconds": 111.3,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 11,
+   "reply": "`car` headers, which covers the backward-compatible path. `tests/drivers.th` is new and covers the new headers and the `driver`/`car` command. It uses two new fixtures, `fixtures/drivers.csv` and `fixtures/drivers_plain.csv`.\n- **README:** it is updated, including the new header forms and the alias.",
+   "session": "edca470f-004a-4cda-96ee-f82e8ed42d7d"
+  }
+ }
+}

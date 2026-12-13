@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 10,
+ "duration_ms": 48028,
+ "duration_api_ms": 125804,
+ "result": "Both bugs are fixed, with tests that catch them. The suite passes (25 tests).\n\nCauses:\n1. **GAP:** `table()` in `laps/report.py` measured each gap from the row above, not the leader. It now measures every gap from the first row.\n2. **Seconds below ten:** `clock()` in `laps/timefmt.py` formatted seconds without a width. It now uses `{seconds:02}`. `gap()` is unchanged, since `+0.475` is the documented form there.\n\nTests added in `tests/test_laps.py` (`ReportedBugsTest`):\n- The reported three-car table, run through `run()`, with gaps `+0.475` and `+0.675`.\n- Five cars, checking every gap is measured from the leader.\n- A 65,123 ms lap through `table` and `car`, printed as `1:05.123`.\n- `clock()` and `gap()` values across the range, including `0:09.999`, `0:00.001` and `1440:00.000` at the 86,400,000 ms maximum.\n\nTo confirm the tests catch the bugs, I ran them against a temporary copy with the exact old `table()` and `clock()` restored. Those four new tests failed and the existing ones passed. I then deleted the copy.\n\nThe README already described the correct behavior, so it needed no change.\n\nDONE",
+ "total_cost_usd": 0.030659300000000007,
+ "usage": {
+  "input_tokens": 16,
+  "cache_creation_input_tokens": 11534,
+  "cache_read_input_tokens": 351258,
+  "output_tokens": 9407,
+  "output_tokens_details": {
+   "thinking_tokens": 4109
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 11534,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 628,
+    "cache_read_input_tokens": 48973,
+    "cache_creation_input_tokens": 1273,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 1273
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 44,
+   "outputTokens": 30741,
+   "thinkingTokens": 13858,
+   "cacheReadInputTokens": 669600,
+   "cacheCreationInputTokens": 42942,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 42942,
+   "webSearchRequests": 0,
+   "costUSD": 0.030659300000000007,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "canonicalModel": "claude-haiku-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 48.8
+}

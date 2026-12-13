@@ -1,0 +1,2 @@
+use budget
+print(budget.run(args)?)

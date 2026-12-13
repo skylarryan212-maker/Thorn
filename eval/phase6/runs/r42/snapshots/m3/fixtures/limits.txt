@@ -1,0 +1,5 @@
+# monthly limits
+food 200.00
+transport 30.00
+rent 950.00
+fun 50.00
