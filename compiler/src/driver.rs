@@ -44,19 +44,23 @@ impl CCompiler {
                 });
             }
         }
+        Self::zig().ok_or_else(|| "no C compiler found. Install clang or gcc, or run `pip install ziglang`, or set THORN_CC".into())
+    }
+
+    fn zig() -> Option<Self> {
         for py in ["python", "python3", "py"] {
             if works(&[py, "-m", "ziglang", "version"]) {
-                return Ok(CCompiler {
+                return Some(CCompiler {
                     argv: vec![py.into(), "-m".into(), "ziglang".into(), "cc".into()],
                 });
             }
         }
         if works(&["zig", "version"]) {
-            return Ok(CCompiler {
+            return Some(CCompiler {
                 argv: vec!["zig".into(), "cc".into()],
             });
         }
-        Err("no C compiler found. Install clang or gcc, or run `pip install ziglang`, or set THORN_CC".into())
+        None
     }
 
     pub fn compile(&self, c_file: &Path, exe: &Path, opt: &str) -> Result<(), String> {
@@ -787,14 +791,11 @@ impl Drop for NativeWorkspace {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+#[cfg(windows)]
+type NativeWorkspace = windows_workspace::Workspace;
+
 #[cfg(any(unix, windows))]
-pub fn build_native(
-    c_source: &str,
-    cc: &CCompiler,
-    header: &str,
-    bridge: Option<&Path>,
-    host: Option<&str>,
-) -> Result<BuildArtifact, String> {
+fn native_workspace() -> Result<NativeWorkspace, String> {
     #[cfg(windows)]
     let workspace = windows_workspace::Workspace::new()?;
     #[cfg(unix)]
@@ -817,6 +818,47 @@ pub fn build_native(
         }
         dir.ok_or("cannot create native workspace")?
     };
+    Ok(workspace)
+}
+
+/// Link an ordinary generated program to WASI preview 1. No native hooks or
+/// cached host objects are linked. Only this opt-in target needs the Zig SDK.
+#[cfg(any(unix, windows))]
+pub fn build_web(source: &str) -> Result<Vec<u8>, String> {
+    let zig =
+        CCompiler::zig().ok_or("thorn build --web needs Zig (pip install ziglang==0.14.1)")?;
+    let dir = native_workspace()?;
+    std::fs::write(dir.0.join("program.c"), source).map_err(|e| e.to_string())?;
+    let mut command = zig.command("-Oz");
+    command.current_dir(&dir.0).args([
+        "-target",
+        "wasm32-wasi",
+        "-Wl,-z,stack-size=1048576",
+        "-Wl,--max-memory=134217728",
+        "-Wl,--strip-all",
+        "program.c",
+        "-o",
+        "program.wasm",
+    ]);
+    run_cc(&mut command, &zig)?;
+    std::fs::read(dir.0.join("program.wasm"))
+        .map_err(|e| format!("cannot read WebAssembly output: {e}"))
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn build_web(_: &str) -> Result<Vec<u8>, String> {
+    Err("browser compilation requires a supported build workspace".into())
+}
+
+#[cfg(any(unix, windows))]
+pub fn build_native(
+    c_source: &str,
+    cc: &CCompiler,
+    header: &str,
+    bridge: Option<&Path>,
+    host: Option<&str>,
+) -> Result<BuildArtifact, String> {
+    let workspace = native_workspace()?;
     let dir = &workspace.0;
     let c = dir.join("program.c");
     let h = dir.join("thorn.h");

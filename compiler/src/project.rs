@@ -14,6 +14,10 @@ pub mod packages;
 /// Publish only a complete file in its own directory. Reject links rather
 /// than accidentally replacing a linked source, manifest or lock.
 pub fn replace(path: &Path, text: &str) -> Result<(), String> {
+    replace_bytes(path, text.as_bytes())
+}
+
+fn replace_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     let old = match fs::symlink_metadata(path) {
         Ok(m) if m.is_file() && !m.permissions().readonly() => Some(m.permissions()),
@@ -29,7 +33,7 @@ pub fn replace(path: &Path, text: &str) -> Result<(), String> {
     let mut writer =
         fs::File::create_new(&tmp).map_err(|e| format!("cannot create {}: {e}", tmp.display()))?;
     let save = || -> std::io::Result<()> {
-        writer.write_all(text.as_bytes())?;
+        writer.write_all(bytes)?;
         if let Some(mode) = old {
             writer.set_permissions(mode)?;
         }
@@ -41,6 +45,17 @@ pub fn replace(path: &Path, text: &str) -> Result<(), String> {
         let _ = fs::remove_file(&tmp);
         format!("cannot publish {}: {e}", path.display())
     })
+}
+
+fn directory(dir: PathBuf) -> Result<PathBuf, String> {
+    if let Err(e) = fs::create_dir(&dir) {
+        if e.kind() != std::io::ErrorKind::AlreadyExists
+            || !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir())
+        {
+            return Err(format!("cannot create {}: {e}", dir.display()));
+        }
+    }
+    Ok(dir)
 }
 
 pub const MANIFEST: &str = "thorn.toml";
@@ -391,6 +406,57 @@ impl Project {
         }
     }
 
+    /// Use the same checker, optimizer and C generator as native. File names in
+    /// distributed diagnostics are relative to this project, not its builder's home.
+    pub fn build_web(mut self) -> Result<(), String> {
+        use thorn::tir::{visit_block, Builtin, Node, TExprKind};
+        if self.library || self.manifest.native {
+            return Err("--web requires an application without a native bridge".into());
+        }
+        for file in Arc::make_mut(&mut self.files).modules.values_mut() {
+            if let Ok(relative) = file.path.strip_prefix(&self.root) {
+                file.path = relative.to_owned();
+            }
+        }
+        let mut src = self.main();
+        let program = thorn::check_source(&mut src, Options { v1: true })?;
+        if src
+            .imports
+            .iter()
+            .any(|(_, m)| m == "native" || m == "std._host")
+        {
+            return Err(
+                "--web does not support native or OS services; pass data through stdin".into(),
+            );
+        }
+        for function in &program.fns {
+            let mut error = None;
+            visit_block(&function.body, &mut |node| {
+                if let Node::Expr(e) = node {
+                    if matches!(
+                        e.kind,
+                        TExprKind::Builtin(Builtin::ReadFile | Builtin::WriteFile, _)
+                    ) {
+                        error = Some(thorn::diag::Diag::new(
+                            e.span,
+                            "--web has no filesystem; use stdin and print",
+                        ));
+                    }
+                }
+            });
+            if let Some(d) = error {
+                return Err(src.render(&d));
+            }
+        }
+        let bytes = thorn::driver::build_web(&thorn::codegen::generate(program, &src))?;
+        let target = directory(self.root.join("target"))?;
+        replace(
+            &target.join("thorn.mjs"),
+            include_str!("../runtime/thorn.mjs"),
+        )?;
+        replace_bytes(&target.join(format!("{}.wasm", self.manifest.name)), &bytes)
+    }
+
     pub fn build(&self) -> Result<(), String> {
         if self.library {
             let mut src = self.main();
@@ -399,14 +465,7 @@ impl Project {
             return Ok(());
         }
         let binary = self.compile(self.main(), &CCompiler::find()?)?;
-        let dir = self.root.join("target");
-        if let Err(e) = fs::create_dir(&dir) {
-            if e.kind() != std::io::ErrorKind::AlreadyExists
-                || !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir())
-            {
-                return Err(format!("cannot create {}: {e}", dir.display()));
-            }
-        }
+        let dir = directory(self.root.join("target"))?;
         let dest = dir
             .join(&self.manifest.name)
             .with_extension(std::env::consts::EXE_EXTENSION);

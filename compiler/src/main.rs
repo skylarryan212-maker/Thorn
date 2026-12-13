@@ -21,6 +21,7 @@ usage:
   thorn fmt [--v1] [--check] [FILE.th ...] compact sources or report pending edits
   thorn add vendor/NAME                    add a local source dependency
   thorn deps | lock                        list pins or explicitly update them
+  thorn build --web                        build a project for the browser with Zig
   thorn build | run [-- ARGS...] | test   use the nearest thorn.toml
   thorn check [--diagnostic-format json]  check the project without building
   thorn run [--v1] FILE.th [ARGS...]     compile (cached) and run
@@ -237,6 +238,10 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         "lock" | "deps" if args.len() == 1 => {
             project::packages::manage(None, cmd == "deps")?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "build" if matches!(args, [_, flag] if flag == "--web") => {
+            project::Project::here()?.build_web()?;
             Ok(ExitCode::SUCCESS)
         }
         "build" if args.len() == 1 => {
