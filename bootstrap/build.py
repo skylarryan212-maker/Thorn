@@ -79,6 +79,11 @@ def link(folder, data, env):
     for name in ["host.c", "thorn_copy.h", "thorn_abi.h", "task_abi.h", "tasks.c", "thorn.mjs"]:
         dst = "thorn.h" if name == "thorn_abi.h" else name
         shutil.copyfile(ROOT / "compiler/runtime" / name, folder / dst)
+    # The experimental backend emits project host declarations by use.
+    # Keep the matching desktop implementations with the stage artifact.
+    with (folder / "host.c").open("ab") as host:
+        for unit in ("stream.c", "sqlite.c"):
+            host.write((ROOT / "compiler/runtime" / unit).read_bytes())
     (folder / "host_task.c").write_text(
         '#include "thorn.h"\n#include "task_abi.h"\n#include "host.c"\n#include "tasks.c"\n')
     version = tomllib.loads((ROOT / "compiler/Cargo.toml").read_text())["package"]["version"]

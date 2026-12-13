@@ -7352,28 +7352,33 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
 
     /// No host pointer escapes the native call. Even the empty, malformed
     /// and error paths honor the producer's release callback.
-    fn copy_f32_result(&mut self, fx: &mut Fx<'a>, ty: Ty, call: &str) -> Val {
+    fn copy_buffer_result(&mut self, fx: &mut Fx<'a>, ty: Ty, call: &str, bytes: bool) -> Val {
         let TyKind::Result(list, _) = self.kind(ty) else {
             unreachable!()
         };
         let key = self.key(list);
-        let r = fx.tmp_plain("ThornF32Result".into());
+        let (abi, element, name) = if bytes {
+            ("ThornU8Result", "uint8_t", "u8")
+        } else {
+            ("ThornF32Result", "float", "f32")
+        };
+        let r = fx.tmp_plain(abi.into());
         let out = fx.tmp(self.cty(ty), ty, true);
         fx.line(&format!("{r} = {call};"));
         fx.line(&format!(
             r#"{{
             size_t n = {r}.values.len;
             {out}.ok = {r}.ok && (!n || {r}.values.data)
-                && n <= INT64_MAX && n <= (SIZE_MAX - sizeof *{out}.u.v) / sizeof(float)
-                && n <= (PTRDIFF_MAX - sizeof *{out}.u.v) / sizeof(float);
+                && n <= INT64_MAX && n <= (SIZE_MAX - sizeof *{out}.u.v) / sizeof({element})
+                && n <= (PTRDIFF_MAX - sizeof *{out}.u.v) / sizeof({element});
             if ({out}.ok) {{
                 {out}.u.v = n ? alloc_{key}((int64_t)n) : NULL;
                 if (n) {{
-                    memcpy({out}.u.v->data, {r}.values.data, n * sizeof(float));
+                    memcpy({out}.u.v->data, {r}.values.data, n * sizeof({element}));
                     {out}.u.v->len = (int64_t)n;
                 }}
             }} else if ({r}.ok) {{
-                const char *bad = "invalid f32 buffer returned by native function";
+                const char *bad = "invalid {name} buffer returned by native function";
                 {out}.u.e = str_new(bad, (int64_t)strlen(bad));
             }} else {{
                 ThornResult error = {{false, {r}.error.data, {r}.error.len, NULL}};
@@ -7627,8 +7632,9 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                         Abi::Text => {
                             format!("(ThornView){{str_ptr({arg}), (size_t)str_bytes({arg})}}")
                         }
-                        Abi::F32View => {
-                            format!("(ThornF32View){{({arg}) ? ({arg})->data : NULL, ({arg}) ? (size_t)({arg})->len : 0}}")
+                        Abi::F32View | Abi::U8View => {
+                            let view = if *abi == Abi::U8View {"ThornU8View"} else {"ThornF32View"};
+                            format!("({view}){{({arg}) ? ({arg})->data : NULL, ({arg}) ? (size_t)({arg})->len : 0}}")
                         }
                         _ => arg.clone(),
                     })
@@ -7639,8 +7645,8 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                     fx.line("rt_flush();");
                 }
                 let call = format!("{}({params})", binding.symbol);
-                if binding.output == Abi::F32Result {
-                    self.copy_f32_result(fx, ty, &call)
+                if matches!(binding.output, Abi::F32Result | Abi::U8Result) {
+                    self.copy_buffer_result(fx, ty, &call, binding.output == Abi::U8Result)
                 } else if binding.output == Abi::TextResult {
                     let r = fx.tmp_plain("ThornResult".to_string());
                     let v = fx.tmp_plain("Str".to_string());

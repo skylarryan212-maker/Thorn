@@ -1,0 +1,20 @@
+# Binary file handles. Copying an ID does not duplicate the cursor.
+use std._host as h
+use std.unicode as u
+type Stream(id:int)
+
+open(path:str):Stream!str=Stream(int(h.stream_open(path,0)?)?)
+create(path:str):Stream!str=Stream(int(h.stream_open(path,1)?)?)
+input():Stream!str=Stream(int(h.stream_open("",2)?)?)
+bytes(file:Stream,n:int):[u8]!str=h.stream_read(file.id,n,0)?
+text(file:Stream,n:int):str!str=u.decode(h.stream_read(file.id,n,1)?)?
+line(file:Stream,limit:int):str!str=u.decode(h.stream_read(file.id,limit,2)?)?
+write_bytes(file:Stream,chunk:[u8]):()!str=
+ h.stream_write(file.id,chunk)?
+ ()
+put(file:Stream,chunk:str):()!str=
+ if chunk.len>65536:return Err("write exceeds 65536 bytes")
+ write_bytes(file,u.encode(chunk))?
+close(file:Stream):()!str=
+ h.stream_close(file.id)?
+ ()
