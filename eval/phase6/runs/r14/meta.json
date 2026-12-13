@@ -1,0 +1,52 @@
+{
+ "run": "r14",
+ "project": "laps",
+ "language": "python",
+ "model": "sonnet",
+ "reference": null,
+ "dir": "%TEMP%/p6/r14",
+ "sessions": [
+  "01a4bb19-e1d0-4bca-ba09-b784535b09ff",
+  "01a4bb19-e1d0-4bca-ba09-b784535b09ff",
+  "01a4bb19-e1d0-4bca-ba09-b784535b09ff",
+  "01a4bb19-e1d0-4bca-ba09-b784535b09ff"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 31.3,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 5,
+   "reply": "DONE",
+   "session": "01a4bb19-e1d0-4bca-ba09-b784535b09ff"
+  },
+  "2": {
+   "seconds": 18.0,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 5,
+   "reply": "DONE",
+   "session": "01a4bb19-e1d0-4bca-ba09-b784535b09ff"
+  },
+  "3": {
+   "seconds": 65.3,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 11,
+   "reply": "DONE",
+   "session": "01a4bb19-e1d0-4bca-ba09-b784535b09ff"
+  },
+  "4": {
+   "seconds": 36.3,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 7,
+   "reply": "DONE",
+   "session": "01a4bb19-e1d0-4bca-ba09-b784535b09ff"
+  }
+ }
+}

@@ -1,0 +1,12 @@
+use parse
+use stats
+use report
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+head="POS DRIVER       LAPS     BEST     MEAN   MEDIAN      GAP"
+# every GAP is measured from the leader's best lap, not from the row above
+gaps=parse.laps("driver,lap,ms\nA,1,71425\nB,1,71900\nC,1,72100\n")?
+check(report.table(stats.standings(gaps,1)),"{head}\n  1 A               1 1:11.425 1:11.425 1:11.425        -\n  2 B               1 1:11.900 1:11.900 1:11.900   +0.475\n  3 C               1 1:12.100 1:12.100 1:12.100   +0.675")
+# a lap under a minute: seconds keep their leading zero in the table and the driver report
+short=parse.laps("driver,lap,ms\nD,1,65123\nA,1,71425\n")?
+check(report.table(stats.standings(short,1)),"{head}\n  1 D               1 1:05.123 1:05.123 1:05.123        -\n  2 A               1 1:11.425 1:11.425 1:11.425   +6.302")
+check(report.driver_report(short,"D")?,"D: 1 laps, best 1:05.123 on lap 1\n  1 1:05.123 best")

@@ -1,0 +1,52 @@
+{
+ "run": "r27",
+ "project": "laps",
+ "language": "thorn",
+ "model": "haiku",
+ "reference": "full",
+ "dir": "%TEMP%/p6/r27",
+ "sessions": [
+  "34dc622e-3e11-4486-a089-8c4858598d79",
+  "34dc622e-3e11-4486-a089-8c4858598d79",
+  "34dc622e-3e11-4486-a089-8c4858598d79",
+  "34dc622e-3e11-4486-a089-8c4858598d79"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 174.6,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 28,
+   "reply": "DONE",
+   "session": "34dc622e-3e11-4486-a089-8c4858598d79"
+  },
+  "2": {
+   "seconds": 33.5,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 8,
+   "reply": "s your three-car case and expects +0.475 and +0.675. The clock case failed before the fix, as shown by the `1:5.123` run. The GAP case has not been run against the old code, since the test stopped at the clock failure first. The old code computes +0.200 for that row, which matches your report.\n\nDONE",
+   "session": "34dc622e-3e11-4486-a089-8c4858598d79"
+  },
+  "3": {
+   "seconds": 167.4,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 34,
+   "reply": "DONE",
+   "session": "34dc622e-3e11-4486-a089-8c4858598d79"
+  },
+  "4": {
+   "seconds": 91.1,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 19,
+   "reply": "DONE",
+   "session": "34dc622e-3e11-4486-a089-8c4858598d79"
+  }
+ }
+}

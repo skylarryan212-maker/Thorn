@@ -1,0 +1,10 @@
+{
+ "suite": "m1.json",
+ "language": "thorn",
+ "built": true,
+ "build_seconds": 2.1,
+ "build_log": "",
+ "cases": 14,
+ "passed": 14,
+ "failures": {}
+}

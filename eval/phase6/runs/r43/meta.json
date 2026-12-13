@@ -1,0 +1,42 @@
+{
+ "run": "r43",
+ "project": "budget",
+ "language": "rust",
+ "model": "haiku",
+ "reference": null,
+ "dir": "%TEMP%/p6/r43",
+ "sessions": [
+  "6a7534a0-7ea9-451a-ae9b-a5eff8958d9a",
+  "6a7534a0-7ea9-451a-ae9b-a5eff8958d9a",
+  "6a7534a0-7ea9-451a-ae9b-a5eff8958d9a"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 168.4,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 30,
+   "reply": "m temp folder, so nothing is written outside the project.\n\nThe greeting module and its test are removed. The README documents the file format, both commands, the error rules, the code layout, and the build and test commands (it also notes the Rust 1.87 minimum, since the code uses `is_multiple_of`).",
+   "session": "6a7534a0-7ea9-451a-ae9b-a5eff8958d9a"
+  },
+  "2": {
+   "seconds": 84.8,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 30,
+   "reply": "DONE",
+   "session": "6a7534a0-7ea9-451a-ae9b-a5eff8958d9a"
+  },
+  "3": {
+   "seconds": 111.3,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 30,
+   "reply": "DONE",
+   "session": "6a7534a0-7ea9-451a-ae9b-a5eff8958d9a"
+  }
+ }
+}

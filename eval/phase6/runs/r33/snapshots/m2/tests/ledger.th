@@ -1,0 +1,94 @@
+use ledger
+use std.files
+
+eq(got,want,name)=if got!=want:panic("{name}: got {got} want {want}")
+
+perr(text)=match ledger.parse(text):
+ Ok(_):"ok"
+ Err(e):e
+
+# amounts
+eq(ledger.cents("+2500.00"),250000,"plus")
+eq(ledger.cents("-54.20"),-5420,"minus")
+eq(ledger.cents("0.05"),5,"unsigned")
+eq(ledger.cents("9999999.99"),999999999,"max")
+for a in ["0.00","+0.00","-0.00","1.5","1.500",".50","+.50","10000000.00","1,00","+-1.00","1.0a","","+","--1.00","a.00","1.00 "]:eq(ledger.cents(a),0,"amount {a}")
+
+# categories and dates
+for c in ["a","food","x-1","-","0","abcdefghijklmnopqrst"]:eq(ledger.ok_cat(c),true,"cat {c}")
+for c in ["","Food","a_b","a.b","abcdefghijklmnopqrstu","é"]:eq(ledger.ok_cat(c),false,"cat {c}")
+for d in ["2000-01-01","2099-12-31","2024-02-29","2026-02-28","2000-02-29","2026-04-30"]:eq(ledger.ok_date(d),true,"date {d}")
+for d in ["1999-12-31","2100-01-01","2026-02-29","2100-02-29","2026-00-10","2026-13-10","2026-04-31","2026-01-00","2026-1-10","2026-01-1","26-01-10","2026/01/10","2026-01-1a","abcd-ef-gh","","2026-01-100"]:eq(ledger.ok_date(d),false,"date {d}")
+for m in ["2000-01","2099-12","2026-03"]:eq(ledger.ok_month(m),true,"month {m}")
+for m in ["1999-12","2100-01","2026-00","2026-13","2026-3","2026","2026-03-01","abcd-01","2026-0a",""]:eq(ledger.ok_month(m),false,"month {m}")
+
+# money
+eq(ledger.money(0),"0.00","money 0")
+eq(ledger.money(5),"0.05","money 5")
+eq(ledger.money(-5),"-0.05","money -5")
+eq(ledger.money(123456),"1234.56","money big")
+eq(ledger.money(-100000),"-1000.00","money neg")
+
+# file errors
+eq(perr("2026-03-01 +1.00 a\n"),"ok","valid")
+eq(perr(""),"ok","empty")
+eq(perr("\n  \n# note\n   # indented comment\n2026-03-01 +1.00 a\n"),"ok","ignored lines")
+eq(perr("2026-03-01 +1.00 a no note check\n2026-03-01   -1.00    b   x"),"ok","spacing and notes")
+eq(perr("2026-03-01 +1.00 a\r\n2026-03-02 +1.00 a\r\n"),"ok","crlf")
+eq(perr("2026-03-01 +1.00"),"line 1: expected DATE AMOUNT CATEGORY","few fields")
+eq(perr("# c\n\n2026-03-01"),"line 3: expected DATE AMOUNT CATEGORY","one field")
+eq(perr("2026-02-30 +1.00 a"),"line 1: bad date","bad date")
+eq(perr("2026-02-30 0.00 A"),"line 1: bad date","date before amount")
+eq(perr("2026-03-01 0.00 A"),"line 1: bad amount","amount before category")
+eq(perr("2026-03-01 +1.00 A"),"line 1: bad category","bad category")
+eq(perr("2026-03-01 +1.00 a\n2026-02-28 +1.00 a"),"line 2: out of date order","order")
+eq(perr("2026-03-01 +1.00 a\n2026-03-01 +1.00 a\n2026-03-01 -1.00 b"),"ok","same date")
+eq(perr("2026-03-05 +1.00 a\n# x\n\n2026-03-04 +1.00 A"),"line 4: bad category","category before order")
+eq(perr("2026-03-05 +1.00 a\n2026-03-04 +1.00 a\n2026-03-03 x"),"line 2: out of date order","first bad line")
+
+# reports on the fixture
+es=ledger.parse(files.text("fixtures/budget.txt")?)?
+eq(len(es),9,"fixture entries")
+eq(ledger.summary(es),["entries 9","income 5000.00","spending 2189.70","balance 2810.30"],"summary")
+eq(ledger.month(es,"2026-03"),["rent                    -950.00","food                    -254.20","transport                -23.00","salary                  2500.00","TOTAL                   1272.80"],"month")
+eq(ledger.month(es,"2026-04"),["rent                    -950.00","transport                -12.50","salary                  2500.00","TOTAL                   1537.50"],"april")
+eq(ledger.month(es,"2026-05"),["TOTAL                      0.00"],"empty month")
+eq(ledger.summary([]),["entries 0","income 0.00","spending 0.00","balance 0.00"],"empty summary")
+
+# ties by name, and a negative balance
+ts=ledger.parse("2026-01-01 -5.00 b\n2026-01-02 -5.00 a\n2026-01-03 +5.00 c\n2026-01-04 -20.00 zz\n")?
+eq(ledger.month(ts,"2026-01"),["zz                       -20.00","a                         -5.00","b                         -5.00","c                          5.00","TOTAL                    -25.00"],"ties")
+eq(ledger.summary(ts)[3],"balance -25.00","negative balance")
+
+# limits files
+lerr(text)=match ledger.parse_limits(text):
+ Ok(_):"ok"
+ Err(e):e
+
+eq(lerr(""),"ok","empty limits")
+eq(lerr("# c\n\n  \nfood 200.00\nfun   50.00  \n"),"ok","valid limits")
+eq(lerr("food"),"limits line 1: expected CATEGORY AMOUNT","one field")
+eq(lerr("# c\nfood 1.00 note"),"limits line 2: expected CATEGORY AMOUNT","three fields")
+eq(lerr("Food 1.00"),"limits line 1: bad category","bad category")
+eq(lerr("Food 0.00"),"limits line 1: bad category","category before amount")
+for a in ["0.00","+5.00","-5.00","5","5.5","5.000","12345678.00",".50","x.00"]:eq(lerr("food {a}"),"limits line 1: bad amount","limit {a}")
+eq(lerr("food 5.00\nfood 6.00"),"limits line 2: duplicate category","duplicate")
+eq(lerr("food 5.00\nfood 0.00"),"limits line 2: bad amount","bad amount before duplicate")
+eq(lerr("a 1.00\n\nb 2.00\na 3.00\nc"),"limits line 4: duplicate category","first bad line")
+eq(lerr("food 9999999.99"),"ok","max limit")
+
+# check
+ls=ledger.parse_limits(files.text("fixtures/limits.txt")?)?
+eq(len(ls),4,"fixture limits")
+eq(ledger.check(es,ls,"2026-03"),["food over by 54.20 (spent 254.20 of 200.00)"],"check march")
+eq(ledger.check(es,ls,"2026-04"),["within limits"],"check april")
+eq(ledger.check(es,ls,"2026-05"),["within limits"],"check empty month")
+eq(ledger.check([],ls,"2026-03"),["within limits"],"check no entries")
+eq(ledger.check(es,[],"2026-03"),["within limits"],"check no limits")
+# exactly at the limit is within; income does not count; unlimited categories are skipped
+cs=ledger.parse("2026-01-01 +900.00 food\n2026-01-02 -10.00 food\n2026-01-03 -10.00 a\n2026-01-04 -10.01 b\n2026-01-05 -10.01 c\n2026-01-06 -99.00 other\n2026-02-01 -50.00 a\n")?
+cl=ledger.parse_limits("a 10.00\nb 10.00\nc 5.00\nfood 10.00\nz 1.00\n")?
+eq(ledger.check(cs,cl,"2026-01"),["c over by 5.01 (spent 10.01 of 5.00)","b over by 0.01 (spent 10.01 of 10.00)"],"excess order")
+eq(ledger.check(cs,cl,"2026-02"),["a over by 40.00 (spent 50.00 of 10.00)"],"other month")
+ts2=ledger.parse("2026-01-01 -3.00 y\n2026-01-01 -3.00 x\n")?
+eq(ledger.check(ts2,ledger.parse_limits("y 1.00\nx 1.00\n")?,"2026-01"),["x over by 2.00 (spent 3.00 of 1.00)","y over by 2.00 (spent 3.00 of 1.00)"],"ties by name")

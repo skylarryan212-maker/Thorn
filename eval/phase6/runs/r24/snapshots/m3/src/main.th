@@ -1,0 +1,3 @@
+use cli
+o=cli.run(args)?
+if o:print(o)

@@ -1,0 +1,12 @@
+14:33:13 m1 start (resume None)
+14:33:53 m1 done in 39.9 s, exit 0, success, turns 8, reply: 'DONE'
+14:33:54 m1 graded 14/14
+14:33:54 m2 start (resume 35ec7a6d-71cc-4cea-a249-9549f1b40ad5)
+14:34:15 m2 done in 20.2 s, exit 0, success, turns 6, reply: 'st the old code to confirm they fail on it.\n\nI also added a short note to the README that seconds are always two digits.'
+14:34:16 m2 graded 10/10
+14:34:16 m3 start (resume 35ec7a6d-71cc-4cea-a249-9549f1b40ad5)
+14:35:46 m3 done in 90.1 s, exit 0, success, turns 25, reply: 'DONE'
+14:35:49 m3 graded 17/17
+14:35:49 m4 start (resume 35ec7a6d-71cc-4cea-a249-9549f1b40ad5)
+14:36:30 m4 done in 40.8 s, exit 0, success, turns 13, reply: 'DONE'
+14:36:31 m4 graded 18/18

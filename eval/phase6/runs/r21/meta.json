@@ -1,0 +1,52 @@
+{
+ "run": "r21",
+ "project": "laps",
+ "language": "thorn",
+ "model": "haiku",
+ "reference": "full",
+ "dir": "%TEMP%/p6/r21",
+ "sessions": [
+  "2621345c-d538-4932-9ff8-7325ddcc22a4",
+  "2621345c-d538-4932-9ff8-7325ddcc22a4",
+  "2621345c-d538-4932-9ff8-7325ddcc22a4",
+  "2621345c-d538-4932-9ff8-7325ddcc22a4"
+ ],
+ "milestones": {
+  "1": {
+   "seconds": 117.6,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 19,
+   "reply": "mmary` and `table`, as the usage line says. `car` with the option is a usage error.\n- With every car filtered out, `summary` prints `\"results\":[]` and `table` prints only the header.\n\n**Note:** early on I wrote a scratch file to `/tmp/s.out`, which is outside the project. I deleted it straight away.",
+   "session": "2621345c-d538-4932-9ff8-7325ddcc22a4"
+  },
+  "2": {
+   "seconds": 75.2,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 14,
+   "reply": "nes in a scratch copy, and both files failed with the reported output (`got 1:5.123`, and `+0.200` where `+0.675` was expected). The scratch copy is removed.\n\n**Other changes**\n- `README.md`: states that seconds always have two digits, as in `1:05.123`.\n- `target/laps.exe` is rebuilt with the fixes.",
+   "session": "2621345c-d538-4932-9ff8-7325ddcc22a4"
+  },
+  "3": {
+   "seconds": 130.9,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 17,
+   "reply": "e output is empty, so `laps tyres` on a file without tyres prints no blank line.\n- A tyre error is checked after the existing range checks, so a record with a bad time reports the time problem first.\n\nThe suite passes (5 test files), `thorn fmt --check` is clean, and the spec examples match exactly.",
+   "session": "2621345c-d538-4932-9ff8-7325ddcc22a4"
+  },
+  "4": {
+   "seconds": 91.8,
+   "exit": 0,
+   "subtype": "success",
+   "is_error": false,
+   "turns": 19,
+   "reply": "SON keys use `driver` alone.\n- **Old headers:** the wrong-header and wrong-field-count messages quote the new headers, even for a file that uses the old ones.\n- **Leftovers:** a search of the source and tests finds \"car\" only in the `car` alias, the old-header support, and the tests that cover them.",
+   "session": "2621345c-d538-4932-9ff8-7325ddcc22a4"
+  }
+ }
+}

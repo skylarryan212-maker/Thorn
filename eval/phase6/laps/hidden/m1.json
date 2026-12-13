@@ -1,0 +1,198 @@
+[
+ {
+  "id": "m1-summary",
+  "args": [
+   "summary",
+   "laps.csv"
+  ],
+  "files": {
+   "laps.csv": "car,lap,ms\nComet,1,73010\nVega,1,73200\nComet,2,72460\nVega,2,71425\nComet,3,72190\nVega,3,72120\n"
+  },
+  "stdout": "{\"file\":\"laps.csv\",\"results\":[{\"car\":\"Vega\",\"laps\":3,\"best_ms\":71425,\"mean_ms\":72248,\"median_ms\":72120},{\"car\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460}]}\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m1-table",
+  "args": [
+   "table",
+   "laps.csv"
+  ],
+  "files": {
+   "laps.csv": "car,lap,ms\nComet,1,73010\nVega,1,73200\nComet,2,72460\nVega,2,71425\nComet,3,72190\nVega,3,72120\n"
+  },
+  "stdout": "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            3 1:11.425 1:12.248 1:12.120        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m1-summary-3-cars",
+  "args": [
+   "summary",
+   "min.csv"
+  ],
+  "files": {
+   "min.csv": "car,lap,ms\nAce,1,70500\nAce,2,70101\nBee,1,69900\nCat,1,71200\nCat,2,70800\nCat,3,70950\n"
+  },
+  "stdout": "{\"file\":\"min.csv\",\"results\":[{\"car\":\"Bee\",\"laps\":1,\"best_ms\":69900,\"mean_ms\":69900,\"median_ms\":69900},{\"car\":\"Ace\",\"laps\":2,\"best_ms\":70101,\"mean_ms\":70300,\"median_ms\":70300},{\"car\":\"Cat\",\"laps\":3,\"best_ms\":70800,\"mean_ms\":70983,\"median_ms\":70950}]}\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m1-summary-min-2",
+  "args": [
+   "summary",
+   "--min-laps",
+   "2",
+   "min.csv"
+  ],
+  "files": {
+   "min.csv": "car,lap,ms\nAce,1,70500\nAce,2,70101\nBee,1,69900\nCat,1,71200\nCat,2,70800\nCat,3,70950\n"
+  },
+  "stdout": "{\"file\":\"min.csv\",\"results\":[{\"car\":\"Ace\",\"laps\":2,\"best_ms\":70101,\"mean_ms\":70300,\"median_ms\":70300},{\"car\":\"Cat\",\"laps\":3,\"best_ms\":70800,\"mean_ms\":70983,\"median_ms\":70950}]}\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m1-table-min-2",
+  "args": [
+   "table",
+   "--min-laps",
+   "2",
+   "min.csv"
+  ],
+  "files": {
+   "min.csv": "car,lap,ms\nAce,1,70500\nAce,2,70101\nBee,1,69900\nCat,1,71200\nCat,2,70800\nCat,3,70950\n"
+  },
+  "stdout": "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Ace             2 1:10.101 1:10.300 1:10.300        -\n  2 Cat             3 1:10.800 1:10.983 1:10.950   +0.699\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m1-table-min-3",
+  "args": [
+   "table",
+   "--min-laps",
+   "3",
+   "min.csv"
+  ],
+  "files": {
+   "min.csv": "car,lap,ms\nAce,1,70500\nAce,2,70101\nBee,1,69900\nCat,1,71200\nCat,2,70800\nCat,3,70950\n"
+  },
+  "stdout": "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Cat             3 1:10.800 1:10.983 1:10.950        -\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m1-summary-min-4-empty",
+  "args": [
+   "summary",
+   "--min-laps",
+   "4",
+   "min.csv"
+  ],
+  "files": {
+   "min.csv": "car,lap,ms\nAce,1,70500\nAce,2,70101\nBee,1,69900\nCat,1,71200\nCat,2,70800\nCat,3,70950\n"
+  },
+  "stdout": "{\"file\":\"min.csv\",\"results\":[]}\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m1-table-min-1",
+  "args": [
+   "table",
+   "--min-laps",
+   "1",
+   "laps.csv"
+  ],
+  "files": {
+   "laps.csv": "car,lap,ms\nComet,1,73010\nVega,1,73200\nComet,2,72460\nVega,2,71425\nComet,3,72190\nVega,3,72120\n"
+  },
+  "stdout": "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            3 1:11.425 1:12.248 1:12.120        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m1-table-even-median",
+  "args": [
+   "table",
+   "even.csv"
+  ],
+  "files": {
+   "even.csv": "car,lap,ms\nDot,1,71000\nDot,2,73001\nDot,3,72000\nDot,4,70500\n"
+  },
+  "stdout": "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Dot             4 1:10.500 1:11.625 1:11.500        -\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m1-min-0",
+  "args": [
+   "summary",
+   "--min-laps",
+   "0",
+   "min.csv"
+  ],
+  "files": {
+   "min.csv": "car,lap,ms\nAce,1,70500\nAce,2,70101\nBee,1,69900\nCat,1,71200\nCat,2,70800\nCat,3,70950\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "usage: laps summary [--min-laps N] FILE | laps table [--min-laps N] FILE | laps car FILE CAR"
+ },
+ {
+  "id": "m1-min-word",
+  "args": [
+   "table",
+   "--min-laps",
+   "x",
+   "min.csv"
+  ],
+  "files": {
+   "min.csv": "car,lap,ms\nAce,1,70500\nAce,2,70101\nBee,1,69900\nCat,1,71200\nCat,2,70800\nCat,3,70950\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "usage: laps summary [--min-laps N] FILE | laps table [--min-laps N] FILE | laps car FILE CAR"
+ },
+ {
+  "id": "m1-min-no-file",
+  "args": [
+   "summary",
+   "--min-laps",
+   "2"
+  ],
+  "files": {},
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "usage: laps summary [--min-laps N] FILE | laps table [--min-laps N] FILE | laps car FILE CAR"
+ },
+ {
+  "id": "m1-car",
+  "args": [
+   "car",
+   "laps.csv",
+   "Vega"
+  ],
+  "files": {
+   "laps.csv": "car,lap,ms\nComet,1,73010\nVega,1,73200\nComet,2,72460\nVega,2,71425\nComet,3,72190\nVega,3,72120\n"
+  },
+  "stdout": "Vega: 3 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775\n  2 1:11.425 best\n  3 1:12.120 +0.695\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m1-dup",
+  "args": [
+   "summary",
+   "dup.csv"
+  ],
+  "files": {
+   "dup.csv": "car,lap,ms\nVega,1,70000\nVega,1,70500\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "line 3: lap out of order"
+ }
+]

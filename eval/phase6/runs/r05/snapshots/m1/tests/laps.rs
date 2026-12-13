@@ -1,0 +1,223 @@
+use laps::cli::{run, USAGE};
+use laps::parse::parse_laps;
+
+fn fixture() -> String {
+    format!("{}/fixtures/laps.csv", env!("CARGO_MANIFEST_DIR"))
+}
+
+fn run_args(args: &[&str]) -> Result<String, String> {
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    run(&args).map_err(|e| e.to_string())
+}
+
+#[test]
+fn summary() {
+    assert_eq!(
+        run_args(&["summary", &fixture()]).unwrap(),
+        concat!(
+            r#"{"file":"laps.csv","results":["#,
+            r#"{"car":"Vega","laps":3,"best_ms":71425,"mean_ms":72248,"median_ms":72120},"#,
+            r#"{"car":"Comet","laps":3,"best_ms":72190,"mean_ms":72553,"median_ms":72460}]}"#
+        )
+    );
+}
+
+#[test]
+fn table() {
+    assert_eq!(
+        run_args(&["table", &fixture()]).unwrap(),
+        [
+            "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP",
+            "  1 Vega            3 1:11.425 1:12.248 1:12.120        -",
+            "  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765",
+        ]
+        .join(
+            "
+"
+        )
+    );
+}
+
+#[test]
+fn car() {
+    assert_eq!(
+        run_args(&["car", &fixture(), "Vega"]).unwrap(),
+        "Vega: 3 laps, best 1:11.425 on lap 2\n\
+         \x20 1 1:13.200 +1.775\n\
+         \x20 2 1:11.425 best\n\
+         \x20 3 1:12.120 +0.695"
+    );
+}
+
+#[test]
+fn unknown_car() {
+    assert_eq!(
+        run_args(&["car", &fixture(), "Zed"]).unwrap_err(),
+        "no such car: Zed"
+    );
+}
+
+#[test]
+fn usage() {
+    let fixture = fixture();
+    for args in [
+        &[][..],
+        &["summary"][..],
+        &["table", "a", "b"][..],
+        &["lap", &fixture][..],
+        &["summary", "--min-laps", &fixture][..],
+        &["summary", "--min-laps", "2"][..],
+        &["table", &fixture, "--min-laps", "2"][..],
+        &["table", "--min-laps", "2", "--min-laps", "2", &fixture][..],
+        &["table", "--min-laps", "0", &fixture][..],
+        &["table", "--min-laps", "000", &fixture][..],
+        &["table", "--min-laps", "", &fixture][..],
+        &["table", "--min-laps", "-1", &fixture][..],
+        &["table", "--min-laps", "+1", &fixture][..],
+        &["table", "--min-laps", "1.5", &fixture][..],
+        &["table", "--min-laps", "x", &fixture][..],
+        &["table", "--min-laps", "1234567890", &fixture][..],
+        &["table", "--min-laps=2", &fixture][..],
+        &["car", "--min-laps", "2", &fixture, "Vega"][..],
+    ] {
+        assert_eq!(run_args(args).unwrap_err(), USAGE, "{args:?}");
+    }
+}
+
+#[test]
+fn unreadable_file() {
+    assert_eq!(
+        run_args(&["summary", "missing.csv"]).unwrap_err(),
+        "cannot read missing.csv"
+    );
+}
+
+#[test]
+fn header_only() {
+    assert_eq!(parse_laps("car,lap,ms\n").unwrap(), vec![]);
+}
+
+#[test]
+fn invalid_input() {
+    let cases = [
+        ("", "line 1: expected car,lap,ms"),
+        ("car,lap\nVega,1,2\n", "line 1: expected car,lap,ms"),
+        ("car,lap,ms\nVega,1\n", "line 2: expected car,lap,ms"),
+        (
+            "car,lap,ms\nVega,1,70000\n\n",
+            "line 3: expected car,lap,ms",
+        ),
+        ("car,lap,ms\nVe ga,1,70000\n", "line 2: bad car"),
+        ("car,lap,ms\nVega,one,70000\n", "line 2: bad lap"),
+        ("car,lap,ms\nVega,1,-5\n", "line 2: bad time"),
+        (
+            "car,lap,ms\nVega,0,70000\n",
+            "line 2: lap or time out of range",
+        ),
+        (
+            "car,lap,ms\nVega,1,86400001\n",
+            "line 2: lap or time out of range",
+        ),
+        (
+            "car,lap,ms\nVega,2,70000\nVega,2,71000\n",
+            "line 3: lap out of order",
+        ),
+    ];
+    for (text, message) in cases {
+        assert_eq!(
+            parse_laps(text).unwrap_err().to_string(),
+            message,
+            "{text:?}"
+        );
+    }
+}
+
+/// Writes a lap file in the temp directory and returns its path.
+fn temp_file(name: &str, text: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("laps-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    std::fs::write(&path, text).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+// Ace: 4 laps (even median, rounded down); Bolt: 2 laps; Cub: 1 lap; Dax: 5 laps.
+const MIXED: &str = "car,lap,ms
+Ace,1,70000
+Bolt,1,69000
+Cub,1,68000
+Ace,2,70003
+Bolt,2,71000
+Ace,3,90000
+Ace,4,80000
+Dax,1,72000
+Dax,2,72001
+Dax,3,72002
+Dax,4,73000
+Dax,5,74000
+";
+
+#[test]
+fn median_odd_and_even() {
+    let path = temp_file("median.csv", MIXED);
+    assert_eq!(
+        run_args(&["summary", &path]).unwrap(),
+        concat!(
+            r#"{"file":"median.csv","results":["#,
+            r#"{"car":"Cub","laps":1,"best_ms":68000,"mean_ms":68000,"median_ms":68000},"#,
+            r#"{"car":"Bolt","laps":2,"best_ms":69000,"mean_ms":70000,"median_ms":70000},"#,
+            r#"{"car":"Ace","laps":4,"best_ms":70000,"mean_ms":77500,"median_ms":75001},"#,
+            r#"{"car":"Dax","laps":5,"best_ms":72000,"mean_ms":72600,"median_ms":72002}]}"#
+        )
+    );
+}
+
+#[test]
+fn min_laps_filters_and_changes_leader() {
+    let path = temp_file("mixed.csv", MIXED);
+    let header = "POS CAR          LAPS     BEST     MEAN   MEDIAN      GAP";
+    let bolt = "  1 Bolt            2 1:09.000 1:10.000 1:10.000        -";
+    let ace = "  2 Ace             4 1:10.000 1:17.500 1:15.001   +1.000";
+    let dax = "  3 Dax             5 1:12.000 1:12.600 1:12.002   +3.000";
+    let dax_leader = "  1 Dax             5 1:12.000 1:12.600 1:12.002        -";
+    assert_eq!(
+        run_args(&["table", "--min-laps", "2", &path]).unwrap(),
+        [header, bolt, ace, dax].join(
+            "
+"
+        )
+    );
+    assert_eq!(
+        run_args(&["table", "--min-laps", "5", &path]).unwrap(),
+        [header, dax_leader].join(
+            "
+"
+        )
+    );
+    assert_eq!(
+        run_args(&["table", "--min-laps", "6", &path]).unwrap(),
+        header
+    );
+    assert_eq!(
+        run_args(&["summary", "--min-laps", "6", &path]).unwrap(),
+        r#"{"file":"mixed.csv","results":[]}"#
+    );
+    assert_eq!(
+        run_args(&["summary", "--min-laps", "4", &path]).unwrap(),
+        concat!(
+            r#"{"file":"mixed.csv","results":["#,
+            r#"{"car":"Ace","laps":4,"best_ms":70000,"mean_ms":77500,"median_ms":75001},"#,
+            r#"{"car":"Dax","laps":5,"best_ms":72000,"mean_ms":72600,"median_ms":72002}]}"#
+        )
+    );
+}
+
+#[test]
+fn min_laps_accepts_leading_zeros_and_nine_digits() {
+    let path = temp_file("zeros.csv", MIXED);
+    assert_eq!(
+        run_args(&["summary", "--min-laps", "004", &path]).unwrap(),
+        run_args(&["summary", "--min-laps", "4", &path]).unwrap()
+    );
+    assert!(run_args(&["summary", "--min-laps", "999999999", &path]).is_ok());
+}

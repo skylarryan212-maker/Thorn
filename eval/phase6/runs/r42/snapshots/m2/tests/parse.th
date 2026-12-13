@@ -1,0 +1,90 @@
+use ledger
+
+# the number of entries in text, or -1 when text is rejected
+count(text)=match ledger.parse(text):
+ Ok(es):es.len
+ Err(e):-1
+
+# text parses to want entries
+ok(text,want)=
+ n=count(text)
+ if n!=want:panic("{n} entries, want {want}: {text}")
+
+# text is rejected with the error want
+fails(text,want)=
+ r=ledger.parse(text)
+ if r!=Err(want):panic("wrong error, want {want}: {text}")
+
+# lines that are ignored or valid
+ok("",0)
+ok("   \n  \n",0)
+ok("# only a comment\n",0)
+ok("  # indented comment\n",0)
+ok("2026-03-01 +2500.00 salary March pay\n2026-03-02 -54.20 food weekly shop\n",2)
+ok("2026-03-01    -1.00    food   note here\n",1)
+ok("2026-03-01 -1.00 food # a note is not a comment\n",1)
+ok("2026-03-01 -1.00 food",1)
+ok("2026-03-01 -1.00 food\r\n2026-03-02 -2.00 food\r\n",2)
+ok("2026-03-01 -1.00 food\n2026-03-01 -2.00 food\n",2)
+ok("2026-03-01 -1.00 food\n# note\n\n2026-03-01 -2.00 food\n",2)
+ok("2026-03-01 1.00 food\n",1)
+
+# dates
+ok("2024-02-29 -1.00 food\n",1)
+ok("2000-01-01 -1.00 a\n2099-12-31 -1.00 a-1\n",2)
+fails("2026-02-30 -1.00 food\n","line 1: bad date")
+fails("2025-02-29 -1.00 food\n","line 1: bad date")
+fails("2026-04-31 -1.00 food\n","line 1: bad date")
+fails("2026-13-01 -1.00 food\n","line 1: bad date")
+fails("2026-00-10 -1.00 food\n","line 1: bad date")
+fails("2026-03-00 -1.00 food\n","line 1: bad date")
+fails("1999-12-31 -1.00 food\n","line 1: bad date")
+fails("2100-01-01 -1.00 food\n","line 1: bad date")
+fails("2026-3-01 -1.00 food\n","line 1: bad date")
+fails("2026/03/01 -1.00 food\n","line 1: bad date")
+fails("2026-03-011 -1.00 food\n","line 1: bad date")
+fails("2026-03-1a -1.00 food\n","line 1: bad date")
+
+# amounts
+ok("2026-03-01 9999999.99 salary\n2026-03-01 -9999999.99 rent\n",2)
+ok("2026-03-01 +0.01 a\n",1)
+fails("2026-03-01 0.00 food\n","line 1: bad amount")
+fails("2026-03-01 +0.00 food\n","line 1: bad amount")
+fails("2026-03-01 -0.00 food\n","line 1: bad amount")
+fails("2026-03-01 1.5 food\n","line 1: bad amount")
+fails("2026-03-01 1 food\n","line 1: bad amount")
+fails("2026-03-01 1.000 food\n","line 1: bad amount")
+fails("2026-03-01 .50 food\n","line 1: bad amount")
+fails("2026-03-01 1. food\n","line 1: bad amount")
+fails("2026-03-01 12345678.00 food\n","line 1: bad amount")
+fails("2026-03-01 1,00 food\n","line 1: bad amount")
+fails("2026-03-01 1.0a food\n","line 1: bad amount")
+fails("2026-03-01 -- food\n","line 1: bad amount")
+fails("2026-03-01 + food\n","line 1: bad amount")
+
+# categories
+ok("2026-03-01 -1.00 -\n",1)
+ok("2026-03-01 -1.00 2026\n",1)
+ok("2026-03-01 -1.00 "+"a"*20+"\n",1)
+fails("2026-03-01 -1.00 Food\n","line 1: bad category")
+fails("2026-03-01 -1.00 food_x\n","line 1: bad category")
+fails("2026-03-01 -1.00 "+"a"*21+"\n","line 1: bad category")
+fails("2026-03-01 -1.00 café\n","line 1: bad category")
+fails("2026-03-01 -1.00 #x\n","line 1: bad category")
+
+# entries must be in date order
+fails("2026-03-05 -1.00 food\n2026-03-01 -1.00 food\n","line 2: out of date order")
+fails("2026-03-01 -1.00 food\n2026-03-02 -1.00 food\n2026-03-01 -1.00 food\n","line 3: out of date order")
+
+# the first bad line is reported, and the checks run in order
+fails("2026-03-01 -1.00\n2026-02-30 bad\n","line 1: expected DATE AMOUNT CATEGORY")
+fails("# c\n\n2026-03-01\n","line 3: expected DATE AMOUNT CATEGORY")
+fails("2026-03-01 -1.00 food\n2026-03-01 bad food\n","line 2: bad amount")
+fails("2026-03-01 -1.00 food\n2026-03-01 bad\n","line 2: expected DATE AMOUNT CATEGORY")
+fails("2026-03-05 -1.00 food\n2026-03-01 bad food\n","line 2: bad amount")
+fails("2026-03-05 -1.00 food\n2026-03-01 -1.00 Food\n","line 2: bad category")
+fails("2026-03-05 -1.00 food\n2026-03-01 -1.00\n","line 2: expected DATE AMOUNT CATEGORY")
+fails("2026-02-30 0.00 Food\n","line 1: bad date")
+fails("2026-03-01 0.00 Food\n","line 1: bad amount")
+fails("2026-03-01 -1.00 food\n2026-02-30 -1.00 food\n2026-03-01 x\n","line 2: bad date")
+fails("2026-03-01 -1.00 food\n\n   \n2026-03-01 1.5 food\n","line 4: bad amount")

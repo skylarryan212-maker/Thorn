@@ -1,0 +1,21 @@
+# Limits text: one limit per line, `CATEGORY AMOUNT`, the monthly most to spend on a category.
+use ledger
+
+# a category and its limit in cents
+type Limit(cat,cents)
+
+# the limits of a limits text; an error names the first bad line
+parse_limits(text:str):[Limit]!str=
+ ls:[Limit]=[]
+ n=0
+ for raw in text.lines:
+  n+=1
+  f=raw.split(" ").filter{_!=""}
+  if len(f)==0||f[0].starts("#"):continue
+  if len(f)!=2:return Err("line {n}: expected CATEGORY AMOUNT")
+  c=f[0];a=f[1]
+  if !ledger.cat_ok(c):return Err("line {n}: bad category")
+  if a[0]=="+"||a[0]=="-"||!ledger.amount_ok(a):return Err("line {n}: bad amount")
+  if ls.any{_.cat==c}:return Err("line {n}: duplicate category")
+  ls.push(Limit(c,ledger.cents_of(a)))
+ ls

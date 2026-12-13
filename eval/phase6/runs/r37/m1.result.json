@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 6,
+ "duration_ms": 59825,
+ "duration_api_ms": 55874,
+ "result": "Milestone 1 is finished, so I'm sending the completion line.\n\nDONE",
+ "total_cost_usd": 0.1649316,
+ "usage": {
+  "input_tokens": 12,
+  "cache_creation_input_tokens": 14161,
+  "cache_read_input_tokens": 72836,
+  "output_tokens": 10098,
+  "output_tokens_details": {
+   "thinking_tokens": 786
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 14161,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 28,
+    "cache_read_input_tokens": 19103,
+    "cache_creation_input_tokens": 1559,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 1559
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-sonnet-5-5": {
+   "inputTokens": 12,
+   "outputTokens": 10098,
+   "cacheReadInputTokens": 72836,
+   "cacheCreationInputTokens": 14161,
+   "webSearchRequests": 0,
+   "costUSD": 0.1649316,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "thinkingTokens": 786,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 14161,
+   "canonicalModel": "claude-sonnet-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 60.3
+}

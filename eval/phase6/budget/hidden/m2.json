@@ -1,0 +1,280 @@
+[
+ {
+  "id": "m2-check-over",
+  "args": [
+   "check",
+   "budget.txt",
+   "limits.txt",
+   "2026-03"
+  ],
+  "files": {
+   "budget.txt": "# March 2026\n2026-03-01 +2500.00 salary March pay\n2026-03-01 -950.00 rent\n2026-03-02 -54.20 food weekly shop\n2026-03-09 -61.35 food\n2026-03-14 -23.00 transport bus pass\n2026-03-16 -138.65 food party\n\n2026-04-01 +2500.00 salary\n2026-04-01 -950.00 rent\n2026-04-03 -12.50 transport\n",
+   "limits.txt": "# monthly limits\nfood 200.00\ntransport 30.00\nrent 950.00\nfun 50.00\n"
+  },
+  "stdout": "food over by 54.20 (spent 254.20 of 200.00)\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m2-check-within",
+  "args": [
+   "check",
+   "budget.txt",
+   "limits.txt",
+   "2026-04"
+  ],
+  "files": {
+   "budget.txt": "# March 2026\n2026-03-01 +2500.00 salary March pay\n2026-03-01 -950.00 rent\n2026-03-02 -54.20 food weekly shop\n2026-03-09 -61.35 food\n2026-03-14 -23.00 transport bus pass\n2026-03-16 -138.65 food party\n\n2026-04-01 +2500.00 salary\n2026-04-01 -950.00 rent\n2026-04-03 -12.50 transport\n",
+   "limits.txt": "# monthly limits\nfood 200.00\ntransport 30.00\nrent 950.00\nfun 50.00\n"
+  },
+  "stdout": "within limits\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m2-check-ties-income",
+  "args": [
+   "check",
+   "spend.txt",
+   "lim2.txt",
+   "2026-06"
+  ],
+  "files": {
+   "spend.txt": "2026-06-01 -120.00 food\n2026-06-02 -70.00 fun\n2026-06-03 -45.00 books\n2026-06-05 +100.00 food refund\n2026-07-01 -500.00 rent\n",
+   "lim2.txt": "food 100.00\nfun 50.00\nbooks 25.00\nrent 900.00\n"
+  },
+  "stdout": "books over by 20.00 (spent 45.00 of 25.00)\nfood over by 20.00 (spent 120.00 of 100.00)\nfun over by 20.00 (spent 70.00 of 50.00)\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m2-check-other-month",
+  "args": [
+   "check",
+   "spend.txt",
+   "lim2.txt",
+   "2026-07"
+  ],
+  "files": {
+   "spend.txt": "2026-06-01 -120.00 food\n2026-06-02 -70.00 fun\n2026-06-03 -45.00 books\n2026-06-05 +100.00 food refund\n2026-07-01 -500.00 rent\n",
+   "lim2.txt": "food 100.00\nfun 50.00\nbooks 25.00\nrent 900.00\n"
+  },
+  "stdout": "within limits\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m2-check-no-entries",
+  "args": [
+   "check",
+   "spend.txt",
+   "lim2.txt",
+   "2026-01"
+  ],
+  "files": {
+   "spend.txt": "2026-06-01 -120.00 food\n2026-06-02 -70.00 fun\n2026-06-03 -45.00 books\n2026-06-05 +100.00 food refund\n2026-07-01 -500.00 rent\n",
+   "lim2.txt": "food 100.00\nfun 50.00\nbooks 25.00\nrent 900.00\n"
+  },
+  "stdout": "within limits\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m2-limits-fields",
+  "args": [
+   "check",
+   "budget.txt",
+   "lim_e1.txt",
+   "2026-03"
+  ],
+  "files": {
+   "budget.txt": "# March 2026\n2026-03-01 +2500.00 salary March pay\n2026-03-01 -950.00 rent\n2026-03-02 -54.20 food weekly shop\n2026-03-09 -61.35 food\n2026-03-14 -23.00 transport bus pass\n2026-03-16 -138.65 food party\n\n2026-04-01 +2500.00 salary\n2026-04-01 -950.00 rent\n2026-04-03 -12.50 transport\n",
+   "lim_e1.txt": "food 100.00 extra\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "limits line 1: expected CATEGORY AMOUNT"
+ },
+ {
+  "id": "m2-limits-category",
+  "args": [
+   "check",
+   "budget.txt",
+   "lim_e2.txt",
+   "2026-03"
+  ],
+  "files": {
+   "budget.txt": "# March 2026\n2026-03-01 +2500.00 salary March pay\n2026-03-01 -950.00 rent\n2026-03-02 -54.20 food weekly shop\n2026-03-09 -61.35 food\n2026-03-14 -23.00 transport bus pass\n2026-03-16 -138.65 food party\n\n2026-04-01 +2500.00 salary\n2026-04-01 -950.00 rent\n2026-04-03 -12.50 transport\n",
+   "lim_e2.txt": "# c\n\nFood 100.00\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "limits line 3: bad category"
+ },
+ {
+  "id": "m2-limits-signed",
+  "args": [
+   "check",
+   "budget.txt",
+   "lim_e3.txt",
+   "2026-03"
+  ],
+  "files": {
+   "budget.txt": "# March 2026\n2026-03-01 +2500.00 salary March pay\n2026-03-01 -950.00 rent\n2026-03-02 -54.20 food weekly shop\n2026-03-09 -61.35 food\n2026-03-14 -23.00 transport bus pass\n2026-03-16 -138.65 food party\n\n2026-04-01 +2500.00 salary\n2026-04-01 -950.00 rent\n2026-04-03 -12.50 transport\n",
+   "lim_e3.txt": "food -100.00\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "limits line 1: bad amount"
+ },
+ {
+  "id": "m2-limits-zero",
+  "args": [
+   "check",
+   "budget.txt",
+   "lim_e4.txt",
+   "2026-03"
+  ],
+  "files": {
+   "budget.txt": "# March 2026\n2026-03-01 +2500.00 salary March pay\n2026-03-01 -950.00 rent\n2026-03-02 -54.20 food weekly shop\n2026-03-09 -61.35 food\n2026-03-14 -23.00 transport bus pass\n2026-03-16 -138.65 food party\n\n2026-04-01 +2500.00 salary\n2026-04-01 -950.00 rent\n2026-04-03 -12.50 transport\n",
+   "lim_e4.txt": "food 0.00\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "limits line 1: bad amount"
+ },
+ {
+  "id": "m2-limits-duplicate",
+  "args": [
+   "check",
+   "budget.txt",
+   "lim_e5.txt",
+   "2026-03"
+  ],
+  "files": {
+   "budget.txt": "# March 2026\n2026-03-01 +2500.00 salary March pay\n2026-03-01 -950.00 rent\n2026-03-02 -54.20 food weekly shop\n2026-03-09 -61.35 food\n2026-03-14 -23.00 transport bus pass\n2026-03-16 -138.65 food party\n\n2026-04-01 +2500.00 salary\n2026-04-01 -950.00 rent\n2026-04-03 -12.50 transport\n",
+   "lim_e5.txt": "food 10.00\nfun 5.00\nfood 20.00\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "limits line 3: duplicate category"
+ },
+ {
+  "id": "m2-limits-no-point",
+  "args": [
+   "check",
+   "budget.txt",
+   "lim_e6.txt",
+   "2026-03"
+  ],
+  "files": {
+   "budget.txt": "# March 2026\n2026-03-01 +2500.00 salary March pay\n2026-03-01 -950.00 rent\n2026-03-02 -54.20 food weekly shop\n2026-03-09 -61.35 food\n2026-03-14 -23.00 transport bus pass\n2026-03-16 -138.65 food party\n\n2026-04-01 +2500.00 salary\n2026-04-01 -950.00 rent\n2026-04-03 -12.50 transport\n",
+   "lim_e6.txt": "food 10\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "limits line 1: bad amount"
+ },
+ {
+  "id": "m2-file-error-first",
+  "args": [
+   "check",
+   "e_date1.txt",
+   "lim_e1.txt",
+   "2026-03"
+  ],
+  "files": {
+   "e_date1.txt": "2027-02-29 -1.00 a\n",
+   "lim_e1.txt": "food 100.00 extra\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "line 1: bad date"
+ },
+ {
+  "id": "m2-limits-unreadable",
+  "args": [
+   "check",
+   "budget.txt",
+   "nope.txt",
+   "2026-03"
+  ],
+  "files": {
+   "budget.txt": "# March 2026\n2026-03-01 +2500.00 salary March pay\n2026-03-01 -950.00 rent\n2026-03-02 -54.20 food weekly shop\n2026-03-09 -61.35 food\n2026-03-14 -23.00 transport bus pass\n2026-03-16 -138.65 food party\n\n2026-04-01 +2500.00 salary\n2026-04-01 -950.00 rent\n2026-04-03 -12.50 transport\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "cannot read nope.txt"
+ },
+ {
+  "id": "m2-usage-month",
+  "args": [
+   "check",
+   "budget.txt",
+   "limits.txt",
+   "2026-13"
+  ],
+  "files": {
+   "budget.txt": "# March 2026\n2026-03-01 +2500.00 salary March pay\n2026-03-01 -950.00 rent\n2026-03-02 -54.20 food weekly shop\n2026-03-09 -61.35 food\n2026-03-14 -23.00 transport bus pass\n2026-03-16 -138.65 food party\n\n2026-04-01 +2500.00 salary\n2026-04-01 -950.00 rent\n2026-04-03 -12.50 transport\n",
+   "limits.txt": "# monthly limits\nfood 200.00\ntransport 30.00\nrent 950.00\nfun 50.00\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "usage: budget summary FILE | budget month FILE YYYY-MM | budget check FILE LIMITS YYYY-MM"
+ },
+ {
+  "id": "m2-usage-missing",
+  "args": [
+   "check",
+   "budget.txt",
+   "limits.txt"
+  ],
+  "files": {
+   "budget.txt": "# March 2026\n2026-03-01 +2500.00 salary March pay\n2026-03-01 -950.00 rent\n2026-03-02 -54.20 food weekly shop\n2026-03-09 -61.35 food\n2026-03-14 -23.00 transport bus pass\n2026-03-16 -138.65 food party\n\n2026-04-01 +2500.00 salary\n2026-04-01 -950.00 rent\n2026-04-03 -12.50 transport\n",
+   "limits.txt": "# monthly limits\nfood 200.00\ntransport 30.00\nrent 950.00\nfun 50.00\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "usage: budget summary FILE | budget month FILE YYYY-MM | budget check FILE LIMITS YYYY-MM"
+ },
+ {
+  "id": "m2-summary",
+  "args": [
+   "summary",
+   "budget.txt"
+  ],
+  "files": {
+   "budget.txt": "# March 2026\n2026-03-01 +2500.00 salary March pay\n2026-03-01 -950.00 rent\n2026-03-02 -54.20 food weekly shop\n2026-03-09 -61.35 food\n2026-03-14 -23.00 transport bus pass\n2026-03-16 -138.65 food party\n\n2026-04-01 +2500.00 salary\n2026-04-01 -950.00 rent\n2026-04-03 -12.50 transport\n"
+  },
+  "stdout": "entries 9\nincome 5000.00\nspending 2189.70\nbalance 2810.30\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m2-month",
+  "args": [
+   "month",
+   "budget.txt",
+   "2026-03"
+  ],
+  "files": {
+   "budget.txt": "# March 2026\n2026-03-01 +2500.00 salary March pay\n2026-03-01 -950.00 rent\n2026-03-02 -54.20 food weekly shop\n2026-03-09 -61.35 food\n2026-03-14 -23.00 transport bus pass\n2026-03-16 -138.65 food party\n\n2026-04-01 +2500.00 salary\n2026-04-01 -950.00 rent\n2026-04-03 -12.50 transport\n"
+  },
+  "stdout": "rent                    -950.00\nfood                    -254.20\ntransport                -23.00\nsalary                  2500.00\nTOTAL                   1272.80\n",
+  "exit": 0,
+  "stderr_contains": null
+ },
+ {
+  "id": "m2-order",
+  "args": [
+   "summary",
+   "order.txt"
+  ],
+  "files": {
+   "order.txt": "2026-03-01 -1.00 a\n2026-03-01 -2.00 b\n2026-03-02 -3.00 c\n2026-03-01 -4.00 d\n"
+  },
+  "stdout": "",
+  "exit": 1,
+  "stderr_contains": "line 4: out of date order"
+ }
+]

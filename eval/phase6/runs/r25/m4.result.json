@@ -1,0 +1,65 @@
+{
+ "subtype": "success",
+ "is_error": false,
+ "num_turns": 20,
+ "duration_ms": 89346,
+ "duration_api_ms": 320158,
+ "result": "DONE\n\nThe rename to \"driver\" is finished. All 37 tests pass, clippy reports no warnings, and `cargo fmt --check` passes.\n\n**What changed**\n- **Output:** `summary` uses the key `\"driver\"`. `table` has a `DRIVER` header in the same 12-character column, so the padding before `LAPS` is now 7 spaces, not 10.\n- **Command:** `laps driver FILE DRIVER`. `car` still works as an alias, and `laps car FILE CAR` gives the same output.\n- **Messages:** `bad driver` and `no such driver: NAME`. The usage message matches your text exactly.\n- **Input:** `driver,lap,ms` and `driver,lap,ms,tyre` are the headers now. The old `car,...` headers are still accepted and read the same way. Every message quotes the new header, including for old-header files.\n- **Code:** the types, fields, functions and comments say \"driver\", and `src/parse.rs` has the two old-header constants. Files were not renamed, since none had \"car\" in the name.\n- **Fixtures:** the three CSV headers now read `driver,...`. The old headers are still covered by tests, so nothing depends on the fixtures using them.\n- **Tests and README:** the tests use the new names. New tests cover the `car` alias, old-header acceptance, the new header in error messages, and no \"car\" in driver-header messages. The README covers the new names and the alias, and says the old headers still work.\n\n**Choices I made**\n- I changed the fixture headers, because \"change it everywhere\" included them. Say if you'd rather keep the old headers in the fixtures.\n- Nothing else changed in behavior.\n\n**One thing to fix:** in my final check I wrote a temporary file to `$TEMP`, outside the project directory. I deleted it right away. I didn't change anything else outside the project.\n\n**Pre-existing quirk, not changed:** `laps summary --bogus` reports `cannot read --bogus`, because a single argument after `summary` is treated as a file name. Tell me if you want a usage error for that case.",
+ "total_cost_usd": 0.22744901,
+ "usage": {
+  "input_tokens": 28,
+  "cache_creation_input_tokens": 39351,
+  "cache_read_input_tokens": 1640383,
+  "output_tokens": 17915,
+  "output_tokens_details": {
+   "thinking_tokens": 11075
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 39351,
+   "ephemeral_5m_input_tokens": 0
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 681,
+    "cache_read_input_tokens": 131690,
+    "cache_creation_input_tokens": 1118,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 1118
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "modelUsage": {
+  "claude-haiku-5-5": {
+   "inputTokens": 112,
+   "outputTokens": 78248,
+   "thinkingTokens": 40422,
+   "cacheReadInputTokens": 4028197,
+   "cacheCreationInputTokens": 125504,
+   "cacheCreationEphemeral5mInputTokens": 0,
+   "cacheCreationEphemeral1hInputTokens": 125504,
+   "webSearchRequests": 0,
+   "costUSD": 0.22744901,
+   "contextWindow": 1000000,
+   "maxOutputTokens": 128000,
+   "canonicalModel": "claude-haiku-5-5",
+   "provider": "firstParty",
+   "costBasis": "list"
+  }
+ },
+ "stop_reason": "end_turn",
+ "terminal_reason": "completed",
+ "_exit": 0,
+ "_seconds": 89.9
+}

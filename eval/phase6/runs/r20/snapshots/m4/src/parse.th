@@ -1,0 +1,36 @@
+use model
+header="driver,lap,ms"
+tyre_header="driver,lap,ms,tyre"
+# The headers from before the rename, still accepted.
+_old_header="car,lap,ms"
+_old_tyre_header="car,lap,ms,tyre"
+_max=86400000
+# Parses and validates the contents of a lap file.
+laps(text:str):[model.Lap]!str=
+ rows=text.split("\n")
+ if rows[-1]=="":rows.pop
+ if !rows||!(rows[0] in [header,_old_header,tyre_header,_old_tyre_header]):return Err("line 1: expected {header}")
+ tyres=rows[0] in [tyre_header,_old_tyre_header]
+ out:[model.Lap]=[]
+ last:{str:int}={}
+ for i in range(1,rows.len):
+  l=_record(rows[i],i+1,tyres)?
+  if l.number<=last.get(l.driver,0):return Err("line {i+1}: lap out of order")
+  last[l.driver]=l.number
+  out.push(l)
+ out
+_record(row:str,n:int,tyres:bool):model.Lap!str=
+ want=tyres?tyre_header:header
+ f=row.split(",")
+ if f.len!=(tyres?4:3):return Err("line {n}: expected {want}")
+ driver=f[0]
+ if !_driver(driver):return Err("line {n}: bad driver")
+ l=number(f[1])??return Err("line {n}: bad lap")
+ t=number(f[2])??return Err("line {n}: bad time")
+ y=tyres?f[3]:""
+ if tyres&&!(y in ["S","M","H"]):return Err("line {n}: bad tyre")
+ if l<1||t<1||t>_max:return Err("line {n}: lap or time out of range")
+ model.Lap(driver,l,t,y)
+_driver(c:str)=c.len>=1&&c.len<=20&&c.chars.all{_.isalnum&&ord(_)<128||_=="-"||_=="_"}
+# A whole number written with 1 to 9 decimal digits.
+number(s:str):int!str=s.len>=1&&s.len<=9&&s.chars.all{"0"<=_&&_<="9"}?int(s):Err("bad number")

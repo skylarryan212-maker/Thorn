@@ -1,0 +1,9 @@
+15:33:09 m1 start (resume None)
+15:34:46 m1 done in 97.7 s, exit 0, success, turns 18, reply: 'DONE'
+15:34:51 m1 graded 34/34
+15:34:51 m2 start (resume 4c202e04-2111-4fa8-b71a-eae3df135a42)
+15:36:03 m2 done in 72.7 s, exit 0, success, turns 31, reply: 's.\n- A limits line with a note, such as `food 200.00 weekly`, is `expected CATEGORY AMOUNT` because it has three fields.'
+15:36:05 m2 graded 18/18
+15:36:05 m3 start (resume 4c202e04-2111-4fa8-b71a-eae3df135a42)
+15:37:17 m3 done in 71.7 s, exit 0, success, turns 13, reply: 'e-line change.\n- A file given twice is read twice, so its entries count twice. The spec did not say, so I left it alone.'
+15:37:19 m3 graded 19/21

@@ -1,0 +1,84 @@
+use std::collections::HashMap;
+
+use crate::model::{Lap, LapsError, Result, Tyre};
+
+pub const HEADER: &str = "driver,lap,ms";
+pub const HEADER_TYRE: &str = "driver,lap,ms,tyre";
+/// The headers used before "car" was renamed to "driver"; still accepted.
+const OLD_HEADER: &str = "car,lap,ms";
+const OLD_HEADER_TYRE: &str = "car,lap,ms,tyre";
+const MAX_MS: u32 = 86_400_000;
+
+/// Parses and validates the contents of a lap file.
+pub fn parse_laps(text: &str) -> Result<Vec<Lap>> {
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    if lines.last() == Some(&"") {
+        lines.pop();
+    }
+    let tyres = match lines.first() {
+        Some(&HEADER) | Some(&OLD_HEADER) => false,
+        Some(&HEADER_TYRE) | Some(&OLD_HEADER_TYRE) => true,
+        _ => return Err(error(1, &format!("expected {HEADER}"))),
+    };
+    let mut laps = Vec::new();
+    let mut last_lap: HashMap<String, u32> = HashMap::new();
+    for (index, line) in lines.iter().enumerate().skip(1) {
+        let number = index + 1;
+        let lap = parse_record(line, number, tyres)?;
+        if lap.number <= last_lap.get(&lap.driver).copied().unwrap_or(0) {
+            return Err(error(number, "lap out of order"));
+        }
+        last_lap.insert(lap.driver.clone(), lap.number);
+        laps.push(lap);
+    }
+    Ok(laps)
+}
+
+fn parse_record(line: &str, number: usize, tyres: bool) -> Result<Lap> {
+    let fields: Vec<&str> = line.split(',').collect();
+    let (driver, lap, ms, tyre) = match (tyres, fields[..].as_ref()) {
+        (false, &[driver, lap, ms]) => (driver, lap, ms, None),
+        (true, &[driver, lap, ms, tyre]) => (driver, lap, ms, Some(tyre)),
+        _ => {
+            let expected = if tyres { HEADER_TYRE } else { HEADER };
+            return Err(error(number, &format!("expected {expected}")));
+        }
+    };
+    if !valid_driver(driver) {
+        return Err(error(number, "bad driver"));
+    }
+    let lap = parse_number(lap).ok_or_else(|| error(number, "bad lap"))?;
+    let ms = parse_number(ms).ok_or_else(|| error(number, "bad time"))?;
+    if lap < 1 || !(1..=MAX_MS).contains(&ms) {
+        return Err(error(number, "lap or time out of range"));
+    }
+    let tyre = match tyre {
+        None => None,
+        Some(text) => Some(Tyre::from_letter(text).ok_or_else(|| error(number, "bad tyre"))?),
+    };
+    Ok(Lap {
+        driver: driver.to_string(),
+        number: lap,
+        ms,
+        tyre,
+    })
+}
+
+fn valid_driver(driver: &str) -> bool {
+    (1..=20).contains(&driver.len())
+        && driver
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn parse_number(text: &str) -> Option<u32> {
+    if (1..=9).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit()) {
+        text.parse().ok()
+    } else {
+        None
+    }
+}
+
+fn error(line: usize, problem: &str) -> LapsError {
+    LapsError(format!("line {line}: {problem}"))
+}

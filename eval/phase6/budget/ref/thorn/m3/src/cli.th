@@ -1,0 +1,27 @@
+use std.files
+use entries
+use limits
+use report
+use dates
+usage="usage: budget summary FILE... | budget month YYYY-MM FILE... | budget check LIMITS YYYY-MM FILE..."
+run(a:[str]):str!str=
+ if !a:return Err(usage)
+ match a[0]:
+  "summary":
+   if a.len<2:return Err(usage)
+   report.summary(_load(a[1:])?)
+  "month":
+   if a.len<3||!dates.month_ok(a[1]):return Err(usage)
+   report.month(_load(a[2:])?,a[1])
+  "check":
+   if a.len<4||!dates.month_ok(a[2]):return Err(usage)
+   ls=limits.parse(_read(a[1])?,a[1])?
+   report.check(_load(a[3:])?,ls,a[2])
+  _:Err(usage)
+_read(p:str):str!str=
+ t=files.text(p)??return Err("cannot read {p}")
+ t
+_load(ps:[str]):[entries.Entry]!str=
+ out:[entries.Entry]=[]
+ for p in ps:out+=entries.parse(_read(p)?,p)?
+ out

@@ -1,0 +1,44 @@
+use cli
+use parse
+use std.path
+d=path.join("fixtures","drivers.csv")
+dt=path.join("fixtures","drivers_tyres.csv")
+old=path.join("fixtures","laps.csv")
+oldt=path.join("fixtures","tyres.csv")
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+fails(a:[str],want:str)=
+ match cli.run(a):
+  Ok(_):panic("accepted {a}")
+  Err(e):check(e,want)
+
+# files with the new headers give the same results as files with the old ones
+check(cli.run(["table",d])?,"POS DRIVER       LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            3 1:11.425 1:12.248 1:12.120        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765")
+check(cli.run(["summary",d])?,"{\"file\":\"drivers.csv\",\"results\":[{\"driver\":\"Vega\",\"laps\":3,\"best_ms\":71425,\"mean_ms\":72248,\"median_ms\":72120,\"tyres\":[]},{\"driver\":\"Comet\",\"laps\":3,\"best_ms\":72190,\"mean_ms\":72553,\"median_ms\":72460,\"tyres\":[]}]}")
+check(cli.run(["tyres",dt])?,cli.run(["tyres",oldt])?)
+check(cli.run(["tyres",dt])?,"Vega S 2 1:11.425 1:11.662\nVega M 1 1:13.200 1:13.200\nVega H 1 1:12.120 1:12.120\nComet S 2 1:12.460 1:12.735\nComet M 1 1:12.190 1:12.190")
+check(cli.run(["driver",dt,"Vega"])?,"Vega: 4 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775 M\n  2 1:11.425 best S\n  3 1:12.120 +0.695 H\n  4 1:11.900 +0.475 S")
+check(cli.run(["table","--min-laps","4",dt])?,"POS DRIVER       LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            4 1:11.425 1:12.161 1:12.010        -")
+
+# `car` is an alias of `driver`
+check(cli.run(["car",d,"Vega"])?,cli.run(["driver",d,"Vega"])?)
+check(cli.run(["car",oldt,"Comet"])?,cli.run(["driver",oldt,"Comet"])?)
+check(cli.run(["car",old,"Vega"])?,"Vega: 3 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775\n  2 1:11.425 best\n  3 1:12.120 +0.695")
+fails(["car",d,"Zed"],"no such driver: Zed")
+fails(["driver",d,"Zed"],"no such driver: Zed")
+fails(["driver",d],cli.usage)
+fails(["car",d],cli.usage)
+check(cli.usage,"usage: laps summary [--min-laps N] FILE | laps table [--min-laps N] FILE | laps driver FILE DRIVER | laps tyres FILE")
+
+# headers: new and old forms are accepted, anything else is not
+for h in ["driver,lap,ms","car,lap,ms"]:
+ if parse.laps(h+"\nVega,1,70000\n")?.len!=1:panic("rejected {h}")
+ if parse.laps(h+"\n")?.len!=0:panic("{h}: header only has no laps")
+for h in ["driver,lap,ms,tyre","car,lap,ms,tyre"]:
+ l=parse.laps(h+"\nVega,1,70000,S\n")?
+ if l.len!=1||l[0].tyre!="S"||l[0].driver!="Vega":panic("rejected {h}")
+cases=[("driver,lap\nVega,1,2\n","line 1: expected driver,lap,ms"),("Driver,lap,ms\n","line 1: expected driver,lap,ms"),("driver,lap,ms,tyre,x\n","line 1: expected driver,lap,ms"),("car,lap,ms,tyre,x\n","line 1: expected driver,lap,ms"),("driver,lap,tyre\n","line 1: expected driver,lap,ms"),("","line 1: expected driver,lap,ms"),("driver,lap,ms\nVega,1\n","line 2: expected driver,lap,ms"),("driver,lap,ms\nVega,1,70000,S\n","line 2: expected driver,lap,ms"),("driver,lap,ms,tyre\nVega,1,70000\n","line 2: expected driver,lap,ms,tyre"),("driver,lap,ms,tyre\nVega,1,70000,Z\n","line 2: bad tyre"),("driver,lap,ms\nVe ga,1,70000\n","line 2: bad driver"),("car,lap,ms\nVe ga,1,70000\n","line 2: bad driver"),("driver,lap,ms\nVega,2,70000\nVega,1,70000\n","line 3: lap out of order")]
+for text,want in cases:
+ match parse.laps(text):
+  Ok(_):panic("accepted {text}")
+  Err(e):
+   if e!=want:panic("{text}: got {e}, want {want}")

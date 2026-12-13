@@ -1,0 +1,42 @@
+use ledger
+
+# the entries of text, or a failed test when text does not parse
+ents(text)=match ledger.parse(text):
+ Ok(es):es
+ Err(e):panic("test input rejected: {e}")
+
+# got must equal want
+same(got,want)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+
+# the fixture, through the program's own argument handling
+fixture="fixtures/budget.txt"
+same(ledger.run(["summary",fixture]),Ok("entries 9\nincome 5000.00\nspending 2189.70\nbalance 2810.30"))
+same(ledger.run(["month",fixture,"2026-03"]),Ok("rent                    -950.00\nfood                    -254.20\ntransport                -23.00\nsalary                  2500.00\nTOTAL                   1272.80"))
+same(ledger.run(["month",fixture,"2026-04"]),Ok("rent                    -950.00\ntransport                -12.50\nsalary                  2500.00\nTOTAL                   1537.50"))
+same(ledger.run(["month",fixture,"2026-05"]),Ok("TOTAL                      0.00"))
+
+# summary of entries
+same(ledger.summary(ents("")),"entries 0\nincome 0.00\nspending 0.00\nbalance 0.00")
+same(ledger.summary(ents("2026-03-01 -0.05 a\n")),"entries 1\nincome 0.00\nspending 0.05\nbalance -0.05")
+same(ledger.summary(ents("2026-03-01 9999999.99 salary\n2026-03-02 -9999999.99 rent\n")),"entries 2\nincome 9999999.99\nspending 9999999.99\nbalance 0.00")
+same(ledger.summary(ents("2026-03-01 +10.10 a\n2026-03-01 -0.10 b\n2026-03-01 -1.00 c\n")),"entries 3\nincome 10.10\nspending 1.10\nbalance 9.00")
+
+# month: categories lowest total first, equal totals by name
+same(ledger.month(ents("2026-03-01 -5.00 beta\n2026-03-02 -5.00 alpha\n2026-03-03 -1.00 gamma\n2026-03-04 +5.00 zeta\n"),"2026-03"),
+ "alpha                     -5.00\nbeta                      -5.00\ngamma                     -1.00\nzeta                       5.00\nTOTAL                     -6.00")
+same(ledger.month(ents("2026-03-01 -20.00 rent\n2026-03-01 -5.00 food\n2026-03-01 +10.00 salary\n"),"2026-03"),
+ "rent                     -20.00\nfood                      -5.00\nsalary                    10.00\nTOTAL                    -15.00")
+
+# a category whose entries cancel out still has a line
+same(ledger.month(ents("2026-03-01 +5.00 misc\n2026-03-02 -5.00 misc\n"),"2026-03"),"misc                       0.00\nTOTAL                      0.00")
+
+# only the entries of the month count, whatever their day
+same(ledger.month(ents("2025-03-01 -4.00 a\n2026-02-28 -1.00 a\n2026-03-01 -2.00 a\n2026-04-01 -3.00 a\n"),"2026-03"),
+ "a                         -2.00\nTOTAL                     -2.00")
+
+# a month with no entries
+same(ledger.month(ents(""),"2026-03"),"TOTAL                      0.00")
+same(ledger.month(ents("2026-03-01 -1.00 food\n"),"2026-04"),"TOTAL                      0.00")
+
+# a category name of 20 characters fits the column
+same(ledger.month(ents("2026-03-01 -1.00 "+"a"*20+"\n"),"2026-03"),"aaaaaaaaaaaaaaaaaaaa      -1.00\nTOTAL                     -1.00")

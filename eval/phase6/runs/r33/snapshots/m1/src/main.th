@@ -1,0 +1,18 @@
+use ledger
+
+usage="usage: budget summary FILE | budget month FILE YYYY-MM"
+
+run(a):[str]!str=
+ n=len(a)
+ if n==2&&a[0]=="summary":
+  return ledger.summary(load(a[1])?)
+ if n==3&&a[0]=="month"&&ledger.ok_month(a[2]):
+  return ledger.month(load(a[1])?,a[2])
+ Err(usage)
+
+load(path):[ledger.Entry]!str=
+ text=read(path)??return Err("cannot read {path}")
+ ledger.parse(text)
+
+out=run(args)?
+for l in out:print(l)

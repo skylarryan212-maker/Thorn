@@ -1,0 +1,41 @@
+use cli
+use parse
+use std.path
+d=path.join("fixtures","drivers.csv")
+p=path.join("fixtures","drivers_plain.csv")
+t=path.join("fixtures","tyres.csv")
+f=path.join("fixtures","laps.csv")
+check(got:str,want:str)=if got!=want:panic("got:\n{got}\nwant:\n{want}")
+# the new headers give the same results as the old ones
+for c in ["summary","table","tyres"]:
+ check(cli.run([c,d])?.replace("drivers.csv","tyres.csv"),cli.run([c,t])?)
+check(cli.run(["table",p])?,cli.run(["table",f])?)
+check(cli.run(["summary",p])?.replace("drivers_plain.csv","laps.csv"),cli.run(["summary",f])?)
+check(cli.run(["table",p])?,"POS DRIVER       LAPS     BEST     MEAN   MEDIAN      GAP\n  1 Vega            3 1:11.425 1:12.248 1:12.120        -\n  2 Comet           3 1:12.190 1:12.553 1:12.460   +0.765")
+# the driver command, and car as its alias
+want="Vega: 4 laps, best 1:11.425 on lap 2\n  1 1:13.200 +1.775 M\n  2 1:11.425 best S\n  3 1:12.120 +0.695 H\n  4 1:11.900 +0.475 S"
+check(cli.run(["driver",d,"Vega"])?,want)
+check(cli.run(["driver",t,"Vega"])?,want)
+check(cli.run(["car",d,"Vega"])?,want)
+check(cli.run(["car",t,"Vega"])?,want)
+check(cli.run(["driver",p,"Comet"])?,cli.run(["car",f,"Comet"])?)
+fails(a:[str],want:str)=
+ match cli.run(a):
+  Ok(_):panic("accepted {a}")
+  Err(e):check(e,want)
+fails(["driver",d,"Zed"],"no such driver: Zed")
+fails(["car",d,"Zed"],"no such driver: Zed")
+fails(["driver","missing.csv","Vega"],"cannot read missing.csv")
+for a in [["driver"],["driver",d],["driver",d,"Vega","x"],["car",d],["drivers",d,"Vega"],["driver","--min-laps","2",d,"Vega"]]:fails(a,cli.usage)
+check(cli.usage,"usage: laps summary [--min-laps N] FILE | laps table [--min-laps N] FILE | laps driver FILE DRIVER | laps tyres FILE")
+# parsing: all four headers are valid; messages quote the new header
+for h in ["driver,lap,ms\n","car,lap,ms\n","driver,lap,ms,tyre\n","car,lap,ms,tyre\n"]:
+ if parse.laps(h)?.len!=0:panic("header {h} has no laps")
+ls=parse.laps("driver,lap,ms,tyre\nVega,1,70000,H\n")?
+if ls[0].driver!="Vega"||ls[0].tyre!="H":panic("driver file not read")
+cases=[("driver,lap\nVega,1,2\n","line 1: expected driver,lap,ms"),("Driver,lap,ms\n","line 1: expected driver,lap,ms"),("driver,lap,ms,Tyre\n","line 1: expected driver,lap,ms"),("driver,lap,ms\nVega,1\n","line 2: expected driver,lap,ms"),("driver,lap,ms\nVega,1,70000,S\n","line 2: expected driver,lap,ms"),("driver,lap,ms,tyre\nVega,1,70000\n","line 2: expected driver,lap,ms,tyre"),("car,lap,ms,tyre\nVega,1,70000\n","line 2: expected driver,lap,ms,tyre"),("driver,lap,ms\nVe ga,1,70000\n","line 2: bad driver"),("driver,lap,ms,tyre\n,1,70000,S\n","line 2: bad driver"),("driver,lap,ms,tyre\nVega,1,70000,X\n","line 2: bad tyre"),("driver,lap,ms\nVega,2,70000\nVega,2,71000\n","line 3: lap out of order")]
+for text,want in cases:
+ match parse.laps(text):
+  Ok(_):panic("accepted {text}")
+  Err(e):
+   if e!=want:panic("{text}: got {e}, want {want}")

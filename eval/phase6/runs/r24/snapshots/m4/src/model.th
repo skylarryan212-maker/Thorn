@@ -1,0 +1,5 @@
+# tyre is S, M or H, or "" in a file without tyres
+type Lap(driver:str,number:int,ms:int,tyre:str)
+# tyres: the tyres the driver used, in the order S, M, H
+type DriverStats(driver:str,laps:int,best:int,mean:int,median:int,tyres:[str])
+type TyreStats(driver:str,tyre:str,laps:int,best:int,mean:int)
