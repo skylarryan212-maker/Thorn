@@ -67,6 +67,11 @@ Four milestones arrive one at a time, in the same words for every language:
 | H-rs | Haiku 5.5 | Rust | none | 2 |
 | H-py | Haiku 5.5 | Python | none | 2 |
 
+**More runs if they are cheap.** Fixed while the pilot was running and before its results were
+read: if the three pilot runs average at most 1.5 million tokens each, every Sonnet cell gets 5 runs
+and every Haiku cell 3, instead of the counts above. Cost is the only input to this rule. A second
+project, written from scratch, will be added as its own section, with its hashes, before its runs.
+
 **Pilot.** The first S-th, S-rs and S-py runs go first. If they show no problem with the materials or
 the procedure, they count as the first runs of their cells. If anything changes after them, the change
 is listed below and the pilot is reported separately, not pooled.

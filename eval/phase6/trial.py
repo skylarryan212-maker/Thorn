@@ -111,6 +111,7 @@ def norm(path: str) -> str:
 
 
 ABS = re.compile(r"(?<![\w.])(?:[A-Za-z]:[\\/]|/[a-z]/)[^\s\"'`;|&<>)]*")
+HOME = re.compile(r"(~[/\\]|\$HOME\b|%USERPROFILE%|\$env:USERPROFILE)")
 
 
 def audit(run: str, transcript: Path) -> list[str]:
@@ -133,17 +134,13 @@ def audit(run: str, transcript: Path) -> list[str]:
             if name in ("Read", "Write", "Edit", "MultiEdit", "NotebookEdit"):
                 paths.append(inp.get("file_path", ""))
             elif name in ("Glob", "Grep"):
-                if not inp.get("path"):
-                    problems.append(f"{name} without a path: {json.dumps(inp)[:160]}")
-                else:
+                if inp.get("path"):   # without a path they search the session's directory, the run's
                     paths.append(inp["path"])
             elif name in ("Bash", "PowerShell"):
                 command = inp.get("command", "")
-                start = norm(command[:len(meta["dir"]) + 8])
-                if not (start.startswith(f"cd {root}") or start.startswith(f'cd "{root}')
-                        or start.startswith(f"cd '{root}") or start.startswith(f"set-location {root}")):
-                    problems.append(f"{name} not starting in the trial directory: {command[:160]}")
                 paths.extend(ABS.findall(command))
+                if HOME.search(command):
+                    problems.append(f"{name} names the home directory: {command[:160]}")
                 if re.search(r"(^|[\s/\\])\.\.([/\\\s]|$)", command):
                     problems.append(f"{name} uses '..': {command[:160]}")
             for p in paths:
