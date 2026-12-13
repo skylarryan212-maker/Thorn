@@ -1,4 +1,4 @@
-# Thorn roadmap after Phase 6
+# Thorn capability roadmap: Phases 7–24
 
 Phases 1–6 and their status live in [AGENTS.md](../AGENTS.md#status). Phase 6's first long-session study is done and awaits its independent review: [report](../bench/report/phase6-long-sessions.md), [phase tracker #56](https://github.com/skylarryan212-maker/Thorn/issues/56), [long-session study #12](https://github.com/skylarryan212-maker/Thorn/issues/12). The [idea catalogue](idea-catalogue.md) is the routing index for all 62 proposals. Neither this roadmap nor that catalogue starts implementation or claims a result.
 
@@ -73,10 +73,33 @@ The regular optimizing compiler remains the default.
 
 **Unlock:** Build useful Thorn programs that do not assume a desktop OS or a general-purpose heap.
 
+[The RV64IM sensor example](../examples/sensor) runs on an emulated board:
+[contract, measurements and scope](decisions/phase-12.md). This target is
+in the default compiler; it does not extend the experimental bootstrap CLI.
+
 - Define a supported bare-metal target and explicit memory and platform boundaries. Introduce low-level or unsafe primitives only after reviewing and documenting their contracts.
 - **Flagship and done when:** Run a freestanding program in a repeatable emulator or on a supported board. Report binary size, peak stack and heap use, and verified behavior when resources are exhausted. OS components and inline assembly are possible extensions, not prerequisites for this first freestanding milestone.
 
 **Depends on:** Clear resource contracts and a portable toolchain. Record hardware claims per target.
+
+## Phases 13–24: From working examples to supported software
+
+The [detailed plan](roadmap-13-24.md) compares Thorn with established language ecosystems. Each planned phase has a new user-facing capability, end-to-end flagship, testable exit criteria and dependencies. Phase 13 has a [candidate](decisions/phase-13.md) under [#85](https://github.com/skylarryan212-maker/Thorn/issues/85); it still needs [an outside trial](https://github.com/skylarryan212-maker/Thorn/issues/88). The [Phase 14 library candidate](decisions/phase-14.md) tracks independent native callers under [#87](https://github.com/skylarryan212-maker/Thorn/issues/87). Phase 6 and ongoing compiler performance work remain separate.
+
+| Phase | Planned capability |
+| --- | --- |
+| 13 | [Install, build, and debug Thorn on a clean machine](roadmap-13-24.md#13-install-build-and-debug-thorn-on-a-clean-machine) |
+| 14 | [Reusable libraries and safe native integration](roadmap-13-24.md#14-reusable-libraries-and-safe-native-integration) |
+| 15 | [Share and maintain dependencies between projects](roadmap-13-24.md#15-share-and-maintain-dependencies-between-projects) |
+| 16 | [Build reliable data applications](roadmap-13-24.md#16-build-reliable-data-applications) |
+| 17 | [Deploy and operate a web service](roadmap-13-24.md#17-deploy-and-operate-a-web-service) |
+| 18 | [Build interactive apps people can install and use](roadmap-13-24.md#18-build-interactive-apps-people-can-install-and-use) |
+| 19 | [Let agents understand and safely edit real projects](roadmap-13-24.md#19-let-agents-understand-and-safely-edit-real-projects) |
+| 20 | [Fast edit, check, build and test at project scale](roadmap-13-24.md#20-fast-edit-check-build-and-test-at-project-scale) |
+| 21 | [Reusable multicore and GPU numerical computing](roadmap-13-24.md#21-reusable-multicore-and-gpu-numerical-computing) |
+| 22 | [Supported firmware on a physical board](roadmap-13-24.md#22-supported-firmware-on-a-physical-board) |
+| 23 | [Resource limits, failure handling and diagnosable systems](roadmap-13-24.md#23-resource-limits-failure-handling-and-diagnosable-systems) |
+| 24 | [A stable Thorn 1.0 and a maintainable ecosystem](roadmap-13-24.md#24-a-stable-thorn-10-and-a-maintainable-ecosystem) |
 
 ## Outside the phase gates
 

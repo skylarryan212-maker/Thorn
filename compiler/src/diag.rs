@@ -203,7 +203,7 @@ impl SourceFile {
         (line + 1, col)
     }
 
-    fn line_text(&self, line: usize) -> &str {
+    pub(crate) fn line_text(&self, line: usize) -> &str {
         let start = self.line_starts[line - 1];
         let end = self
             .line_starts

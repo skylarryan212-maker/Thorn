@@ -1,0 +1,6 @@
+use lib
+packet="L1:011701011CC3011170"
+if lib.fastest(packet)?!=70000:panic("best")
+if lib.report(packet)?!="{\"laps\":3,\"best_ms\":70000,\"mean_ms\":71441}":panic("report")
+if (lib.report("L1:abcd")??"failed")!="failed":panic("short packet")
+if (lib.fastest("L1:000001")??0)!=0:panic("range")

@@ -7,6 +7,7 @@ pub mod codegen;
 pub mod diag;
 pub mod driver;
 pub mod format;
+pub mod freestanding;
 pub mod lexer;
 pub mod modules;
 pub mod native;
@@ -48,6 +49,14 @@ pub fn check_source_diagnostic(
         }
         r => r,
     }
+}
+
+/// Check explicit C export roots, without compiling or executing any native code.
+pub fn check_c_library_diagnostic(
+    src: &mut Source,
+) -> Result<check::CLibrary, (DiagnosticCode, Diag)> {
+    let prog = modules::load(src, true)?;
+    check::check_c_library(&prog).map_err(|d| (DiagnosticCode::Type, d))
 }
 
 /// Check a v1 source graph including public functions with declared argument types.

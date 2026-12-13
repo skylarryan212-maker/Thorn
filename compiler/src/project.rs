@@ -1,4 +1,4 @@
-//! An explicitly v1 project is a collection of source files, not a new ABI.
+//! Projects are source-first. Only library-v1 emits a native ABI.
 //! Every executable goes through the ordinary whole-program checker and C backend.
 use std::collections::BTreeMap;
 use std::fs;
@@ -17,9 +17,8 @@ pub fn replace(path: &Path, text: &str) -> Result<(), String> {
     replace_bytes(path, text.as_bytes())
 }
 
-fn replace_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    use std::io::Write;
-    let old = match fs::symlink_metadata(path) {
+fn destination_permissions(path: &Path) -> Result<Option<fs::Permissions>, String> {
+    Ok(match fs::symlink_metadata(path) {
         Ok(m) if m.is_file() && !m.permissions().readonly() => Some(m.permissions()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         _ => {
@@ -28,7 +27,12 @@ fn replace_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
                 path.display()
             ))
         }
-    };
+    })
+}
+
+fn replace_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let old = destination_permissions(path)?;
     let tmp = path.with_file_name(format!(".thorn-tmp-{}", std::process::id()));
     let mut writer =
         fs::File::create_new(&tmp).map_err(|e| format!("cannot create {}: {e}", tmp.display()))?;
@@ -153,6 +157,7 @@ pub fn new(path: &Path, library: bool) -> Result<(), String> {
 struct Manifest {
     name: String,
     native: bool,
+    c_library: bool,
     version: String,
     deps: BTreeMap<String, String>,
 }
@@ -232,10 +237,11 @@ impl Manifest {
             name: name.to_owned(),
             version: version.to_owned(),
             deps,
+            c_library: package.get("native") == Some(&"library-v1"),
             native: match package.get("native") {
                 None => false,
-                Some(&"bridge-v1") => true,
-                _ => return Err("the only supported native interface is bridge-v1".into()),
+                Some(&"bridge-v1" | &"library-v1") => true,
+                _ => return Err("supported native interfaces are bridge-v1 and library-v1".into()),
             },
         })
     }
@@ -346,13 +352,22 @@ impl Project {
         if library && !files.modules.contains_key("lib") {
             return Err("missing src/main.th or src/lib.th".into());
         }
-        if library && manifest.native {
+        if manifest.c_library && !library {
+            return Err("library-v1 requires src/lib.th without src/main.th".into());
+        }
+        if manifest.c_library && (manifest.name.ends_with('_') || manifest.name.contains("__")) {
+            return Err("library-v1 package names must not end in _ or contain __".into());
+        }
+        if library && manifest.native && !manifest.c_library {
             return Err("a source library cannot provide a native bridge".into());
         }
         packages::verify(&root, &manifest, &mut files)?;
         insert_std(&mut files);
         files.bind(include_str!("../std/host.abi"), true)?;
-        if manifest.native {
+        if manifest.native
+            && (!manifest.c_library
+                || !matches!(fs::symlink_metadata(root.join("native")), Err(e) if e.kind()==std::io::ErrorKind::NotFound))
+        {
             for (name, dir) in [
                 ("native", true),
                 ("native/bridge.abi", false),
@@ -409,18 +424,23 @@ impl Project {
         }
     }
 
-    /// Use the same checker, optimizer and C generator as native. File names in
-    /// distributed diagnostics are relative to this project, not its builder's home.
+    /// Keep the builder's home out of distributed diagnostics and debugger
+    /// traces. Only change paths on the already loaded in-memory snapshot.
+    fn relative_sources(&mut self, prefix: &Path) {
+        for file in Arc::make_mut(&mut self.files).modules.values_mut() {
+            if let Ok(relative) = file.path.strip_prefix(&self.root) {
+                file.path = prefix.join(relative);
+            }
+        }
+    }
+
+    /// Use the same checker, optimizer and C generator as native.
     pub fn build_web(mut self) -> Result<(), String> {
         use thorn::tir::{visit_block, Builtin, Node, TExprKind};
         if self.library || self.manifest.native {
             return Err("--web requires an application without a native bridge".into());
         }
-        for file in Arc::make_mut(&mut self.files).modules.values_mut() {
-            if let Ok(relative) = file.path.strip_prefix(&self.root) {
-                file.path = relative.to_owned();
-            }
-        }
+        self.relative_sources(Path::new(""));
         let mut src = self.main();
         let program = thorn::check_source(&mut src, Options { v1: true })?;
         if src
@@ -460,7 +480,62 @@ impl Project {
         replace_bytes(&target.join(format!("{}.wasm", self.manifest.name)), &bytes)
     }
 
+    pub fn c_library(&self) -> bool {
+        self.manifest.c_library
+    }
+
+    fn build_library(&self) -> Result<(), String> {
+        // Only embed project-relative source locations in a reusable artifact.
+        let mut src = self.source(Path::new("<library>"), "use lib\n".to_string());
+        for module in Arc::make_mut(src.project.as_mut().unwrap())
+            .modules
+            .values_mut()
+        {
+            if let Ok(path) = module.path.strip_prefix(&self.root) {
+                module.path = path.to_owned();
+            }
+        }
+        let library =
+            thorn::check_c_library_diagnostic(&mut src).map_err(|(_, d)| src.render(&d))?;
+        let name = &self.manifest.name;
+        let output = thorn::codegen::generate_library(library, &src, name, &self.manifest.version);
+        // Compile the generated code and the author's adapter as separate units
+        // with identical declarations. Keep bridge symbols package-local.
+        let mut private = String::new();
+        for b in self.files.bindings.iter().filter(|b| !b.host) {
+            private.push_str(&format!(
+                "#define {} th_{name}_v1_native_{}\n",
+                b.symbol, b.symbol
+            ));
+        }
+        private.push_str(&self.files.header());
+        private.push_str(&output.header);
+        let bridge = self.root.join("native/bridge.c");
+        let archive = thorn::driver::build_c_library(
+            &output.code,
+            &private,
+            self.files
+                .modules
+                .contains_key("native")
+                .then_some(bridge.as_path()),
+            &CCompiler::find()?,
+            &output.probe,
+        )?;
+        let dir = directory(self.root.join("target"))?;
+        let stem = dir.join(format!("{name}_v1"));
+        // Reject a bad destination before publishing either file. Like other
+        // builds, only a successful exit makes the outputs consumable.
+        destination_permissions(&stem.with_extension("a"))?;
+        replace(&stem.with_extension("h"), &output.header)?;
+        replace_bytes(&stem.with_extension("a"), &archive)?;
+        println!("built target/{name}_v1.h and target/{name}_v1.a");
+        Ok(())
+    }
+
     pub fn build(&self) -> Result<(), String> {
+        if self.c_library() {
+            return self.build_library();
+        }
         if self.library {
             let mut src = self.main();
             thorn::check_library_diagnostic(&mut src).map_err(|(_, d)| src.render(&d))?;
@@ -489,11 +564,33 @@ impl Project {
         Ok(())
     }
 
+    pub fn debug(mut self, location: &str, args: &[String]) -> Result<ExitCode, String> {
+        if self.library || self.manifest.native {
+            return Err("thorn debug requires an application without a native bridge".into());
+        }
+        let display_root = Path::new(".");
+        self.relative_sources(display_root);
+        let mut src = self.main();
+        let program = thorn::check_source(&mut src, Options { v1: true })?;
+        let code = thorn::codegen::generate_debug(program, &src, display_root, location)?;
+        let host = src
+            .imports
+            .iter()
+            .any(|(_, m)| m == "std._host")
+            .then_some(include_str!("../runtime/host.c"));
+        let exe =
+            thorn::driver::build_debug(&code, &CCompiler::find()?, &self.files.header(), host)?;
+        self.execute(exe, args)
+    }
+
     pub fn run(&self, args: &[String]) -> Result<ExitCode, String> {
         if self.library {
             return Err("a library has no executable; run thorn test".into());
         }
         let exe = self.compile(self.main(), &CCompiler::find()?)?;
+        self.execute(exe, args)
+    }
+    fn execute(&self, exe: BuildArtifact, args: &[String]) -> Result<ExitCode, String> {
         let status = Command::new(&exe)
             .current_dir(&self.root)
             .args(args)

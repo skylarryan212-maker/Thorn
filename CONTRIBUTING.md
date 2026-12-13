@@ -6,7 +6,7 @@ Small fixes, tests, documentation, and reproducible bug reports are welcome. You
 2. Fork the repo, branch from current `main`, and open a PR to `main`. Keep unrelated changes in separate PRs.
 3. Fill out the PR template honestly. Start with what set the work in motion: the goal you, or the person directing an AI agent, set out to achieve. Give the aim, not the exact prompt or a transcript, so reviewers can judge the PR against it. Keep docs-only PRs short. If you cannot run a check, say why and link the CI result once available. Update the evidence if the diff changes.
 
-See [the project roadmap](AGENTS.md) and [language spec](spec/thorn.md) before changing language behavior.
+See [current phase status](AGENTS.md#status), the [capability roadmap through Phase 24](docs/roadmap.md), and the [language spec](spec/thorn.md) before changing language behavior.
 
 ## Coordinating work
 

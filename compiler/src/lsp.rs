@@ -219,7 +219,12 @@ impl Session {
             }
             let mut main = proj.main();
             let fallback = &self.docs[paths[0]].uri;
-            if let Err((code, d)) = thorn::check_library_diagnostic(&mut main) {
+            let checked = if proj.c_library() {
+                thorn::check_c_library_diagnostic(&mut main).map(|_| ())
+            } else {
+                thorn::check_library_diagnostic(&mut main).map(|_| ())
+            };
+            if let Err((code, d)) = checked {
                 self.report(&mut issues, &main, code, d, fallback);
             }
             for path in paths {

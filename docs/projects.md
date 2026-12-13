@@ -23,6 +23,10 @@ subdirectory, `thorn run -- path` still resolves the argument in the project roo
 `thorn run file.th` remains a standalone file command; it does *not* load a
 project. File commands default to v0 unless passed `--v1`. `emit-c` is a file command.
 
+## Native tools and source debugging
+
+Use `thorn doctor` to compile, link and run a fixed probe without building your project. In `examples/laps`, run `thorn debug --break src/timing.th:5 -- fixtures/laps.csv`. Enter `where`, `step` and `continue` at the prompts. This opt-in debugger supports single-threaded project applications without a user native bridge, stdin or `no_alloc`. It does not overwrite a release build. See [the preview walkthrough](../preview/README.md) and [full limits](decisions/phase-13.md).
+
 ## Runnable examples
 
 Run these from the checkout after installing the tool:
@@ -33,6 +37,7 @@ Run these from the checkout after installing the tool:
 | [laps](../examples/laps) | `thorn test`, `thorn run -- fixtures/laps.csv` | Validated synthetic records, stable JSON summaries, recoverable errors |
 | [pitwall](../examples/pitwall) | `thorn test`, `thorn run -- 0 2` | The actual port printed first, then two HTTP requests on loopback |
 | [pitwall_pool](../examples/pitwall_pool) | `thorn test`, `thorn run -- 0 3 4 32 2000` | Concurrent requests, lap summaries, overload and drain counters |
+| [telemetry](../examples/telemetry) | `thorn build`, `thorn test`, link two native consumers | Generated C API with a library-owned native decoder |
 | [bridge](../examples/bridge) | `thorn deps`, `thorn test`, `thorn run -- Vega` | Vendored source library and app-owned C bridge |
 
 See [the comparison](../examples/compare/README.md) for reproducible tests
@@ -50,7 +55,7 @@ digits and underscores; use three decimal integers for a version.
 name = "bridge"
 version = "0.1.0"
 edition = "v1"
-native = "bridge-v1" # omit unless you supply native/bridge.c and native/bridge.abi
+native = "bridge-v1" # optional app bridge; see library-v1 below for C exports
 
 [dependencies]
 units = "vendor/units"
@@ -180,6 +185,103 @@ remain available. Errors use v1 `T!str`, `?`, `??` or `match`.
 | `std.math` | `clamp`, `lerp`, `degrees`, `radians`, `hypot`, `gcd` and `mean` (rejects empty input). Ordinary checked integer overflow rules apply. |
 | `std.http` | `get(host,port,target)?`, `post(host,port,target,kind,body)?`, `listen(port)?`, `serve_one(handler)?`, `stop()`. [Synchronous example](../examples/pitwall/README.md). For concurrent dispatch use [`serve(limit,workers,queue,timeout_ms,handler)?`](tasks.md#serving-requests). |
 | `std.tasks` | [`map(inputs,workers,queue,timeout_ms,work)?`](tasks.md) on UTF-8 messages; `worker`, `cancelled`, `wait`, `cancel`, `drain`. |
+
+## Native library v1
+
+To expose a **static C library** instead of a Thorn source dependency, create
+a v1 package with `src/lib.th`, no `src/main.th`, and set
+`native = "library-v1"` in `[package]`. Provide a [bridge](#native-c-bridge)
+inside the library if needed. Omit the entire `native/` directory for pure
+Thorn exports. An application linking the result does **not** need a Thorn
+installation or its own bridge.
+
+```thorn
+label(text:str):str!str=
+ if !text:return Err("label required")
+ text.upper
+length(text:str):int!str=text.len
+```
+
+`thorn check` and project diagnostics check the export graph without
+executing C. `thorn build` calls the selected native compiler and archiver,
+then links (but never runs) a probe against the public functions. Use
+`target/NAME_v1.h` **with** `target/NAME_v1.a` from that successful build.
+On GCC or Apple Clang, install the matching `ar` and link `-lm`; Zig uses
+its own archiver. Use the same target, ABI and compatible options throughout.
+Run `thorn test` for the project's Thorn tests and build the actual hosts too;
+[the telemetry walkthrough](../examples/telemetry) includes both paths.
+
+### What is exported
+
+- Every public function defined directly in `src/lib.th` becomes a
+  `th_NAME_v1_call_FUNCTION` operation. Start the names with a lowercase ASCII
+  letter; use lowercase letters, digits and single internal underscores. Keep
+  helpers private with `_` or put them in imported modules. No automatic
+  re-export of imports, type layouts or native declarations.
+- Use exactly one by-value `str` input and annotate a `str!str` or `int!str`
+  result. A string success copies bytes into the output buffer. An integer
+  success writes an `int64_t` and leaves the output buffer empty. With either
+  result type, an `Err` copies UTF-8 error text into the same buffer without
+  touching the integer destination.
+- No module initializers, process I/O, host services, tasks, `exit`, `panic`
+  or `no_alloc` kernels on this path. Pass data explicitly. Imported ordinary
+  helpers may be generic; only instantiated code participates. Project tests
+  are still separate applications. No native code in source package archives
+  or automatic dependency hooks: this profile is not a registry or loader.
+
+### Ownership and status contract
+
+For package `NAME`, substitute `th_NAME_v1_` for the prefix below. Use a
+single thread or enforce external serialization across all calls into this
+library, **including release**; do not re-enter it from an adapter.
+
+Operations use a dot as the numeric decimal separator. If needed, the
+library temporarily selects that convention on the calling thread, including
+during native adapter calls. Keep the default floating-point environment,
+do not change the locale during a call, and return normally from adapters.
+Never jump or throw across the boundary.
+
+1. Initialize the opaque `handle *` to `NULL` and each `buffer` to `{NULL,0}`.
+   `create(view, &h)` borrows exactly `view.len` bytes for the call and copies
+   them. A null data pointer is valid only at zero length. Embedded NUL is
+   legal; UTF-8 is checked. The maximum input is 16 MiB. Keep the original
+   data readable during creation; it may be discarded or changed afterward.
+2. Call an operation with the live handle and a **fresh or released** output
+   slot. Integer operations take a distinct, writable `int64_t *` before the
+   buffer slot. Handles can be used repeatedly. Results never borrow a
+   pointer into the handle. Read exactly `len` bytes; do not depend on a NUL
+   terminator. Even a successful empty text result owns a buffer.
+3. Call `release(&out)` for each returned text or error, and `destroy(&h)`
+   when done. Either order works. Each operation clears its slot, so repeating
+   it on that **same** slot is a no-op. Do not copy owning slots, use stale
+   aliases, mix different libraries' handles, mutate output bytes, or call
+   the host's `free`. Non-null pointers must be valid and properly aligned.
+
+| Status suffix | Value | Meaning |
+| --- | --- | --- |
+| `OK` | 0 | Result as described above, or a new handle. |
+| `INVALID_ARGUMENT` | 1 | Missing required pointer, invalid null view, or occupied output slot. |
+| `BAD_UTF8` | 2 | Invalid input text. |
+| `ERROR` | 3 | Thorn returned an error, including a propagated adapter error. Malformed outbound text becomes an explicit UTF-8 error, never a success. |
+| `NOMEM` | 4 | The handle shell or exported result copy could not be allocated. |
+| `TOO_LONG` | 5 | Input exceeds the byte limit. |
+| `LOCALE` | 6 | Thread numeric locale setup or restoration failed. Check the thread locale before continuing; an adapter may already have run. |
+
+Except for `OK` and `ERROR`, slots stay unchanged. Internal runtime faults
+(e.g. checked arithmetic overflow or internal allocation failure) can still
+terminate the host. Adapters are **trusted native code**, not sandboxed;
+pointers, lengths, lifetimes, allocator pairing and side effects remain their
+author's responsibility. Native files may contribute debugging paths and
+symbols to archives. Inspect what you ship.
+
+**Compatibility.** The `_v1` suffix versions this C contract, not the package.
+`TH_NAME_V1_PACKAGE_VERSION` carries the package version. Keep status numbers,
+signatures, units, lifetime rules and documented result formats compatible
+within a package major. Add operations in a minor release; use a new package
+major and a distinct symbol prefix when breaking the API. Rebuild consumers
+against the matching pair. No cross-target binaries, C++ ABI, exceptions,
+arbitrary callbacks, or general foreign-memory guarantees. This is the native
+Rust-built compiler profile, not the experimental bootstrap or web profile.
 
 ## Native C bridge
 

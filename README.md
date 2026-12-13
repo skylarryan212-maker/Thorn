@@ -10,6 +10,8 @@ for word,n in counts.items.sort{(-_[1],_[0])}[:10]:print(word,n)
 
 ## Try it
 
+Have a preview candidate? [Install and pin it, run Laps, then stop in the Thorn source](preview/README.md). This is a trial, not a public release. To build Thorn yourself:
+
 Install Rust with Cargo, and a GNU-compatible C compiler (`clang`, `gcc` or Zig's C driver). From the root of this checkout:
 
 ```sh
@@ -61,6 +63,7 @@ to share a pinned library and build offline.
 [Project guide](docs/projects.md) · [Local HTTP example](examples/pitwall) ·
 [Bounded workers](docs/tasks.md) · [Concurrent Pitwall](examples/pitwall_pool) ·
 [Native bridge and dependencies](examples/bridge) ·
+[Callable telemetry library for C and C++](examples/telemetry) ·
 [Measured comparisons](examples/compare) · [Design and limits](docs/decisions/phase-5.md)
 
 For numerical code, try the [500 Hz simulation and 48 kHz audio project](examples/realtime)
@@ -74,6 +77,12 @@ An [experimental compiler written in Thorn](bootstrap) can build its own
 next generation on x86-64 Linux with GCC. It is separate from the normal
 optimizing compiler. See the [verification and speed comparison](docs/decisions/phase-11.md)
 before choosing a compiler.
+
+### Run a freestanding program
+
+The default compiler can [emit a bounded RV64IM sensor step](examples/sensor)
+for an emulated board with no OS, libc or heap. See [what the target supports
+and how resource limits were checked](docs/decisions/phase-12.md).
 
 ### Checking library exports
 
@@ -107,7 +116,7 @@ object. The names are sorted and use full module paths for imports.
 
 Start with the [language specification](spec/thorn.md), [22 worked programs](bench/tasks), the [decisions and Phase 1 review](docs/decisions/phase-1.md), or the [Phase 3 decisions](docs/decisions/phase-3.md) behind v1.
 
-Want to contribute? Start with [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.md) has the goals, the rules, the current status and the roadmap with each next step.
+Want to contribute? Start with [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.md) has the goals, rules and current status. The [roadmap](docs/roadmap.md) lists the capability milestones through Phase 24; [Phase 13](docs/decisions/phase-13.md) awaits an outside trial, [Phase 14](docs/decisions/phase-14.md) has a native library candidate, and [15–24](docs/roadmap-13-24.md) remain plans.
 
 ## What we measured
 

@@ -31,6 +31,9 @@ usage:
   thorn check [--v1 [--library]] [--diagnostic-format text|json] FILE.th
                                           type-check only
   thorn emit-c [--v1] FILE.th [-o OUT]   write the generated C
+  thorn emit-c --target rv64im FILE.th [-o OUT]  emit a checked freestanding step
+  thorn doctor                             compile, link and run a native toolchain probe
+  thorn debug --break src/file.th:LINE [-- ARGS...]  step through a v1 project
   thorn version
 
 --library also checks public functions with declared parameter types in the
@@ -130,12 +133,14 @@ fn run_check(args: &[String], mut opts: Options) -> Result<ExitCode, String> {
         return Ok(ExitCode::SUCCESS);
     }
     let (path, format, mut library) = check_args(args, &mut opts)?;
+    let mut c_library = false;
     let src = match path {
         Some(path) => read_source(path).map_err(|e| format!("cannot read source: {e}")),
         None => {
             opts.v1 = true;
             project::Project::here().map(|p| {
                 library |= p.library;
+                c_library = p.c_library();
                 p.main()
             })
         }
@@ -151,7 +156,9 @@ fn run_check(args: &[String], mut opts: Options) -> Result<ExitCode, String> {
             return Err(format!("error: {name}: {message}"));
         }
     };
-    let result = if library {
+    let result = if c_library {
+        thorn::check_c_library_diagnostic(&mut src).map(|l| Some(l.report()))
+    } else if library {
         thorn::check_library_diagnostic(&mut src).map(Some)
     } else {
         thorn::check_source_diagnostic(&mut src, opts).map(|_| None)
@@ -219,9 +226,22 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     };
     match cmd.as_str() {
         "version" | "--version" | "-V" => {
-            println!("thorn {}", env!("CARGO_PKG_VERSION"));
+            println!(
+                "thorn {}",
+                option_env!("THORN_PREVIEW_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+            );
             Ok(ExitCode::SUCCESS)
         }
+        "doctor" if args.len() == 1 => {
+            doctor()?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "debug" => match &args[1..] {
+            [flag, loc, tail @ ..] if flag == "--break" && (tail.is_empty() || tail[0] == "--") => {
+                project::Project::here()?.debug(loc, tail.get(1..).unwrap_or_default())
+            }
+            _ => Err("usage: thorn debug --break src/file.th:LINE [-- ARGS...]".into()),
+        },
         "help" | "--help" | "-h" => {
             print!("{USAGE}");
             Ok(ExitCode::SUCCESS)
@@ -275,9 +295,19 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         "check" => run_check(&args[1..], opts),
         "emit-c" => {
-            let mut src = load(&file()?)?;
-            let c = thorn::compile_to_c(&mut src, opts)?;
-            match output_flag(&args[2..])? {
+            let (src, c, rest) = if args.get(1).is_some_and(|s| s == "--target") {
+                if args.get(2).is_none_or(|s| s != "rv64im") || args.len() < 4 {
+                    return Err(format!("error: expected --target rv64im FILE.th\n{USAGE}"));
+                }
+                let src = load(&args[3])?;
+                let c = thorn::freestanding::emit(&src)?;
+                (src, c, &args[4..])
+            } else {
+                let mut src = load(&file()?)?;
+                let c = thorn::compile_to_c(&mut src, opts)?;
+                (src, c, &args[2..])
+            };
+            match output_flag(rest)? {
                 Some(out) => output::write_c(&src, &out, &c)?,
                 None => print!("{c}"),
             }
@@ -316,4 +346,66 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         other => Err(format!("error: unknown command `{other}`\n{USAGE}")),
     }
+}
+
+/// Compile and run a fixed probe, never code from the current project.
+/// Checking --version alone misses a compiler without headers or a linker.
+fn doctor() -> Result<(), String> {
+    const PROBE: &str = r#"
+#include <stdint.h>
+#include <stdio.h>
+static int ok;
+static void pop(int *v) { ok = *v; }
+int main(void) {
+  { int v __attribute__((cleanup(pop))) = 1; }
+  if (!ok || sizeof(int64_t) != 8) return 1;
+  puts("native-ok");
+  return 0;
+}
+"#;
+    let cc = CCompiler::find()?;
+    // A doctor result should be usable in a trial report. Local tool paths,
+    // wrapper arguments and raw compiler diagnostics are not part of the report.
+    let name = match cc.argv.as_slice() {
+        [name] if matches!(name.as_str(), "clang" | "gcc" | "cc") => name.as_str(),
+        [zig, sub] if zig == "zig" && sub == "cc" => "Zig",
+        [.., module, name, sub] if module == "-m" && name == "ziglang" && sub == "cc" => "Zig",
+        _ => "custom command (details omitted)",
+    };
+    println!("native compiler: {name}");
+    let result = thorn::driver::build_debug(PROBE, &cc, "", None)
+        .map_err(|e| {
+            if e.starts_with("cannot launch native compiler:") {
+                "cannot start the C compiler; check PATH and THORN_CC".to_owned()
+            } else {
+                "could not build the native probe".to_owned()
+            }
+        })
+        .and_then(|exe| {
+            Command::new(&exe)
+                .output()
+                .map_err(|e| format!("cannot run probe: {e}"))
+        })
+        .and_then(|o| {
+            if o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "native-ok" {
+                Ok(())
+            } else {
+                Err(format!(
+                    "unexpected result from native probe ({})",
+                    o.status
+                ))
+            }
+        });
+    result.map_err(|e| {
+        format!(
+            "native toolchain probe failed: {e}\n\
+             Check THORN_CC, C headers, linker and build directory; select GCC, Clang or python -m ziglang cc."
+        )
+    })?;
+    println!(
+        "OK: compile, link, execute ({} {})",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    Ok(())
 }
