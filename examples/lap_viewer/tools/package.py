@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,22 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "target"
 BINARY = "lap_viewer.exe" if sys.platform == "win32" else "lap_viewer"
+
+
+def member(name, *, executable=False):
+    # Keep checkout metadata and the packer's local clock out of both ZIPs.
+    entry = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+    entry.create_system = 3  # Unix attributes on every host.
+    entry.external_attr = (0o100755 if executable else 0o100644) << 16
+    entry.compress_type = zipfile.ZIP_DEFLATED
+    return entry
+
+
+def add_file(archive, path, name, *, executable=False):
+    entry = member(name, executable=executable)
+    entry.file_size = path.stat().st_size
+    with path.open("rb") as source, archive.open(entry, "w") as dest:
+        shutil.copyfileobj(source, dest)
 
 
 def web_notices(archive):
@@ -23,7 +40,7 @@ def web_notices(archive):
     wasi = sdk / "libc/wasi"
     for path in ("LICENSE", "LICENSE-APACHE", "LICENSE-APACHE-LLVM", "LICENSE-MIT",
                  "libc-top-half/musl/COPYRIGHT", "libc-bottom-half/cloudlibc/LICENSE"):
-        archive.write(wasi / path, "notices/wasi-libc/" + path)
+        add_file(archive, wasi / path, "notices/wasi-libc/" + path)
 
 
 def package(thorn, web):
@@ -42,12 +59,12 @@ def package(thorn, web):
     dest = TARGET / (name + ".zip")
     with tempfile.TemporaryDirectory(dir=TARGET) as scratch:
         path = Path(scratch) / dest.name
-        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        with zipfile.ZipFile(path, "w") as archive:
             if web:
                 web_notices(archive)
             for file in files:
-                archive.write(file, file.name)
-            archive.writestr("START.txt", "Pitwall / Lap viewer\n\n" + run + "\n"
+                add_file(archive, file, file.name, executable=file == TARGET / BINARY)
+            archive.writestr(member("START.txt"), "Pitwall / Lap viewer\n\n" + run + "\n"
                              "Open a UTF-8 CSV like sample.csv (car,lap,ms). Up to 1 MiB, "
                              "10,000 laps and 256 cars. No cloud uploads.\n")
         os.replace(path, dest)

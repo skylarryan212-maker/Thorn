@@ -458,6 +458,7 @@ cargo run --release -- run examples/squares.th     # also: build, check, emit-c
 cargo run --release -- run --v1 prog.th            # Thorn v1
 THORN_WHOLE=1 cargo run --release -- run prog.th   # one C file, without the precompiled runtime
 cargo fmt --all && cargo clippy --all-targets -- -D warnings && cargo test --workspace
+python examples/lap_viewer/tools/package_test.py   # repeatable desktop/web ZIPs with fixed inputs (stdlib only)
 THORN_CC="gcc -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all" ASAN_OPTIONS=detect_leaks=0 \
   cargo test --release --test golden               # the golden suite under ASan and UBSan; clang takes the same flags
 THORN_CC="gcc -fsanitize=undefined,float-cast-overflow -fno-sanitize-recover=all" \

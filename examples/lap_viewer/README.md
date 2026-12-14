@@ -22,6 +22,12 @@ If Windows needs an explicit native toolchain, set `$env:THORN_CC = "python -m z
 
 The complete source dependency, `pace@1.0.0`, is already vendored. `thorn deps` checks its SHA-256 against `thorn.lock`. Do **not** run `thorn lock` to make a mismatch disappear. The [package guide](../../docs/projects.md#sharing-source-packages) explains how to restore this exact version. No package download occurs on a normal build; after installing the tools these commands work offline.
 
+## Check ZIP repeatability
+
+For the same target and byte-identical files, including the compiled engine and any SDK notices, the packager produces the same ZIP bytes with the same Python and zlib builds. It writes entries in a fixed order using DEFLATE, dates them 1980-01-01 00:00:00, and records Unix permissions 0755 for the desktop engine and 0644 for everything else. Some extractors ignore these permissions. Different compiler outputs, line endings or compression tools can still change the ZIP. This is not a guarantee of reproducible binaries or identical archives across platforms.
+
+Run `python tools/package_test.py` from this directory for the offline check (tested with CPython 3.12.16 and zlib 1.3.2 on Linux). It uses stand-in build products and notices, varies paths, timestamps and permissions, then changes a payload byte and checks that a failed pack preserves the prior ZIP. It does not replace the [host checks](#verify-both-hosts).
+
 ## Run or share the ZIPs
 
 - **Windows:** Extract `target/desktop-win32.zip` into an empty directory. Run `python viewer.pyw` there or double-click the script with Python's windowed launcher. Keep `lap_viewer.exe` and `sample.csv` beside it. Python with Tk is required on the receiving computer; Thorn, Rust and Zig aren't.
