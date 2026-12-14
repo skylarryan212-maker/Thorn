@@ -1,0 +1,4 @@
+Candidate fac15ae56afe6d2b6d9de9a48847407b269881a0, native GCC 14.2.0
+readelf --debug-dump=decodedline target/dev/laps
+Decoded C lines (program.c): present
+Decoded Thorn source lines: not observed
