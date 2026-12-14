@@ -20,8 +20,9 @@ STAMP = re.compile(r"(0|[1-9][0-9]{0,5}) (.*)", re.DOTALL)
 PAYLOAD = re.compile(r"(sample|end) (0|[1-9][0-9]{0,6})")
 
 
-def command(root, argv, *, want=0, timeout=120, env=None):
-    run = subprocess.run(argv, cwd=root, capture_output=True, timeout=timeout, env=env)
+def command(root, argv, *, want=0, timeout=120, env=None, executable=None):
+    run = subprocess.run(argv, executable=executable, cwd=root, capture_output=True,
+                         timeout=timeout, env=env)
     need(run.returncode == want, f"{argv}, exit={run.returncode}: {run.stdout[-500:]!r} {run.stderr[-500:]!r}")
     return run.stdout
 
@@ -35,6 +36,10 @@ def application(thorn, root):
     return root / "target" / ("collector.exe" if os.name == "nt" else "collector")
 
 
+def collector(root, app, *argv, want=0):
+    return command(root, [os.path.relpath(app, root), *argv], executable=app, want=want)
+
+
 def result_json(blob):
     return [json.loads(line) for line in blob.splitlines()]
 
@@ -46,6 +51,49 @@ def inspect(db):
         batches = c.execute("SELECT id,count FROM batches ORDER BY id").fetchall()
         values = c.execute("SELECT batch,seq,ms FROM samples ORDER BY batch,seq").fetchall()
     return batches, values
+
+
+def verify_paths(app, root):
+    probe = root / "path ch\u00e9cks"
+    probe.mkdir()
+    plain_db, plain_input = "ASCII capture.db", "ASCII samples.txt"
+    unicode_db, unicode_input = "caf\u00e9.db", "Ren\u00e9.txt"
+    for name in (plain_input, unicode_input):
+        (probe / name).write_bytes(b"sample 12017\nend 1\n")
+    collector(probe, app, "init", plain_db)
+    tail = ("8", "0", "live", "quiet")
+    collector(probe, app, "ingest", plain_db, "control", plain_input, *tail)
+    expected = [dict(kind="status", batch="control", found=True, samples=1, total_ms=12017)]
+    need(result_json(collector(probe, app, "status", plain_db, "control")) == expected,
+         "ASCII filenames did not address the expected files")
+
+    if os.name == "nt":
+        message = b"collector on Windows requires ASCII command-line arguments and executable path"
+
+        def denied(*args):
+            before = {p.name: p.read_bytes() for p in probe.iterdir()}
+            need(collector(probe, app, *args, want=2).splitlines() == [message],
+                 "Windows did not clearly refuse the unsupported original argument")
+            need({p.name: p.read_bytes() for p in probe.iterdir()} == before,
+                 "refused Windows arguments created or changed a file")
+
+        denied("init", unicode_db)
+        shutil.copyfile(probe / plain_db, probe / unicode_db)
+        denied("status", unicode_db, "control")
+        denied("ingest", unicode_db, "unicode-db", plain_input, *tail)
+        denied("ingest", plain_db, "unicode-input", unicode_input, *tail)
+        alias = probe / "collect\u00e9.exe"
+        shutil.copyfile(app, alias)
+        need(command(probe, [alias, "init", "unexpected.db"], want=2).splitlines() == [message]
+             and not (probe / "unexpected.db").exists(), "non-ASCII Windows launcher was not refused")
+        print("ASCII relative paths from a UTF-8 directory and five Windows non-ASCII refusals passed")
+    else:
+        collector(probe, app, "init", unicode_db)
+        collector(probe, app, "ingest", unicode_db, "control", unicode_input, *tail)
+        need(result_json(collector(probe, app, "status", unicode_db, "control")) == expected
+             and inspect(probe / unicode_db) == ([("control", 1)], [("control", 1, 12017)]),
+             "UTF-8 filenames did not address the expected files")
+        print("ASCII and UTF-8 path controls passed")
 
 
 def model(raw, memory, deadline):
@@ -135,13 +183,18 @@ def generated():
 
 def verify(thorn, root):
     app = application(thorn, root)
+    verify_paths(app, root)
+
+    def cli(*argv, want=0):
+        return collector(root, app, *argv, want=want)
+
     db = "capture.db"
-    command(root, [app, "init", db])
+    cli("init", db)
     expected = {}
     totals = {}
 
     def status(name):
-        value = result_json(command(root, [app, "status", db, name]))
+        value = result_json(cli("status", db, name))
         found = expected.get(name, [])
         need(value == [dict(kind="status", batch=name, found=name in expected,
                             samples=len(found), total_ms=sum(found))], "wrong restart status")
@@ -155,8 +208,8 @@ def verify(thorn, root):
     def run(name, raw, memory, deadline, clock="logical", result=None):
         filename = name + ".tsv"
         (root / filename).write_bytes(raw)
-        args = [app, "ingest", db, name, filename, str(memory), str(deadline), clock, "trace"]
-        buff = command(root, args, want=0 if result == "committed" else 1)
+        args = ("ingest", db, name, filename, str(memory), str(deadline), clock, "trace")
+        buff = cli(*args, want=0 if result == "committed" else 1)
         return buff, result_json(buff)
 
     def convert(src, dst, *, want=0):
@@ -196,8 +249,8 @@ def verify(thorn, root):
                 need(not output.exists(), "the trace cannot invent an unrecorded trailing record")
                 continue
             convert(log, output)
-            args = [app, "ingest", db, replayname, output.name, str(memory), str(deadline), "logical", "trace"]
-            need(command(root, args, want=1) == original, "replayed failure diagnostics differ")
+            args = ("ingest", db, replayname, output.name, str(memory), str(deadline), "logical", "trace")
+            need(cli(*args, want=1) == original, "replayed failure diagnostics differ")
             status(replayname)
             failure_replays += 1
     state()
@@ -211,8 +264,8 @@ def verify(thorn, root):
     replay = root / "replay.tsv"
     convert(trace, replay)
     convert(trace, replay, want=1)
-    args = [app, "ingest", db, "live-replayed", replay.name, "24", "600000", "logical", "trace"]
-    need(command(root, args) == live, "live/replay decisions differ")
+    args = ("ingest", db, "live-replayed", replay.name, "24", "600000", "logical", "trace")
+    need(cli(*args) == live, "live/replay decisions differ")
     expected["live-clock"] = expected["live-replayed"] = [12000, 12004, 12009]
     need(live_rows[-1]["staged"] == 3, "wrong live result")
     only_partial = root / "partial.jsonl"
@@ -243,12 +296,12 @@ def verify(thorn, root):
     state()
     for args in (["9", "0", "logical", "quiet"], ["524296", "0", "logical", "trace"],
                  ["8", "600001", "logical", "quiet"], ["8", "0", "bad", "trace"]):
-        command(root, [app, "ingest", db, "bad-policy", replay.name, *args], want=2)
+        cli("ingest", db, "bad-policy", replay.name, *args, want=2)
     status("bad-policy")
     folder = root / "not-a-file"
     folder.mkdir()
-    denied = result_json(command(root, [app, "ingest", db, "not-a-file", folder.name,
-                                        "8", "1", "logical", "trace"], want=1))
+    denied = result_json(cli("ingest", db, "not-a-file", folder.name,
+                             "8", "1", "logical", "trace", want=1))
     need(denied[-1]["status"] == "input_error" and denied[-1]["staged"] == 0,
          "non-file input entered the collector")
     status("not-a-file")

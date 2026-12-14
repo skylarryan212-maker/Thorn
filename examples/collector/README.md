@@ -21,6 +21,13 @@ python tools/trace_to_input.py trace.jsonl replay.txt
 ~~~
 
 On Windows use `.\target\collector.exe` and a shell saving stdout as UTF-8.
+This example requires an ASCII Windows command line, including the
+executable spelling and file arguments. Use simple relative paths to omit
+any non-ASCII parent directories. A non-ASCII argument is refused with
+exit 2 before opening the input or database, rather than opening a
+different name through the narrow Windows C startup. File contents remain
+UTF-8. Linux and macOS accept UTF-8 filenames.
+
 The status shows three intervals totalling 36,013 ms. Either committed
 batch stays available across processes. Choose a new batch name to store
 a replay. Reusing a committed name returns `duplicate` and changes
@@ -51,7 +58,7 @@ limit to commit it.
   bounded transient objects, SQLite, disk, process overhead or the size
   of the separately saved trace. It is not a process RSS quota.
 * **Deadlines:** `live` uses elapsed monotonic milliseconds; `logical`
-  reads a nondecreasing integer time prefix followed by one space and the
+  reads a nondecreasing integer from 0 to 600,000, then one space and the
   same record (e.g. `5 sample 12000`). The time limit can be 0 (disabled)
   or 1–600,000 ms. A complete event at or after the deadline stops
   acquisition, even if it was an end or cancel record. The timer starts
@@ -70,9 +77,11 @@ limit to commit it.
   both modes emit a final status. The replay helper uses only saved
   timestamps and records. It refuses causes needing unrecorded input or
   I/O conditions, including an unreadable line, backward clock, or extra
-  data after the footer. Storage-level results also depend on the
-  starting database. Save traces locally; they contain the original record
-  text. A missing trace footer is not a successful run.
+  data after the footer. A live trace that reaches a timestamp beyond
+  600,000 ms is useful for diagnosis but is outside logical replay.
+  Storage-level results also depend on the starting database. Save traces
+  locally; they contain the original record text. A missing trace footer is
+  not a successful run.
 
 ## Verify
 
@@ -85,6 +94,8 @@ python examples/collector/tools/verify.py --thorn target/debug/thorn
 The standard-library-only harness uses its own fresh files and database.
 It builds the real app, compares each decision against an independent
 Python oracle, replays failures and real-clock traces, and verifies
-transaction rollback and restart. It runs in the existing Linux, Windows
-and macOS CI matrix. See the [Phase 23 record](../../docs/decisions/phase-23.md)
-for receipts and the optional Windows trace-overhead measurement.
+transaction rollback and restart. The path controls verify UTF-8 names on
+Linux and macOS and refusal without file changes on Windows. It runs in
+the existing Linux, Windows and macOS CI matrix. See the
+[Phase 23 record](../../docs/decisions/phase-23.md) for receipts and the
+optional Windows trace-overhead measurement.

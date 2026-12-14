@@ -20,6 +20,17 @@ static FILE *input;
 static char cache[FILE_BUFFER];
 static char record[MAX_LINE];
 
+bool th_user_arguments_supported(void) {
+#ifdef _WIN32
+    /* The generated main receives narrow CRT argv. Check the original
+       UTF-16 command line before using possibly lossy argv for I/O. */
+    const wchar_t *arg=GetCommandLineW();
+    if (!arg) return false;
+    for (; *arg; ++arg) if ((unsigned)*arg>0x7f) return false;
+#endif
+    return true;
+}
+
 bool th_user_open_input(ThornView path) {
     if (input || !path.len || path.len > PATH_LIMIT || memchr(path.data, 0, path.len))
         return false;

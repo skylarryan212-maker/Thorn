@@ -1,3 +1,4 @@
+arguments_supported():bool
 open_input(str):bool
 read_line(int):str!str
 close_input():bool

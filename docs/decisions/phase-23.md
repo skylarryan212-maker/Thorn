@@ -42,6 +42,13 @@ once, and a retry with a different payload left it unchanged. A directory
 was refused before staging any records. Four invalid policies were
 rejected; direct SQLite reads also verified the final ledger.
 
+The original Windows command line is checked for ASCII before entering
+the collector. The verifier requires the normal ASCII input/output flow
+and refuses non-ASCII input, database or executable arguments before
+opening any file. The POSIX verification instead requires the supplied
+UTF-8 filenames to work. Neither restriction nor fact is a change to the
+compiler or to other examples.
+
 The new test runs through the normal `verify` jobs, after existing
 workspace tests, using the pinned Python version and each job's usual
 native C compiler. There is no language, compiler, runtime, benchmark or
