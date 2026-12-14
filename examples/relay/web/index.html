@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Relay · Race telemetry</title>
+  <link rel="stylesheet" href="./relay.css">
+  <script type="module" src="./relay.js"></script>
+</head>
+<body>
+  <header>
+    <div class="shell bar">
+      <h1><i aria-hidden="true"></i>Relay</h1>
+      <span id="signal" role="status" data-mode="local">Offline</span>
+      <div class="buttons">
+        <input id="file" accept=".csv,text/csv" type="file" hidden>
+        <button id="open" disabled>Open CSV</button>
+        <button id="toggle" aria-pressed="false" disabled>Connect live</button>
+      </div>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="timing" aria-label="Current stint">
+      <div class="kicker"><span id="source">Session</span> / <span id="total">0</span> laps</div>
+      <dl>
+        <div><dt>Latest lap</dt><dd id="latest">--</dd></div>
+        <div><dt>Best lap</dt><dd id="best">--</dd></div>
+        <div><dt>Mean · last <span id="count">0</span></dt><dd id="average">--</dd></div>
+      </dl>
+    </section>
+    <p id="readonly" role="alert" hidden>Read-only preview. Storage is unavailable or the save is unreadable.
+      The original will not be overwritten.</p>
+    <div class="layout">
+      <section class="panel">
+        <h2>Pace settings</h2>
+        <form id="settings">
+          <label for="target">Target time (ms)</label>
+          <input id="target" inputmode="numeric" maxlength="12" aria-describedby="target-help" disabled>
+          <small id="target-help">10,000 to 1,200,000 ms</small>
+          <label for="span">Average window (laps)</label>
+          <input id="span" inputmode="numeric" maxlength="4" aria-describedby="window-help" disabled>
+          <small id="window-help">Most recent 1 to 20 laps</small>
+          <button type="submit" disabled>Save settings</button>
+        </form>
+        <p id="error" role="alert"></p>
+        <p id="notice" role="status">Loading timing engine…</p>
+        <details>
+          <summary>Recordings &amp; live data</summary>
+          <p>Open a UTF-8 CSV headed <code>lap,ms</code>, followed by up to 256 timed laps in increasing order.
+            Opening a valid CSV replaces the saved recording.</p>
+          <p>Connect to a local Paddock preview to follow the red team's latest lap.
+            Faster updates may skip laps. Back to offline restores the saved recording.</p>
+        </details>
+      </section>
+      <section class="board">
+        <div class="heading"><h2>Lap history</h2><span>Target <b id="goal">--</b> ms</span></div>
+        <div id="trace" aria-hidden="true"></div>
+        <small>Last 24 laps, oldest first · taller bars are faster</small>
+        <table>
+          <caption>Newest first · negative gaps beat the target</caption>
+          <thead><tr><th scope="col">Lap</th><th scope="col">Time</th>
+            <th scope="col">Gap (s)</th><th scope="col">Pace</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <p id="empty" hidden>Waiting for the first lap.</p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
