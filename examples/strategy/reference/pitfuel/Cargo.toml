@@ -1,0 +1,7 @@
+[package]
+name = "pitfuel"
+version = "1.1.0"
+edition = "2021"
+
+[dependencies]
+trackscale = { path = "../trackscale" }

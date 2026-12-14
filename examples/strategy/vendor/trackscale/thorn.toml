@@ -1,0 +1,4 @@
+[package]
+name = "trackscale"
+version = "0.3.0"
+edition = "v1"

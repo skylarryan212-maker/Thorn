@@ -27,6 +27,10 @@ project. File commands default to v0 unless passed `--v1`. `emit-c` is a file co
 
 Use `thorn doctor` to compile, link and run a fixed probe without building your project. In `examples/laps`, run `thorn debug --break src/timing.th:5 -- fixtures/laps.csv`. Enter `where`, `step` and `continue` at the prompts. This opt-in debugger supports single-threaded project applications without a user native bridge, stdin or `no_alloc`. It does not overwrite a release build. See [the preview walkthrough](../preview/README.md) and [full limits](decisions/phase-13.md).
 
+## Read-only project queries
+
+Run `thorn query symbols PREFIX` or `thorn query deps` inside a project to see checked declaration locations, inferred types and verified local dependency versions. Keep the `snapshot` and `id` from a result when requesting references or an in-memory rename preview. The tool won't edit files, run packages or see unsaved editor buffers. See [the Strategy replay](../examples/strategy) and [protocol and limits](decisions/phase-19.md).
+
 ## Runnable examples
 
 Run these from the checkout after installing the tool:
@@ -40,6 +44,7 @@ Run these from the checkout after installing the tool:
 | [pitwall](../examples/pitwall) | `thorn test`, `thorn run -- 0 2` | The actual port printed first, then two HTTP requests on loopback |
 | [pitwall_pool](../examples/pitwall_pool) | `thorn test`, `thorn run -- 0 3 4 32 2000` | Concurrent requests, lap summaries, overload and drain counters |
 | [relay](../examples/relay) | `thorn test`, then follow the desktop or web installation steps | Shared Thorn state, editable pace settings, live laps in Chromium and an offline Windows app |
+| [strategy](../examples/strategy) | `thorn query symbols burn.estimate`, `thorn query deps`, `thorn test` | Checked references and function rename on a pinned multi-package fuel report |
 | [telemetry](../examples/telemetry) | `thorn build`, `thorn test`, link two native consumers | Generated C API with a library-owned native decoder |
 | [bridge](../examples/bridge) | `thorn deps`, `thorn test`, `thorn run -- Vega` | Vendored source library and app-owned C bridge |
 

@@ -1,0 +1,7 @@
+use burn as math
+use report as crew
+use adjust
+if math.estimate(math.Stint(12000,5400),650)!=7250:panic("stint")
+if crew.summary("Vega",12000,5400,650)!="Vega: 7300 mL":panic("report")
+if adjust.pad(50)!=100:panic("sensor")
+if "{math.estimate(math.Stint(410,200),10)}"!="220":panic("format")

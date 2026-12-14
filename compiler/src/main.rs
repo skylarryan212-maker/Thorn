@@ -18,6 +18,7 @@ thorn — compiler for the Thorn language
 usage:
   thorn new [--lib] NAME                   create a new v1 application or library
   thorn lsp [--v1]                         editor server on stdin/stdout
+  thorn query [--help]                     inspect a v1 project without building
   thorn fmt [--v1] [--check] [FILE.th ...] compact sources or report pending edits
   thorn workspace publish DIR KEY          stage signed release files locally
   thorn workspace search NAME | update     find or resolve signed releases
@@ -231,6 +232,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             .ok_or_else(|| format!("error: missing FILE.th\n{USAGE}"))
     };
     match cmd.as_str() {
+        "query" => project::semantic::run(&args[1..]),
         "version" | "--version" | "-V" => {
             println!(
                 "thorn {}",

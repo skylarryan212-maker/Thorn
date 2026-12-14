@@ -3,7 +3,7 @@ use super::*;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 mod distribution;
-mod sha256;
+pub(super) mod sha256;
 pub mod workspace;
 pub use distribution::{fetch, pack};
 
@@ -160,7 +160,11 @@ fn current(root: &Path) -> Result<Option<String>, String> {
         _ => Err("thorn.lock must be a regular file".into()),
     }
 }
-pub(super) fn verify(root: &Path, m: &Manifest, files: &mut ProjectSources) -> Result<(), String> {
+pub(super) fn verify(
+    root: &Path,
+    m: &Manifest,
+    files: &mut ProjectSources,
+) -> Result<Option<String>, String> {
     let expected = graph(root, m, files)?;
     let lock = current(root)?;
     if (!m.deps.is_empty() || lock.is_some()) && lock.as_deref() != Some(&expected) {
@@ -168,7 +172,7 @@ pub(super) fn verify(root: &Path, m: &Manifest, files: &mut ProjectSources) -> R
             "missing or stale thorn.lock: review dependency changes, then run thorn lock".into(),
         );
     }
-    Ok(())
+    Ok(lock)
 }
 
 pub fn manage(add: Option<&str>, list: bool) -> Result<(), String> {

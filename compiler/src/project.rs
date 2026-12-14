@@ -10,6 +10,7 @@ use thorn::driver::{build_cached, BuildArtifact, CCompiler};
 use thorn::Options;
 
 pub mod packages;
+pub mod semantic;
 
 /// Publish only a complete file in its own directory. Reject links rather
 /// than accidentally replacing a linked source, manifest or lock.
@@ -153,7 +154,7 @@ pub fn new(path: &Path, library: bool) -> Result<(), String> {
 
 // This is deliberately a small, strict TOML subset: no inline tables, multiline
 // values or escapes. Never silently interpret misspellings as default settings.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Manifest {
     name: String,
     native: bool,
@@ -333,12 +334,14 @@ fn modules(dir: &Path) -> Result<BTreeMap<String, ModuleFile>, String> {
     Ok(result)
 }
 
+#[derive(Clone)]
 pub struct Project {
     pub root: PathBuf,
     manifest: Manifest,
     pub library: bool,
     pub files: Arc<ProjectSources>,
     external_bridge: Option<PathBuf>,
+    verified_lock: Option<String>,
 }
 
 impl Project {
@@ -370,9 +373,11 @@ impl Project {
         if library && manifest.native && !manifest.c_library {
             return Err("a source library cannot provide a native bridge".into());
         }
-        if !locked {
-            packages::verify(&root, &manifest, &mut files)?;
-        }
+        let verified_lock = if locked {
+            None
+        } else {
+            packages::verify(&root, &manifest, &mut files)?
+        };
         insert_std(&mut files);
         files.bind(include_str!("../std/host.abi"), true)?;
         if manifest.native
@@ -398,6 +403,7 @@ impl Project {
             library,
             files: Arc::new(files),
             external_bridge,
+            verified_lock,
         })
     }
 
