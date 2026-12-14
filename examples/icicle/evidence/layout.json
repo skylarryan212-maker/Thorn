@@ -1,0 +1,37 @@
+{
+  "abi": "rv64im+zicsr LP64 M-mode icicle emulator",
+  "elf_bytes": 32480,
+  "elf_sha256": "03204b4c405d17ae829492fa65178eb4871659bad04b417f3069cd7ee8bb9a3b",
+  "generated_c_sha256": "4983cb27103fc0313a0908cf2969c055dff79eb60cee2f7a0244cc1e188f6a6f",
+  "image_window_bytes": 16384,
+  "segments": [
+    {
+      "file_bytes": 2928,
+      "flags": 5,
+      "memory_bytes": 2928,
+      "start": 134217728
+    },
+    {
+      "file_bytes": 0,
+      "flags": 6,
+      "memory_bytes": 16,
+      "start": 134234112
+    }
+  ],
+  "stack_window_bytes": 4096,
+  "state_window_bytes": 4096,
+  "symbols": {
+    "__bss_end": 134234128,
+    "__bss_start": 134234112,
+    "__stack_bottom": 134242304,
+    "__stack_top": 134246400,
+    "_start": 134217728,
+    "board_main": 134218060,
+    "proof_detail": 134234120,
+    "proof_status": 134234112,
+    "thorn22_halt": 134217868,
+    "thorn22_hart_entry": 134217732,
+    "thorn_step": 134220324
+  },
+  "zig": "0.14.1"
+}

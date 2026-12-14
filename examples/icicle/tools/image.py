@@ -32,7 +32,7 @@ def inspect(path):
     with path.open("rb") as f:
         elf = ELFFile(f)
         require(elf.elfclass == 64 and elf.little_endian and elf["e_machine"] == "EM_RISCV"
-                and elf["e_type"] == "ET_EXEC" and elf["e_entry"] == IMAGE[0],
+                and elf["e_type"] == "ET_EXEC" and elf["e_entry"] == IMAGE[0] and elf["e_flags"] == 0,
                 "not the fixed-address little-endian RV64 executable")
         parts = []
         data = []
@@ -48,7 +48,10 @@ def inspect(path):
                     and lo == part["p_paddr"], "segment outside its allowed window")
             parts.append(dict(start=lo, flags=flags, memory_bytes=mem, file_bytes=size))
             data.append((lo, part.data()))
-        require([x["flags"] for x in parts] == [5, 6] and parts[1]["file_bytes"] == 0,
+        require([x["flags"] for x in parts] == [5, 6]
+                and parts[0]["start"] == IMAGE[0]
+                and parts[0]["file_bytes"] == parts[0]["memory_bytes"]
+                and parts[1]["start"] == STATE[0] and parts[1]["file_bytes"] == 0,
                 "expected one RX image and only zero-initialized state")
         tab = elf.get_section_by_name(".symtab")
         syms = {}
@@ -60,8 +63,14 @@ def inspect(path):
                 "stack window moved")
         require(syms["_start"] == IMAGE[0] and syms["thorn22_hart_entry"] == IMAGE[0]+4,
                 "entry/hart boundary moved")
-        require(STATE[0] <= syms["__bss_start"] <= syms["proof_status"] <
-                syms["__bss_end"] <= STATE[1], "diagnostics not in zeroed state")
+        bss_start, bss_end = syms["__bss_start"], syms["__bss_end"]
+        require(bss_start == STATE[0] and bss_end == bss_start+parts[1]["memory_bytes"]
+                and bss_start % 8 == bss_end % 8 == 0
+                and all(bss_start <= syms[s] <= bss_end-8 and syms[s] % 8 == 0
+                        for s in ("proof_status", "proof_detail"))
+                and syms["proof_status"] != syms["proof_detail"], "diagnostics not in zeroed state")
+        require(all(IMAGE[0] <= syms[s] < IMAGE[0]+parts[0]["file_bytes"] and syms[s] % 4 == 0
+                    for s in ("thorn22_halt", "board_main", "thorn_step")), "entry outside loaded code")
         section = elf.get_section_by_name(".stack")
         require(section and section["sh_type"] == "SHT_NOBITS" and
                 section["sh_addr"] == STACK[0] and section["sh_size"] == STACK[1]-STACK[0],

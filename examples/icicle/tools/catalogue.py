@@ -121,7 +121,7 @@ def run(thorn, source, out):
         # Keep caller-local absolute path prefixes out of portable receipts.
         item["command"] = [Path(x).name if Path(x).is_absolute() else x for x in item["command"]]
         for name in ("stdout", "stderr"):
-            item[name] = item[name].replace(str(out.resolve()), "<receipt>")
+            item[name] = item[name].replace(str(out), "<receipt>").replace(out.as_posix(), "<receipt>")
     receipt = {
         "platform": platform.system() + " " + platform.machine(), "python": version,
         "python_sqlite_oracle": sqlite3.sqlite_version, "rows": len(want),

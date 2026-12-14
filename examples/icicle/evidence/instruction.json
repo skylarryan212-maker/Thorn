@@ -1,0 +1,174 @@
+{
+  "cases": {
+    "capacity": {
+      "clock_wrapped": false,
+      "detail": 0,
+      "elapsed_ticks": 13678,
+      "guest_stack_paint_bytes": 296,
+      "instructions": 304409,
+      "rows": 128,
+      "rx_bytes": 1030,
+      "sp_depth_bytes": 304,
+      "status": 2,
+      "timer_reads": 10587,
+      "write_depth_bytes": 296
+    },
+    "counter-wrap": {
+      "clock_wrapped": true,
+      "detail": 0,
+      "elapsed_ticks": 838,
+      "guest_stack_paint_bytes": 296,
+      "instructions": 23342,
+      "rows": 8,
+      "rx_bytes": 68,
+      "sp_depth_bytes": 304,
+      "status": 2,
+      "timer_reads": 759,
+      "write_depth_bytes": 296
+    },
+    "idle-before-begin": {
+      "clock_wrapped": false,
+      "detail": 0,
+      "elapsed_ticks": 226,
+      "guest_stack_paint_bytes": 296,
+      "instructions": 22689,
+      "rows": 2,
+      "rx_bytes": 20,
+      "sp_depth_bytes": 304,
+      "status": 2,
+      "timer_reads": 291,
+      "write_depth_bytes": 296
+    },
+    "missing-sample": {
+      "clock_wrapped": false,
+      "detail": 0,
+      "instructions": 9597,
+      "rx_bytes": 12,
+      "sp_depth_bytes": 320,
+      "status": 4,
+      "timer_reads": 789,
+      "write_depth_bytes": 320
+    },
+    "non-owner-hart": {
+      "instructions": 5,
+      "uart_bytes": 0
+    },
+    "out-of-range": {
+      "clock_wrapped": false,
+      "detail": 14100,
+      "instructions": 3497,
+      "rx_bytes": 12,
+      "sp_depth_bytes": 304,
+      "status": 3,
+      "timer_reads": 126,
+      "write_depth_bytes": 296
+    },
+    "over-count": {
+      "clock_wrapped": false,
+      "detail": 129,
+      "instructions": 2950,
+      "rx_bytes": 6,
+      "sp_depth_bytes": 304,
+      "status": 3,
+      "timer_reads": 87,
+      "write_depth_bytes": 296
+    },
+    "overlong-line": {
+      "clock_wrapped": false,
+      "detail": 24,
+      "instructions": 3558,
+      "rx_bytes": 25,
+      "sp_depth_bytes": 320,
+      "status": 3,
+      "timer_reads": 144,
+      "write_depth_bytes": 320
+    },
+    "partial-first-frame": {
+      "clock_wrapped": false,
+      "detail": 0,
+      "instructions": 6599,
+      "rx_bytes": 2,
+      "sp_depth_bytes": 320,
+      "status": 4,
+      "timer_reads": 681,
+      "write_depth_bytes": 320
+    },
+    "rx-overrun": {
+      "clock_wrapped": false,
+      "detail": 2,
+      "instructions": 3169,
+      "rx_bytes": 5,
+      "sp_depth_bytes": 320,
+      "status": 5,
+      "timer_reads": 105,
+      "write_depth_bytes": 320
+    },
+    "rx-overrun-during-tx": {
+      "clock_wrapped": false,
+      "detail": 0,
+      "instructions": 2975,
+      "rx_bytes": 4,
+      "sp_depth_bytes": 304,
+      "status": 5,
+      "timer_reads": 87,
+      "write_depth_bytes": 304
+    },
+    "single": {
+      "clock_wrapped": false,
+      "detail": 0,
+      "elapsed_ticks": 124,
+      "guest_stack_paint_bytes": 296,
+      "instructions": 7903,
+      "rows": 1,
+      "rx_bytes": 12,
+      "sp_depth_bytes": 304,
+      "status": 2,
+      "timer_reads": 213,
+      "write_depth_bytes": 296
+    },
+    "total-session-timeout": {
+      "clock_wrapped": false,
+      "detail": 0,
+      "instructions": 175992,
+      "rx_bytes": 609,
+      "sp_depth_bytes": 320,
+      "status": 4,
+      "timer_reads": 6180,
+      "write_depth_bytes": 320
+    },
+    "tx-stall-after-begin": {
+      "clock_wrapped": false,
+      "detail": 0,
+      "instructions": 8506,
+      "rx_bytes": 12,
+      "sp_depth_bytes": 304,
+      "status": 6,
+      "timer_reads": 699,
+      "write_depth_bytes": 304
+    },
+    "wrong-field": {
+      "clock_wrapped": false,
+      "detail": 0,
+      "instructions": 3432,
+      "rx_bytes": 12,
+      "sp_depth_bytes": 304,
+      "status": 3,
+      "timer_reads": 126,
+      "write_depth_bytes": 296
+    },
+    "zero-count": {
+      "clock_wrapped": false,
+      "detail": 0,
+      "instructions": 2859,
+      "rx_bytes": 4,
+      "sp_depth_bytes": 304,
+      "status": 3,
+      "timer_reads": 81,
+      "write_depth_bytes": 296
+    }
+  },
+  "elf_sha256": "03204b4c405d17ae829492fa65178eb4871659bad04b417f3069cd7ee8bb9a3b",
+  "matched_interval_rows": 139,
+  "mode": "RV64 instruction execution, deterministic Python MMIO fixture",
+  "unicorn": "2.1.4"
+}
