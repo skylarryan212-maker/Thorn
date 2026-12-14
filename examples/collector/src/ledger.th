@@ -1,0 +1,87 @@
+use std.sqlite as sql
+
+type Snapshot(found:bool,samples:int,total_ms:int)
+
+_schema=[["CREATE TABLE collector_meta(name TEXT NOT NULL)","INSERT INTO collector_meta VALUES ('thorn-collector')","CREATE TABLE batches(id TEXT PRIMARY KEY, count INTEGER NOT NULL CHECK(count BETWEEN 1 AND 65536)) WITHOUT ROWID","CREATE TABLE samples(batch TEXT NOT NULL,seq INTEGER NOT NULL CHECK(seq BETWEEN 1 AND 65536),ms INTEGER NOT NULL CHECK(ms BETWEEN 10000 AND 1200000), PRIMARY KEY(batch,seq), FOREIGN KEY(batch) REFERENCES batches(id)) WITHOUT ROWID"]]
+
+_setup(db:sql.Database):()!str=
+ sql.exec(db,"PRAGMA foreign_keys=ON")?
+ sql.exec(db,"PRAGMA cache_size=-256")?
+ sql.exec(db,"PRAGMA mmap_size=0")?
+ sql.exec(db,"PRAGMA synchronous=FULL")?
+
+_validate(db:sql.Database):()!str=
+ if sql.version(db)?!=1:return Err("unsupported collector database; run init on a dedicated file")
+ if sql.scalar(db,"SELECT name FROM collector_meta")?!="thorn-collector":return Err("not a collector database")
+
+_init(db:sql.Database):int!str=
+ _setup(db)?
+ if sql.version(db)?==0:
+  if sql.scalar(db,"SELECT count(*) FROM sqlite_master")?!="0":return Err("expected an empty database")
+ else:_validate(db)?
+ sql.migrate(db,_schema)?
+
+init(path:str):int!str=
+ db=sql.open(path)?
+ result=_init(db)
+ sql.close(db)?
+ result?
+
+_lookup(s:sql.Statement,id:str):bool!str=
+ sql.bind_text(s,1,id)?
+ sql.step(s)?
+
+_batch(s:sql.Statement,id:str,count:int):()!str=
+ sql.bind_text(s,1,id)?
+ sql.bind_int(s,2,count)?
+ if sql.step(s)?:return Err("unexpected result from batch insert")
+
+_samples(s:sql.Statement,id:str,values:[int],count:int):()!str=
+ for i in range(count):
+  sql.bind_text(s,1,id)?
+  sql.bind_int(s,2,i+1)?
+  sql.bind_int(s,3,values[i])?
+  if sql.step(s)?:return Err("unexpected result from sample insert")
+  sql.reset(s)?
+
+_write(db:sql.Database,id:str,values:[int],count:int):bool!str=
+ if sql.using(db,"SELECT id FROM batches WHERE id=?",{_lookup(_,id)})?:return false
+ sql.using(db,"INSERT INTO batches(id,count) VALUES(?,?)",{_batch(_,id,count)})?
+ sql.using(db,"INSERT INTO samples(batch,seq,ms) VALUES(?,?,?)",{_samples(_,id,values,count)})?
+ true
+
+_prepare(db:sql.Database,id:str,values:[int],count:int):bool!str=
+ _setup(db)?
+ _validate(db)?
+ sql.transaction(db,{_write(_,id,values,count)})?
+
+save(path:str,id:str,values:[int],count:int):(str,str)!str=
+ db=sql.existing(path)?
+ result=_prepare(db,id,values,count)
+ closed=sql.close(db)
+ match result:
+  Err(reason):return Err(reason)
+  Ok(written):
+   match closed:
+    Err(reason):return (written?"committed_close_error":"duplicate",reason)
+    Ok(_):return (written?"committed":"duplicate","")
+ ("store_error","no transaction result")
+
+_inspect(s:sql.Statement,id:str):Snapshot!str=
+ sql.bind_text(s,1,id)?
+ if !sql.step(s)?:return Snapshot(false,0,0)
+ expected=int(sql.column(s,0)?)?
+ count=int(sql.column(s,1)?)?
+ total=int(sql.column(s,2)?)?
+ if expected!=count:return Err("stored batch count differs from its ledger")
+ Snapshot(true,count,total)
+
+_status(db:sql.Database,id:str):Snapshot!str=
+ _validate(db)?
+ sql.using(db,"SELECT b.count,count(s.seq),coalesce(sum(s.ms),0) FROM batches b LEFT JOIN samples s ON s.batch=b.id WHERE b.id=? GROUP BY b.id",{_inspect(_,id)})?
+
+status(path:str,id:str):Snapshot!str=
+ db=sql.existing(path)?
+ result=_status(db,id)
+ sql.close(db)?
+ result?
