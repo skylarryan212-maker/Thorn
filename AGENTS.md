@@ -25,6 +25,7 @@ This is the handoff file for anyone who works on Thorn, AI agent or person. It c
 | 15. Release workspaces | [Versioned telemetry dependencies](examples/workspaces) | [Independent review](docs/decisions/phase-15.md#independent-review); merged in [#92](https://github.com/skylarryan212-maker/Thorn/pull/92) |
 | 16. Reliable data applications | [Offline telemetry catalogue](examples/catalogue) | [Independently reviewed](docs/decisions/phase-16.md#independent-review), merged in [#105](https://github.com/skylarryan212-maker/Thorn/pull/105) |
 | 17. Deployable web service | [Streaming Paddock API](examples/paddock) | [Candidate and evidence](docs/decisions/phase-17.md); keep [#106](https://github.com/skylarryan212-maker/Thorn/issues/106) open for the independent operator trial |
+| 18. Interactive applications | [Relay desktop and browser dashboard](examples/relay) | [Installed preview and evidence](docs/decisions/phase-18.md) under [#120](https://github.com/skylarryan212-maker/Thorn/issues/120) |
 
 **Phase status:** [Phase 5](#phase-5-usable-for-real-software) is complete. [Phase 6](#phase-6-ai-learnability-at-scale) has its first long-session study ([report](bench/report/phase6-long-sessions.md)), whose public evidence was independently checked in [#91](https://github.com/skylarryan212-maker/Thorn/pull/91); more models and cheaper ways to learn Thorn remain ([#56](https://github.com/skylarryan212-maker/Thorn/issues/56)). Phase 4 stays open as continuous work: [#38](https://github.com/skylarryan212-maker/Thorn/issues/38) tracks performance. [#39](https://github.com/skylarryan212-maker/Thorn/issues/39) added a configurable Unix build cache budget. Keep the independent Phase 4 architecture and optimization reviews separate ([#24](https://github.com/skylarryan212-maker/Thorn/issues/24), [#34](https://github.com/skylarryan212-maker/Thorn/issues/34)).
 
@@ -414,7 +415,7 @@ See [projects](docs/projects.md), [decisions](docs/decisions/phase-5.md), and th
 
 ### Phase 7 and later: capability milestones
 
-See the [capability roadmap](docs/roadmap.md) for Phases 7–24 and the [62-idea placement index](docs/idea-catalogue.md) for issue ownership. The [next roadmap](docs/roadmap-13-24.md) tracks the Phase 13 trial under #85/#88. Phases 14, 15 and 16 merged in #89, #92 and #105. The [Phase 17 service candidate](examples/paddock) is under #106; an independent human operator must deploy and roll back before completion. See [service review](docs/decisions/phase-17.md) for #69. Phases 18–24 remain planned. Each phase unlocks something people can build, shows it in a flagship, and states how to verify it. The later order is revisable. Phase 6 and ongoing performance work remain separate; don't treat this plan as an assignment or an implementation receipt.
+See the [capability roadmap](docs/roadmap.md) for Phases 7–24 and the [62-idea placement index](docs/idea-catalogue.md) for issue ownership. The [next roadmap](docs/roadmap-13-24.md) tracks the Phase 13 trial under #85/#88. Phases 14, 15 and 16 merged in #89, #92 and #105. The [Phase 17 service candidate](examples/paddock) is under #106; an independent human operator must deploy and roll back before completion ([#114](https://github.com/skylarryan212-maker/Thorn/issues/114)). See [service review](docs/decisions/phase-17.md) for #69. The [Phase 18 dashboard](examples/relay) has an installed preview under #120. Phases 19–24 remain planned. Each phase unlocks something people can build, shows it in a flagship, and states how to verify it. The later order is revisable. Phase 6 and ongoing performance work remain separate; don't treat this plan as an assignment or an implementation receipt.
 
 | Phase | Capability |
 | --- | --- |
@@ -429,6 +430,7 @@ See the [capability roadmap](docs/roadmap.md) for Phases 7–24 and the [62-idea
 | 15. Release workspaces | [Sign, discover, resolve, inspect, update and restore releases](docs/projects.md#release-workspaces). |
 | 16. Reliable data applications | [Stream, index and recover an offline telemetry catalogue](docs/decisions/phase-16.md). |
 | 17. Deployable web service | [Operate a multi-user telemetry service](examples/paddock) with [bounded streaming and request-local storage](docs/tasks.md#request-streams). |
+| 18. Interactive applications | [Install Relay](examples/relay), edit and save settings, follow Paddock or use a recording offline. |
 
 - [x] Explicit task ownership, bounded queues, checked worker effects, cooperative cancellation and shutdown.
 - [x] Demonstrate multiple clients, overload, error handling, deadlines, drain and verified nginx TLS on loopback; [record throughput, tail latency and memory](docs/decisions/phase-7.md).
@@ -436,6 +438,7 @@ See the [capability roadmap](docs/roadmap.md) for Phases 7–24 and the [62-idea
 - [ ] Confirm the native CI matrix and bootstrap checks on the corrected Phase 17 revision before release.
 - [ ] Obtain a human deployment and rollback report from an independent operator for [Paddock](examples/paddock). Automated rehearsals do not count.
 - [x] Build and distribute the same [lap viewer](examples/lap_viewer) for desktop and browser, restore pinned sources offline and [independently check the result](docs/decisions/phase-8.md#independent-review).
+- [x] [Check installed dashboards](docs/decisions/phase-18.md#acceptance-evidence) on Windows/Tk and Chromium, including saved data migration and a local Paddock restart.
 - [x] Run a two-dimensional [heat grid](examples/heat_grid) on GPU and CPU; [verify ownership, output, transfers, fallback and crossover](docs/decisions/phase-10.md#independent-review).
 - [x] Use the [opt-in Linux bootstrap](bootstrap/README.md) to compile the compiler, reproduce the output and test stage 2. Keep the Rust compiler as the default.
 - [x] [Compile and run a sensor filter](examples/sensor) on emulated RV64IM, with checked faults, stack measurements, no heap and explicit capacity limits.

@@ -1,0 +1,105 @@
+# The hosts own I/O, not lap calculations, settings or schema upgrades.
+use std.json
+use version
+type Lap(no:int,ms:int)
+type State(target:int,window:int,laps:[Lap],sample:bool)
+type Event=Restore|Edit(target:str,window:str)|Load(csv:str)|Observe(body:str)|Offline
+
+example()=State(72000,5,[Lap(1,74510),Lap(2,73040),Lap(3,71890),Lap(4,72025),Lap(5,71720),Lap(6,72460),Lap(7,71690),Lap(8,71425)],true)
+
+# Use the same wire limits as Paddock. Require ordinary decimal text,
+# including in JSON: a rounded float or a quoted number is not a lap.
+number(s:str,lo:int,hi:int,field:str):int!str=
+ n=int(s)??0
+ if n<lo||n>hi||str(n)!=s:return Err("{field}: use whole numbers from {lo} to {hi}.")
+ n
+_lap(a,b):Lap!str=Lap(number(a,1,1000000000,"Lap")?,number(b,10000,1200000,"Time (ms)")?)
+
+read_laps(csv:str,empty:bool):[Lap]!str=
+ rows=csv.lines
+ if !rows||rows[0]!="lap,ms":return Err("Start with the header lap,ms.")
+ if rows.len>257||(!empty&&rows.len<2):return Err("Choose a recording with 1 to 256 laps.")
+ laps:[Lap]=[]
+ for i in range(1,rows.len):
+  pair=rows[i].split(",")
+  if pair.len!=2:return Err("Line {i+1}: expected lap,ms.")
+  lap=_lap(pair[0],pair[1])?
+  if laps&&lap.no<=laps[-1].no:return Err("Line {i+1}: lap numbers must increase.")
+  laps.push(lap)
+ laps
+_csv(laps:[Lap])="lap,ms\n"+laps.map{"{_.no},{_.ms}\n"}.join("")
+
+# Opaque durable snapshot: live observations never replace saved laps.
+save(s:State)=
+ span=version.level()==1?"":",\"window\":"+str(s.window)
+ "{\"version\":"+str(version.level())+",\"target\":"+str(s.target)+span+",\"sample\":"+str(s.sample)+",\"csv\":"+json.quote(_csv(s.laps))+"}"
+
+restore(raw:str):State!str=
+ f=json.fields(json.parse(raw)?)?
+ v=f["version"]?.raw
+ if v!="1"&&(v!="2"||version.level()==1):return Err("Unsupported save version.")
+ if f.len!=(v=="1"?4:5)||f["sample"]?.kind!="bool":return Err("Invalid saved fields.")
+ target=number(f["target"]?.raw,10000,1200000,"Target (ms)")?
+ window=v=="1"?5:number(f["window"]?.raw,1,20,"Average window")?
+ laps=read_laps(json.text(f["csv"]?)?,false)?
+ State(target,window,laps,f["sample"].raw=="true")
+
+# Paddock v2 publishes the highest lap, not a log. Only count laps
+# actually observed. Corrections replace; a reset starts a new trace.
+observe(laps:[Lap],body:str):[Lap]!str=
+ f=json.fields(json.parse(body)?)?
+ if !f:return []
+ if f.len!=2:return Err("Unexpected Paddock response.")
+ lap=_lap(f["lap"]?.raw,f["ms"]?.raw)?
+ if laps&&lap.no<laps[-1].no:return [lap]
+ if laps&&lap.no==laps[-1].no:laps[-1]=lap
+ else:laps.push(lap)
+ laps[-256:]
+
+_clock(n:int)="{n//60000}:{n//1000%60:02}.{n%1000:03}"
+_gap(n:int)=(n>0?"+":n<0?"-":"")+"{abs(n)//1000}.{abs(n)%1000:03}"
+_row(lap:Lap,target:int)=
+ delta=lap.ms-target
+ "[{lap.no},\""+_clock(lap.ms)+"\",\""+_gap(delta)+"\",{delta}]"
+
+_view(s:State,feed:str):str!str=
+ laps=feed?read_laps(feed,true)?:s.laps
+ source=feed?"Paddock":s.sample?"Sample":"Recording"
+ tail=laps[-s.window:]
+ last=laps?_clock(laps[-1].ms):"--"
+ best=laps?_clock(laps.min{_.ms}.ms):"--"
+ mean=laps?_clock(tail.sum{_.ms}//tail.len):"--"
+ rows=laps.rev.map{_row(_,s.target)}.join(",")
+ "{\"version\":"+str(version.level())+",\"state\":"+json.quote(save(s))+",\"feed\":"+json.quote(feed)+",\"source\":\"{source}\",\"target\":{s.target},\"window\":{s.window},\"latest\":\"{last}\",\"best\":\"{best}\",\"average\":\"{mean}\",\"count\":{tail.len},\"rows\":["+rows+"]}"
+
+_event(e:{str:json.Value}):Event!str=
+ match json.text(e["type"]?)?:
+  "restore":Restore
+  "edit":Edit(json.text(e["target"]?)?,json.text(e["window"]?)?)
+  "load":Load(json.text(e["csv"]?)?)
+  "observe":Observe(json.text(e["body"]?)?)
+  "offline":Offline
+  _:Err("Unknown dashboard action.")
+
+apply(s:State,feed:str,event:Event):str!str=
+ match event:
+  Restore:_view(s,"")?
+  Edit(target,window):
+   n=number(target,10000,1200000,"Target (ms)")?
+   span=number(window,1,20,"Average window")?
+   if version.level()==1&&span!=5:return Err("This preview uses a fixed five-lap average.")
+   _view(State(n,span,s.laps,s.sample),feed)?
+  Load(csv):_view(State(s.target,s.window,read_laps(csv,false)?,false),"")?
+  Observe(body):
+   laps=feed?read_laps(feed,true)?:[]
+   next=observe(laps,body)??return Err("Invalid Paddock response.")
+   _view(s,_csv(next))?
+  Offline:_view(s,"")?
+
+dispatch(message:str):str!str=
+ if message.len>32768:return Err("Dashboard message too large.")
+ f=json.fields(json.parse(message)?)?
+ event=_event(json.fields(f["event"]?)?)?
+ token=f["state"]?
+ s=token.kind=="null"?example():restore(json.text(token)?)?
+ apply(s,json.text(f["feed"]?)?,event)?

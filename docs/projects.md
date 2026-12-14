@@ -39,6 +39,7 @@ Run these from the checkout after installing the tool:
 | [paddock](../examples/paddock) | `thorn test`, `thorn build`, then follow the operator trial | Linux private request streams, mTLS proxy, independent team data, metrics, upgrades and rollback |
 | [pitwall](../examples/pitwall) | `thorn test`, `thorn run -- 0 2` | The actual port printed first, then two HTTP requests on loopback |
 | [pitwall_pool](../examples/pitwall_pool) | `thorn test`, `thorn run -- 0 3 4 32 2000` | Concurrent requests, lap summaries, overload and drain counters |
+| [relay](../examples/relay) | `thorn test`, then follow the desktop or web installation steps | Shared Thorn state, editable pace settings, live laps in Chromium and an offline Windows app |
 | [telemetry](../examples/telemetry) | `thorn build`, `thorn test`, link two native consumers | Generated C API with a library-owned native decoder |
 | [bridge](../examples/bridge) | `thorn deps`, `thorn test`, `thorn run -- Vega` | Vendored source library and app-owned C bridge |
 
@@ -276,6 +277,8 @@ const {status, stdout, stderr} = await run(module, "input text", ["argument"]);
 ```
 
 Reuse the compiled module. Each call creates a fresh instance with independent stdin, arguments and output. A nonzero program exit returns a nonzero status; load failures, resource-limit traps or unsupported imports throw. The bridge accepts a string or a UTF-8 `Uint8Array` and returns UTF-8 text; it is not a binary protocol. Byte inputs are copied at the call boundary and invalid UTF-8 is rejected. Execute expensive work in a worker rather than on the UI thread. The browser profile has no filesystem, OS/native bridge, clocks, tasks or HTTP. The web host decides which data to pass; it does not expose a DOM, network or process API to Thorn. The [lap viewer](../examples/lap_viewer) and [target limits](decisions/phase-8.md) demonstrate both paths.
+
+For typed events and asynchronous data, see [Relay’s browser adapters](../examples/relay/web/bindings.ts) and [the Thorn state transition](../examples/relay/src/board.th). The host owns the UI, storage and polling. It submits one action to a worker, checks the returned view and keeps the previous state on error. See the [installation guide](../examples/relay) and [tested limits](decisions/phase-18.md).
 
 ## Standard modules
 

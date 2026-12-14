@@ -1,0 +1,44 @@
+use board
+use std.json
+use version
+s=board.example()
+if board.restore(board.save(s))?!=s:panic("round trip")
+if version.level()==2:
+ edited=json.fields(json.parse(board.apply(s,"",board.Edit("71100","2"))?)?)?
+ if edited["average"].raw!="\"1:11.557\""||edited["count"].raw!="2":panic("editable window")
+csv="lap,ms\r\n3,72100\r\n5,71501\r\n8,72401\r\n"
+local=json.fields(json.parse(board.apply(s,"",board.Load(csv))?)?)?
+if local["average"].raw!="\"1:12.000\""||local["best"].raw!="\"1:11.501\"":panic("rounding or best")
+if local["latest"].raw!="\"1:12.401\""||local["source"].raw!="\"Recording\"":panic("latest")
+data=json.text(local["state"])?
+for text in ["","x","lap,ms\n","lap,ms\n3,10000\n3,20000","lap,ms\n2,10000\n1,20000","lap,ms\n1,10000\n\n"]:
+ match board.read_laps(text,false):
+  Ok(_):panic("bad recording")
+  Err(_):continue
+for row in ["0,10000","01,10000","1,9999","1,1200001","1000000001,10000","1,1e4","1, 71425","2,","3,1,1","1,壱"]:
+ match board.read_laps("lap,ms\n"+row,false):
+  Ok(_):panic("invalid lap")
+  Err(_):continue
+for pair in [("9999","5"),("1200001","5"),("71425","0"),("71425","21"),("1.5","2")]:
+ match board.apply(s,"",board.Edit(pair[0],pair[1])):
+  Ok(_):panic("invalid settings")
+  Err(_):continue
+for raw in ["{}","null","{\"version\":99}",data.replace("72100","00000"),data.replace("false","42")]:
+ match board.restore(raw):
+  Ok(_):panic("invalid save")
+  Err(_):continue
+prev=board.restore("{\"version\":1,\"target\":71123,\"sample\":false,\"csv\":\"lap,ms\\n42,71122\\n\"}")?
+if prev.target!=71123||prev.window!=5||prev.laps!=[board.Lap(42,71122)]:panic("migration")
+live=board.observe([],"{\"lap\":1,\"ms\":71425}")?
+live=board.observe(live,"{\"ms\":72123,\"lap\":1}")?
+if live!=[board.Lap(1,72123)]:panic("correction")
+live=board.observe(live,"{\"lap\":3,\"ms\":70555}")?
+if live.len!=2||board.observe(live,"{}")?.len:panic("empty feed")
+if board.observe(live,"{\"lap\":2,\"ms\":71009}")?!=[board.Lap(2,71009)]:panic("reset")
+for body in ["{\"lap\":1,\"ms\":1}","{\"lap\":1,\"ms\":71425,\"ms\":71422}","{\"lap\":1,\"ms\":\"71425\"}","[]","null"]:
+ match board.observe(live,body):
+  Ok(_):panic("invalid service reply")
+  Err(_):continue
+full=range(1,257).map{board.Lap(_,10000)}
+rolled=board.observe(full,"{\"lap\":1000000000,\"ms\":1200000}")?
+if rolled.len!=256||rolled[0].no!=2||rolled[-1].no!=1000000000:panic("bounded observations")
