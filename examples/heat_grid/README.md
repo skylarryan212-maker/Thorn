@@ -80,3 +80,71 @@ On Windows use `python` and append `.exe`. Omit `--gpu` on hosts without an
 accelerator; that run verifies the forced fallback and failure behavior, **not**
 GPU execution. To change the sweep, pass e.g.
 `--widths 96 128 160 192 --steps 32 --rounds 16`.
+# Phase 21 batched thermal trays
+
+One synthetic pipeline, several execution paths: smooth independent square
+thermal trays, then sum their output in a fixed order. This represents
+processing many tiles from independently bounded experiments, not
+decomposing a single connected grid across devices. Try it from this
+directory:
+
+```sh
+thorn test
+thorn build
+./target/heat_grid batch serial 32 16 32 4 7
+./target/heat_grid batch cpu     32 16 32 4 7
+./target/heat_grid batch auto    32 16 32 4 7
+./target/heat_grid batch compare 32 16 32 4 7
+```
+
+Use `target\heat_grid.exe` on Windows. Arguments after the mode are side,
+tray count, steps, worker count and repetitions, then an optional deadline
+in milliseconds (zero is off). `serial` ignores worker count and does not
+accept a nonzero deadline; `cpu` uses the typed pool even at one worker.
+`gpu` is strict; `compare` also verifies the serial and chosen worker
+results cell by cell. `auto` chooses an available GPU, not a performance
+threshold, and recomputes from original input on CPU after GPU failure.
+Set `THORN_NO_GPU=1` to exercise that path. Append `0 cells` to see every
+sample for small cases (max 4,096 values).
+
+The host owns rows of contiguous `[f32]` samples. The same checked Thorn
+tile function runs serially or in [typed workers](../../docs/tasks.md#typed-numeric-batches).
+A call copies numeric chunks without serializing; a worker never shares
+a Thorn list with its caller or runs GPU code. Pool startup and message
+copies matter for small jobs. The fixed-order sum starts at zero and
+accumulates after mapping, by tray and then by row-major cell, in binary64.
+Each stencil step rounds in binary32 without fast math or contraction.
+The tile size is 3–256, up to 512 trays and 8,388,608 samples total. The
+fixed edge cells are never evolved.
+
+The reusable OpenCL bridge keeps one owner-thread session for a known
+shape. Open and identify the device, reserve two device buffers and
+one private host readback buffer, then repeat:
+
+1. Pack into the caller's reusable upload list, then synchronously copy
+   to device slot zero. Validate the exact shape and the `[0,1]` range.
+2. Run the explicit tray kernel in-order, switching device slots every
+   step, then wait for the queue. Between dispatches and after the fence
+   it checks the requested deadline, which applies to dispatch, not
+   context creation or transfers. It cannot preempt an in-flight driver
+   call. CPU cancellation is also cooperative, at stencil-step boundaries.
+3. Read the completed slot back synchronously. The bridge must validate
+   the result before Thorn copies it into a new list. A later read or
+   close cannot change that result. Close releases both device allocations
+   and the session even when one release reports a failure.
+
+No data are shared across Thorn workers or held by the GPU without an
+explicit upload. A bad stage/shape is rejected without advancing the stage.
+A driver failure invalidates the session; there is no partial output.
+The final process status also reports failed cleanup. The kernel is a
+registered implementation in the trusted example bridge, not a general
+runtime GPU-program executor. The original single-grid commands still work.
+
+`tools/batch_compare.py` builds portable library-only CPU peers and uses
+an independent binary32 oracle. For the physical device pass use
+`--gpu`; without it the script only verifies CPU and forced fallback.
+`--receipt FILE` requests a bounded timing sweep on a quiet machine.
+The Windows NVIDIA path measures host processes (including runtime and
+driver), device payload and warm/cold stages separately. See the [design
+and evidence](../../docs/decisions/phase-21.md) for measurement limits.
+

@@ -2,7 +2,7 @@
 //! worker-local data. Check the resolved call graph, not names or annotations.
 use crate::diag::{Diag, Result};
 use crate::tir::*;
-use crate::types::{TyKind, TypeTable};
+use crate::types::{Num, Ty, TyKind, TypeTable};
 use std::collections::HashSet;
 
 pub fn check(types: &TypeTable, fns: &[TFn], bindings: &[crate::native::Binding]) -> Result<()> {
@@ -15,7 +15,10 @@ pub fn check(types: &TypeTable, fns: &[TFn], bindings: &[crate::native::Binding]
                 kind:
                     TExprKind::Builtin(
                         Builtin::Task(
-                            op @ (TaskOp::Map(id) | TaskOp::Serve(id) | TaskOp::Stream(id)),
+                            op @ (TaskOp::Map(id)
+                            | TaskOp::MapF32(id)
+                            | TaskOp::Serve(id)
+                            | TaskOp::Stream(id)),
                         ),
                         args,
                     ),
@@ -26,13 +29,33 @@ pub fn check(types: &TypeTable, fns: &[TFn], bindings: &[crate::native::Binding]
             };
             let job = &args[4];
             if types.is_managed(job.ty) || !matches!(types.kind(job.ty), TyKind::Closure(_)) {
-                error.get_or_insert_with(|| Diag::new(job.span, "a task needs an exact function with no managed captures")
-                    .help("pass a named function or a lambda capturing only scalar data; send strings as messages"));
+                let help = if matches!(op, TaskOp::MapF32(_)) {
+                    "pass a named function or a lambda capturing only scalar data; pass numeric buffers as messages"
+                } else {
+                    "pass a named function or a lambda capturing only scalar data; send strings as messages"
+                };
+                error.get_or_insert_with(|| {
+                    Diag::new(
+                        job.span,
+                        "a task needs an exact function with no managed captures",
+                    )
+                    .help(help)
+                });
             }
-            if !matches!(
-                types.kind(fns[*id as usize].ret),
-                TyKind::Str | TyKind::Result(crate::types::Ty::STR, crate::types::Ty::STR)
-            ) {
+            let ret = fns[*id as usize].ret;
+            let success = match types.kind(ret) {
+                TyKind::Result(value, Ty::STR) => *value,
+                _ => ret,
+            };
+            if matches!(op, TaskOp::MapF32(_)) {
+                if !matches!(types.kind(success), TyKind::List(element)
+                    if matches!(types.kind(*element), TyKind::Num(Num::F32)))
+                {
+                    error.get_or_insert_with(|| {
+                        Diag::new(job.span, "a numeric worker must return [f32] or [f32]!str")
+                    });
+                }
+            } else if success != Ty::STR {
                 error.get_or_insert_with(|| {
                     Diag::new(job.span, "a worker must return str or str!str")
                 });
@@ -80,9 +103,12 @@ pub fn check(types: &TypeTable, fns: &[TFn], bindings: &[crate::native::Binding]
                                 B::Task(TaskOp::Line | TaskOp::Stats) if !stream => {
                                     "access a request stream"
                                 }
-                                B::Task(TaskOp::Map(_) | TaskOp::Serve(_) | TaskOp::Stream(_)) => {
-                                    "start another worker scope"
-                                }
+                                B::Task(
+                                    TaskOp::Map(_)
+                                    | TaskOp::MapF32(_)
+                                    | TaskOp::Serve(_)
+                                    | TaskOp::Stream(_),
+                                ) => "start another worker scope",
                                 B::Print | B::ReadFile | B::WriteFile | B::Stdin | B::Args => {
                                     "use process I/O or arguments"
                                 }

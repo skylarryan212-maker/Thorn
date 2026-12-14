@@ -1,5 +1,5 @@
-//! The generated adapter creates a local owned Thorn string from each
-//! message. Only a copy of the result bytes comes back to the owner.
+//! The generated adapter creates a worker-owned string or numeric buffer
+//! from each message. Only result bytes, not a Thorn heap object, come back.
 use super::*;
 
 impl<'a> Gen<'a> {
@@ -12,8 +12,9 @@ impl<'a> Gen<'a> {
         ty: Ty,
     ) -> Val {
         self.tasks = true;
+        let numeric = matches!(op, TaskOp::MapF32(_));
         let id = match op {
-            TaskOp::Map(id) | TaskOp::Serve(id) | TaskOp::Stream(id) => id,
+            TaskOp::Map(id) | TaskOp::MapF32(id) | TaskOp::Serve(id) | TaskOp::Stream(id) => id,
             TaskOp::Line | TaskOp::Stats => {
                 let result = fx.tmp(self.cty(ty), ty, true);
                 let call = if op == TaskOp::Line {
@@ -44,7 +45,7 @@ impl<'a> Gen<'a> {
                 return self.new_owned(fx, ty, &call);
             }
         };
-        let job = self.task_adapter(id, args[4].ty);
+        let job = self.task_adapter(id, args[4].ty, numeric);
         let result = fx.tmp(self.cty(ty), ty, true);
         let env = self.cty(args[4].ty);
         let context = &a[4];
@@ -63,6 +64,43 @@ impl<'a> Gen<'a> {
                 "Str text = th_copy_result(&reply);
                 {result}.ok = reply.ok;
                 if (reply.ok) {result}.u.v = text; else {result}.u.e = text;"
+            ));
+        } else if numeric {
+            let outer = self.key(args[0].ty);
+            let TyKind::List(inner_ty) = self.kind(args[0].ty) else {
+                unreachable!()
+            };
+            let inner = self.key(inner_ty);
+            fx.line(&format!(
+                "int64_t n = len_{outer}({first});
+                ThornView *inbox = n ? rt_calloc((size_t)n, sizeof *inbox) : NULL;
+                ThornResult *outbox = n ? rt_calloc((size_t)n, sizeof *outbox) : NULL;
+                for (int64_t j = 0; j < n; ++j) {{
+                    {inner} item = ({first})->data[j];
+                    inbox[j] = (ThornView){{item ? (const char *)item->data : NULL,
+                        (size_t)len_{inner}(item) * sizeof(float)}};
+                }}
+                ThornResult reply = th_task_map(inbox, n, {params}, outbox);
+                {result}.ok = reply.ok;
+                if (!reply.ok) {{
+                    {result}.u.e = th_copy_result(&reply);
+                }} else {{
+                    {result}.u.v = n ? alloc_{outer}(n) : NULL;
+                    for (int64_t j = 0; j < n; ++j) {{
+                        ThornResult value = outbox[j];
+                        int64_t count = (int64_t)(value.len / sizeof(float));
+                        {inner} item = count ? alloc_{inner}(count) : NULL;
+                        if (count) {{
+                            memcpy(item->data, value.data, value.len);
+                            item->len = count;
+                        }}
+                        if (value.release) value.release(value.data);
+                        {result}.u.v->data[j] = item;
+                        {result}.u.v->len++;
+                    }}
+                }}
+                rt_free(outbox);
+                rt_free(inbox);"
             ));
         } else {
             let key = self.key(args[0].ty);
@@ -96,7 +134,7 @@ impl<'a> Gen<'a> {
         }
     }
 
-    fn task_adapter(&mut self, id: FnId, env: Ty) -> String {
+    fn task_adapter(&mut self, id: FnId, env: Ty, numeric: bool) -> String {
         let tag = format!("worker_{}_{}", id, self.fnvals.len());
         let f = &self.fns[id as usize];
         let ctx = if f.env.is_some() {
@@ -106,6 +144,59 @@ impl<'a> Gen<'a> {
             "(void)context;".into()
         };
         let call = self.call_code(id, &Val::b("local"), &["message".into()]);
+        if numeric {
+            let key = self.key(f.locals[f.params[0] as usize].1);
+            let ret = self.cty(f.ret);
+            let release = if self.consumed[id as usize][0] {
+                String::new()
+            } else {
+                format!("release_{key}(message);")
+            };
+            let get = if matches!(self.kind(f.ret), TyKind::Result(..)) {
+                format!(
+                    "ThornResult copy;
+                    if (result.ok) {{
+                        {key} values = result.u.v;
+                        copy = th_task_copy(true, (ThornView){{values ? (const char *)values->data : NULL,
+                            (size_t)len_{key}(values) * sizeof(float)}});
+                        release_{key}(values);
+                    }} else {{
+                        Str error = result.u.e;
+                        copy = th_task_copy(false, (ThornView){{str_ptr(error), (size_t)str_bytes(error)}});
+                        release_str(error);
+                    }}"
+                )
+            } else {
+                format!(
+                    "ThornResult copy = th_task_copy(true, (ThornView){{result ? (const char *)result->data : NULL,
+                        (size_t)len_{key}(result) * sizeof(float)}});
+                    release_{key}(result);"
+                )
+            };
+            // Only the generated owner supplies this view. Each row's
+            // allocation bounds already fit the list heap representation.
+            writeln!(
+                self.fnvals,
+                "static ThornResult {tag}(const void *context, ThornView input) {{
+                {ctx}
+                int64_t count = (int64_t)(input.len / sizeof(float));
+                {key} message = count ? alloc_{key}(count) : NULL;
+                if (count) {{
+                    memcpy(message->data, input.data, input.len);
+                    message->len = count;
+                }}
+                {ret} result = {call};
+                {release}
+                {get}
+#ifdef THORN_DEBUG_ALLOC
+                if (rt_live != rt_forever) rt_debug_fail(\"numeric worker allocation leaked\");
+#endif
+                return copy;
+            }}"
+            )
+            .unwrap();
+            return tag;
+        }
         let release = if self.consumed[id as usize][0] {
             ""
         } else {

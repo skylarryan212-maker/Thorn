@@ -1,0 +1,180 @@
+use grid
+use native
+use std.tasks
+
+_shape(side:int,count:int):bool=side>=3&&side<=256&&count>=1&&count<=512&&side*side*count<=8388608
+
+seed(side:int,count:int,epoch:int):[[f32]]!str=
+ if !_shape(side,count)||epoch<0||epoch>256:return Err("invalid seed shape or epoch")
+ out:[[f32]]=[]
+ for tray in range(count):
+  tile:[f32]=[0.0]*(side*side)
+  for i in range(tile.len):
+   sample=(i*18731+(i//side)*103+i//17+73+tray*307+epoch*157)%1024
+   tile[i]=f32(float(sample)/1024.0)
+  out.push(tile)
+ out
+
+_tile(input:[f32],side:int,steps:int):[f32]!str=
+ if input.len!=side*side:return Err("wrong tray length")
+ a:[f32]=[0.0]*input.len
+ b:[f32]=[0.0]*input.len
+ for i in range(input.len):
+  x=input[i]
+  if !(x>=0.0&&x<=1.0):return Err("tray samples must lie in [0,1]")
+  a[i]=x
+  b[i]=x
+ for i in range(steps):
+  if tasks.cancelled():return Err("tray work cancelled")
+  if i%2==0:grid.tick(&a,&b,side)
+  else:grid.tick(&b,&a,side)
+ steps%2==1?b:a
+
+# Both paths use the same typed Thorn kernel. Output rows and the
+# following binary64 reduction always retain input order.
+cpu(input:[[f32]],side:int,steps:int,workers:int,timeout:int):[[f32]]!str=
+ if !_shape(side,input.len)||steps<1||steps>256:return Err("invalid tray shape or steps")
+ if workers<0||workers>64||timeout<0||timeout>86400000:return Err("invalid worker count or deadline")
+ if workers>0:return tasks.map_f32(input,workers,workers,timeout,{_tile(_,side,steps)})
+ if timeout!=0:return Err("serial reference does not accept a deadline")
+ out:[[f32]]=[]
+ for tile in input:out.push(_tile(tile,side,steps)?)
+ out
+
+# Pack explicitly into the caller's persistent, contiguous upload buffer.
+pack(input:[[f32]],side:int,&out:[f32]):()!str=
+ if !_shape(side,input.len)||out.len!=side*side*input.len:return Err("invalid upload shape")
+ for tile in input:
+  if tile.len!=side*side:return Err("wrong tray length")
+ cell=0
+ for tile in input:
+  for value in tile:
+   out[cell]=value
+   cell+=1
+
+sum(rows:[[f32]]):float=
+ s=0.0
+ for tile in rows:
+  for value in tile:s+=float(value)
+ s
+
+flat_sum(row:[f32]):float=
+ s=0.0
+ for value in row:s+=float(value)
+ s
+
+difference(rows:[[f32]],flat:[f32],side:int):float!str=
+ if !_shape(side,rows.len)||flat.len!=side*side*rows.len:return Err("result shape mismatch")
+ cell=0
+ largest=0.0
+ for tile in rows:
+  if tile.len!=side*side:return Err("wrong output tray length")
+  for value in tile:
+   diff=abs(float(value)-float(flat[cell]))
+   if !(diff<=0.000001):return Err("batch numeric mismatch")
+   largest=max(largest,diff)
+   cell+=1
+ largest
+
+_elapsed(start:int):int!str=
+ stop=native.now()
+ if start<0||stop<start:return Err("invalid monotonic clock")
+ stop-start
+
+_open(side:int,count:int):str!str=
+ description=native.batch_open()?
+ native.batch_reserve(side,count)?
+ description
+
+_gpu(input:[[f32]],side:int,steps:int,timeout:int,&upload:[f32]):[f32]!str=
+ pack(input,side,&upload)?
+ native.batch_upload(upload)?
+ native.batch_run(steps,timeout)?
+ native.batch_read()
+
+_run(options:[str]):()!str=
+ mode=options[0]??"compare"
+ side=int(options[1]??"32")?
+ count=int(options[2]??"32")?
+ steps=int(options[3]??"32")?
+ workers=int(options[4]??"4")?
+ rounds=int(options[5]??"7")?
+ timeout=int(options[6]??"0")?
+ dump=options[7]??""
+ if mode!="compare"&&mode!="serial"&&mode!="cpu"&&mode!="gpu"&&mode!="auto":return Err("choose compare, serial, cpu, gpu or auto")
+ if !_shape(side,count)||steps<1||steps>256||rounds<1||rounds>51:return Err("invalid tray shape, steps or rounds")
+ if workers<1||workers>64||timeout<0||timeout>86400000:return Err("invalid worker count or deadline")
+ if mode=="serial"&&timeout!=0:return Err("serial reference does not accept a deadline")
+ if options.len>8||(dump!=""&&(dump!="cells"||side*side*count>4096)):return Err("cells is limited to 4096 values")
+ use_gpu=false
+ device_bytes=0
+ upload:[f32]=[]
+ if mode=="compare"||mode=="gpu"||mode=="auto":
+  start=native.now()
+  match _open(side,count):
+   Ok(device):
+    upload=[0.0]*(side*side*count)
+    print("device",device)
+    print("setup_ns",_elapsed(start)?)
+    device_bytes=native.batch_bytes()
+    use_gpu=true
+   Err(e):
+    if mode!="auto":return Err(e)
+    if !native.close():return Err("GPU batch cleanup failed")
+    print("fallback",e)
+ for round in range(rounds):
+  input=seed(side,count,round)?
+  a:[[f32]]=[]
+  b:[f32]=[]
+  serial_ns=0
+  worker_ns=0
+  gpu_ns=0
+  cpu_sum=0.0
+  device_sum=0.0
+  diff=0.0
+  # In compare, validate against both the serial reference and the chosen
+  # workers. Change the order used for the two timed execution arms.
+  for turn in range(2):
+   if (turn+round)%2==0:
+    if mode=="compare"||!use_gpu:
+     start=native.now()
+     a=cpu(input,side,steps,mode=="serial"?0:workers,timeout)?
+     cpu_sum=sum(a)
+     elapsed=_elapsed(start)?
+     if mode=="serial":serial_ns=elapsed
+     else:worker_ns=elapsed
+   elif use_gpu:
+    start=native.now()
+    match _gpu(input,side,steps,timeout,&upload):
+     Ok(value):
+      b=value
+      device_sum=flat_sum(b)
+      gpu_ns=_elapsed(start)?
+     Err(e):
+      if mode!="auto":return Err(e)
+      if !native.close():return Err("GPU batch cleanup failed")
+      use_gpu=false
+      print("fallback",e)
+  if !use_gpu&&!a:
+   start=native.now()
+   a=cpu(input,side,steps,workers,timeout)?
+   cpu_sum=sum(a)
+   worker_ns=_elapsed(start)?
+  if mode=="compare":
+   reference=cpu(input,side,steps,0,0)?
+   if a!=reference:return Err("worker result differs from serial reference")
+   diff=difference(reference,b,side)?
+  print("batch",round,serial_ns,worker_ns,gpu_ns,diff,use_gpu?device_sum:cpu_sum)
+  if dump=="cells":
+   if use_gpu:
+    for x in b:print("cell",float(x))
+   else:
+    for tile in a:
+     for x in tile:print("cell",float(x))
+ print("batch_device_bytes",device_bytes)
+ print("host_peak_kib",native.host_peak_kib())
+
+cli(options:[str]):()!str=
+ report=_run(options)
+ if !native.close():return Err("GPU batch cleanup failed")
+ report

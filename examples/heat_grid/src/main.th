@@ -1,5 +1,6 @@
 use grid
 use native
+use trays
 _elapsed(start:int):int=
  stop=native.now()
  if start<0||stop<start:
@@ -8,6 +9,9 @@ _elapsed(start:int):int=
  stop-start
 
 mode=args[0]??"auto"
+if mode=="batch":
+ trays.cli(args[1:])?
+ exit(0)
 side=int(args[1]??"256")?
 steps=int(args[2]??"32")?
 rounds=int(args[3]??"5")?

@@ -888,6 +888,15 @@ fn heat_grid_handles_unavailable_devices_without_a_gpu() {
             && String::from_utf8_lossy(&strict.stderr).contains("GPU disabled"),
         "{strict:?}"
     );
+    let batch = run(&["run", "--", "batch", "auto", "3", "3", "3", "2", "2"]);
+    let out = String::from_utf8_lossy(&batch.stdout);
+    assert!(
+        batch.status.success()
+            && out.starts_with("fallback GPU disabled")
+            && out.lines().filter(|l| l.starts_with("batch ")).count() == 2
+            && out.contains("batch_device_bytes 0"),
+        "{batch:?}"
+    );
 }
 
 #[test]
@@ -899,6 +908,7 @@ fn heat_grid_selects_device_platform_and_discards_failed_dispatches() {
         "thorn.toml",
         "src/grid.th",
         "src/main.th",
+        "src/trays.th",
         "native/bridge.abi",
         "native/bridge.c",
     ] {
@@ -910,24 +920,25 @@ fn heat_grid_selects_device_platform_and_discards_failed_dispatches() {
         &format!("{header}\n{}", include_str!("fixtures/heat_grid_opencl.h")),
     );
     d.ok(&["build"]);
-    let run = |mode, failure| {
+    let run = |args: &[&str], failure| {
         Command::new(
             d.0.join("target")
                 .join(format!("heat_grid{}", std::env::consts::EXE_SUFFIX)),
         )
-        .args([mode, "3", "3", "1"])
+        .args(args)
         .env_remove("THORN_NO_GPU")
         .env("THORN_TEST_CL", failure)
         .output()
         .unwrap()
     };
-    let ok = run("compare", "");
+    let legacy = |mode, failure| run(&[mode, "3", "3", "1"], failure);
+    let ok = legacy("compare", "");
     let out = String::from_utf8_lossy(&ok.stdout);
     assert!(
         ok.status.success() && out.contains("gpu OpenCL mock") && out.contains("device_bytes 72"),
         "{ok:?}"
     );
-    let mismatch = run("compare", "mismatch");
+    let mismatch = legacy("compare", "mismatch");
     assert!(
         !mismatch.status.success()
             && String::from_utf8_lossy(&mismatch.stderr).contains("numeric mismatch"),
@@ -943,13 +954,13 @@ fn heat_grid_selects_device_platform_and_discards_failed_dispatches() {
             .unwrap()
             .to_string()
     };
-    let cpu = run("cpu", "");
+    let cpu = legacy("cpu", "");
     assert!(cpu.status.success());
     for (stage, reason) in [
         ("dispatch", "GPU dispatch"),
         ("release", "GPU buffer release"),
     ] {
-        let fallback = run("auto", stage);
+        let fallback = legacy("auto", stage);
         assert!(
             fallback.status.success()
                 && String::from_utf8_lossy(&fallback.stdout)
@@ -958,7 +969,7 @@ fn heat_grid_selects_device_platform_and_discards_failed_dispatches() {
         );
         assert_eq!(sample(&fallback), sample(&cpu));
         for mode in ["gpu", "compare"] {
-            let strict = run(mode, stage);
+            let strict = legacy(mode, stage);
             assert!(
                 !strict.status.success()
                     && String::from_utf8_lossy(&strict.stderr).contains(reason),
@@ -966,4 +977,101 @@ fn heat_grid_selects_device_platform_and_discards_failed_dispatches() {
             );
         }
     }
+
+    let batch = |mode, failure, timeout| {
+        run(
+            &["batch", mode, "3", "3", "3", "2", "4", timeout, "cells"],
+            failure,
+        )
+    };
+    let cells = |out: &Output| {
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|line| line.strip_prefix("cell "))
+            .map(|cell| cell.parse::<f32>().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let cpu = batch("serial", "", "0");
+    assert!(cpu.status.success(), "{cpu:?}");
+    let oracle = cells(&cpu);
+    assert_eq!(oracle.len(), 108);
+    assert_ne!(oracle[..27], oracle[27..54]); // changing input on reused device storage
+    let ok = batch("compare", "", "0");
+    assert!(ok.status.success(), "{ok:?}");
+    assert_eq!(cells(&ok), oracle);
+    assert!(String::from_utf8_lossy(&ok.stdout).contains("batch_device_bytes 216"));
+    for (failure, reason, timeout) in [
+        ("reserve", "batch GPU allocation", "0"),
+        ("upload", "batch GPU upload", "0"),
+        ("dispatch", "batch GPU dispatch", "0"),
+        ("sync", "batch GPU synchronize", "0"),
+        ("readback", "batch GPU readback", "0"),
+        ("mismatch", "batch GPU returned invalid samples", "0"),
+    ] {
+        let strict = batch("gpu", failure, timeout);
+        assert!(
+            !strict.status.success() && String::from_utf8_lossy(&strict.stderr).contains(reason),
+            "{strict:?}"
+        );
+        assert!(cells(&strict).is_empty());
+        let fallback = batch("auto", failure, timeout);
+        assert!(
+            fallback.status.success() && String::from_utf8_lossy(&fallback.stdout).contains(reason),
+            "{fallback:?}"
+        );
+        assert_eq!(cells(&fallback), oracle);
+    }
+    let closed = batch("gpu", "release", "0");
+    assert!(
+        !closed.status.success()
+            && String::from_utf8_lossy(&closed.stderr).contains("GPU batch cleanup failed"),
+        "{closed:?}"
+    );
+    let timeout = batch("gpu", "timeout", "1");
+    assert!(
+        !timeout.status.success()
+            && String::from_utf8_lossy(&timeout.stderr).contains("GPU deadline expired")
+            && cells(&timeout).is_empty(),
+        "{timeout:?}"
+    );
+
+    d.write(
+        "src/main.th",
+        r#"use native
+refuse(x:str!str)=
+ match x:
+  Ok(_):panic("bad batch operation accepted")
+  Err(_):()
+if native.batch_bytes()!=0:panic("hidden reservation")
+refuse(native.batch_run(1,0))
+native.batch_open()?
+refuse(native.batch_open())
+refuse(native.batch_reserve(3,0))
+native.batch_reserve(3,1)?
+refuse(native.batch_reserve(3,1))
+refuse(native.batch_upload([]))
+valid:[f32]=[0.0]*9
+valid[4]=1.0
+invalid=valid
+invalid[4]=1.25
+refuse(native.batch_upload(invalid))
+native.batch_upload(valid)?
+refuse(native.batch_run(0,0))
+native.batch_run(1,0)?
+old=native.batch_read()?
+if (native.batch_read()??[1.0])!=[1.0]:panic("duplicate read")
+native.batch_upload(valid)?
+native.batch_run(2,0)?
+next=native.batch_read()?
+if old[4]!=0.5||next[4]!=0.25||valid[4]!=1.0:panic("readback ownership")
+if !native.close()||native.batch_bytes()!=0:panic("release")
+refuse(native.batch_upload(valid))
+native.batch_open()?
+native.batch_reserve(3,1)?
+if !native.close():panic("reuse after close")
+"#,
+    );
+    d.ok(&["build"]);
+    let lifecycle = run(&[], "");
+    assert!(lifecycle.status.success(), "{lifecycle:?}");
 }

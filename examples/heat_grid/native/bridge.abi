@@ -4,3 +4,10 @@ close():bool
 now():int
 host_peak_kib():int
 device_bytes():int
+# Reusable batch session: reserve once, then repeat upload / run / read.
+batch_open():str!str
+batch_reserve(int,int):str!str
+batch_upload([f32]):str!str
+batch_run(int,int):str!str
+batch_read():[f32]!str
+batch_bytes():int
