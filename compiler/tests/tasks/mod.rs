@@ -111,6 +111,100 @@ fn task_effects_are_checked_transitively() {
 }
 
 #[test]
+fn numeric_tasks_copy_buffers_preserve_order_and_join_on_failure() {
+    let d = Scratch::project();
+    d.write(
+        "src/main.th",
+        r#"use std.tasks as t
+mutate(x:[f32]):[f32]!str=
+ if !x:return x
+ if x[0]<0.0:return Err("bad sample")
+ if t.cancelled():return Err("stopped")
+ x[0]+=1.0
+ x.push(0.125)
+ x
+identity(x:[f32]):[f32]=x
+cancel(x:[f32]):[f32]=
+ if !x:t.cancel()
+ t.wait(2000)
+ x
+wait(x:[f32]):[f32]=
+ t.wait(2000)
+ x
+a:[f32]=[3.5,0.0,0.0000152587890625]
+b:[f32]=[1.0,2.0]
+empty:[f32]=[]
+inputs=[a,b,empty,b,a]*29
+for workers in [1,2,4]:
+ for i in range(4):
+  res=t.map_f32(inputs,workers,1,0,mutate)?
+  if res.len!=inputs.len||res[0]!=[4.5,0.0,0.0000152587890625,0.125]||res[2].len!=0:panic("bad numeric result")
+  for j in range(res.len):
+   if res[j]!=(mutate(inputs[j])?):panic("order or content")
+ if t.map_f32(inputs,workers,4,0,identity)? != inputs:panic("copy")
+if t.map_f32([],2,1,0,identity)?.len!=0:panic("empty batch")
+if a[0]!=3.5||a.len!=3||b.len!=2:panic("borrow escaped")
+offset:f32=0.25
+if (t.map_f32([a],2,1,0,{_.map{_+offset}})?)[0][0]!=3.75:panic("scalar capture")
+negative:[f32]=[-1.0]
+match t.map_f32([a,negative]+inputs,4,2,0,mutate):
+ Err(e):print(e)
+ Ok(_):panic("published failed batch")
+match t.map_f32([empty]+inputs,2,1,0,cancel):
+ Err(e):print(e)
+ Ok(_):panic("cancel ignored")
+match t.map_f32(inputs,2,1,20,wait):
+ Err(e):print(e)
+ Ok(_):panic("deadline ignored")
+if t.map_f32([b],2,1,0,identity)? !=[b]:panic("pool did not recover")
+"#,
+    );
+    assert_eq!(
+        d.ok(&["run"]),
+        "bad sample\ntask scope cancelled\ntask scope deadline expired\n"
+    );
+}
+
+#[test]
+fn numeric_task_effects_and_types_are_checked() {
+    let d = Scratch::project();
+    for (program, expected) in [
+        ("job(x:[f32])=x.len", "numeric worker"),
+        ("job(x:[float])=x", "argument"),
+        ("job(x:[f32])=\n print(x)\n x", "process I/O"),
+        (
+            "inner(x:[f32])=x\njob(x:[f32])=(t.map_f32([x],1,1,0,inner)?)[0]",
+            "another worker scope",
+        ),
+        (
+            "buf:[f32]=[1.0]\njob(x:[f32])=x+buf",
+            "read a top-level value",
+        ),
+    ] {
+        d.write(
+            "src/main.th",
+            &format!(
+                "use std.tasks as t\n{program}\nx:[f32]=[1.0]\nprint(t.map_f32([x],2,1,0,job)?)\n"
+            ),
+        );
+        let out = d.invoke(&["check"]);
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains(expected),
+            "{program}: {out:?}"
+        );
+    }
+    d.write(
+        "src/main.th",
+        "use std.tasks as t\nx:[f32]=[1.0]\nm=[x]\nprint(t.map_f32(m,2,1,0,{_+m[0]})?)\n",
+    );
+    let out = d.invoke(&["check"]);
+    assert!(
+        !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("managed captures"),
+        "{out:?}"
+    );
+}
+
+#[test]
 fn task_traps_keep_checked_semantics() {
     let d = Scratch::project();
     d.write(

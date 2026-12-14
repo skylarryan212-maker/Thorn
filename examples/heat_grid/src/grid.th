@@ -2,13 +2,15 @@ use native
 
 # Row-major, fixed edge values, unit grid spacing, dt*diffusivity=1/8.
 # Keep pair sums and the last two multiplies distinct. No reassociation.
-no_alloc _tick(&a:[f32],&b:[f32],side:int)=
+no_alloc tick(&a:[f32],&b:[f32],side:int):bool=
+ if side<3||side>2048||a.len!=side*side||b.len!=a.len:return false
  for y in range(1,side-1):
   for x in range(1,side-1):
    i=y*side+x
    across=a[i-1]+a[i+1]
    down=a[i-side]+a[i+side]
    b[i]=a[i]*0.5+(across+down)*0.125
+ true
 
 seed(side:int):[f32]=
  if side<3||side>2048:panic("bad grid size")
@@ -30,8 +32,8 @@ cpu(input:[f32],side:int,steps:int):[f32]!str=
   a[i]=input[i]
   b[i]=input[i]
  for i in range(steps):
-  if i%2==0:_tick(&a,&b,side)
-  else:_tick(&b,&a,side)
+  if i%2==0:tick(&a,&b,side)
+  else:tick(&b,&a,side)
  steps%2==1?b:a
 
 gpu(input:[f32],side:int,steps:int):[f32]!str=

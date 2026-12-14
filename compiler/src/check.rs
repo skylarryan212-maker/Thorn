@@ -3847,6 +3847,7 @@ impl<'p> Checker<'p> {
             && matches!(
                 name,
                 "std.tasks._map"
+                    | "std.tasks._map_f32"
                     | "std.http._serve"
                     | "std.http._stream"
                     | "std.http._line"

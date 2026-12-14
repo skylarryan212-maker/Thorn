@@ -1,5 +1,6 @@
 use grid
 use native
+use trays
 _elapsed(start:int):int=
  stop=native.now()
  if start<0||stop<start:
@@ -8,6 +9,9 @@ _elapsed(start:int):int=
  stop-start
 
 mode=args[0]??"auto"
+if mode=="batch":
+ trays.cli(args[1:])?
+ exit(0)
 side=int(args[1]??"256")?
 steps=int(args[2]??"32")?
 rounds=int(args[3]??"5")?
@@ -24,6 +28,7 @@ if mode!="cpu":
    print("setup_ns",setup_ns)
    use_gpu=true
   Err(e):
+   if !native.close():panic(e+"; GPU cleanup failed")
    if mode!="auto":panic(e)
    print("fallback",e)
 for round in range(rounds):
@@ -45,7 +50,7 @@ for round in range(rounds):
      gpu=result
      gpu_ns=_elapsed(a)
     Err(e):
-     native.close()
+     if !native.close():panic(e+"; GPU cleanup failed")
      if mode!="auto":panic(e)
      print("fallback",e)
      use_gpu=false

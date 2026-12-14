@@ -443,22 +443,44 @@ impl<'p> Checker<'p> {
                 };
                 done!(B::Task(op), self.t.result(Ty::STR, Ty::STR))
             }
-            "std.tasks._map" | "std.http._serve" | "std.http._stream" => {
+            "std.tasks._map" | "std.tasks._map_f32" | "std.http._serve" | "std.http._stream" => {
                 self.arity(name, &a, 5, 5, span)?;
                 let map = name == "std.tasks._map";
-                let output = if map { self.t.list(Ty::STR) } else { Ty::STR };
-                want!(0, if map { output } else { Ty::INT });
-                for i in 1..4 {
-                    want!(i, Ty::INT);
-                }
-                let (f, ret) = lam!(4, &[Ty::STR]);
-                let expected = if matches!(self.t.kind(self.t.shallow(ret)), TyKind::Result(..)) {
-                    self.t.result(Ty::STR, Ty::STR)
+                let numeric = name == "std.tasks._map_f32";
+                let value = if numeric {
+                    let element = self.t.mk(TyKind::Num(Num::F32));
+                    self.t.list(element)
                 } else {
                     Ty::STR
                 };
-                self.unify_at(expected, ret, a[4].span, "a worker returns str or str!str")?;
-                let op = if map {
+                let output = if map || numeric {
+                    self.t.list(value)
+                } else {
+                    Ty::STR
+                };
+                want!(0, if map || numeric { output } else { Ty::INT });
+                for i in 1..4 {
+                    want!(i, Ty::INT);
+                }
+                let (f, ret) = lam!(4, &[value]);
+                let expected = if matches!(self.t.kind(self.t.shallow(ret)), TyKind::Result(..)) {
+                    self.t.result(value, Ty::STR)
+                } else {
+                    value
+                };
+                self.unify_at(
+                    expected,
+                    ret,
+                    a[4].span,
+                    if numeric {
+                        "a numeric worker returns [f32] or [f32]!str"
+                    } else {
+                        "a worker returns str or str!str"
+                    },
+                )?;
+                let op = if numeric {
+                    TaskOp::MapF32(f)
+                } else if map {
                     TaskOp::Map(f)
                 } else if name == "std.http._stream" {
                     TaskOp::Stream(f)

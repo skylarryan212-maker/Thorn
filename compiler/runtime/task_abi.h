@@ -1,7 +1,9 @@
 
 /* Internal host interface, enabled only in task projects. No Thorn heap
    pointer escapes a thread. The owner retains the scalar closure context
-   and input views until the last worker joins. */
+   and input views until the last worker joins. The map transport carries
+   counted bytes: a generated adapter interprets a successful message as
+   either UTF-8 or native f32 object bytes. Errors remain UTF-8. */
 #define THORN_TASKS 1
 typedef ThornResult (*ThornJob)(const void *, ThornView);
 ThornResult th_task_copy(bool, ThornView);

@@ -1,0 +1,46 @@
+use grid
+use native
+use trays
+
+input=trays.seed(17,5,1)?
+copy=trays.seed(17,5,1)?
+serial=trays.cpu(input,17,3,0,0)?
+for workers in [1,2,4]:
+ res=trays.cpu(input,17,3,workers,0)?
+ if res!=serial||trays.sum(res)!=trays.sum(serial):panic("order or reduction changed")
+ for i in range(input.len):
+  if res[i]!=grid.cpu(input[i],17,3)?:panic("different CPU kernels")
+if input!=copy:panic("modified the source")
+upload:[f32]=[0.0]*(17*17*5)
+trays.pack(serial,17,&upload)?
+if trays.difference(serial,upload,17)?!=0.0:panic("packed layout differs")
+if trays.sum(serial)!=trays.flat_sum(upload):panic("different accumulation order")
+trays.pack(input,17,&upload)?
+if upload[0]!=input[0][0]||upload[17*17]!=input[1][0]:panic("upload not replaced")
+match trays.cpu([input[0],[]],17,1,2,0):
+ Err(e):
+  if e!="wrong tray length":panic("wrong error")
+ Ok(_):panic("accepted a bad shape")
+bad=copy
+bad[1][2]=2.0
+match trays.cpu(bad,17,1,2,0):
+ Err(e):
+  if e!="tray samples must lie in [0,1]":panic("wrong error")
+ Ok(_):panic("accepted an out of range sample")
+before=upload
+match trays.pack([input[0],input[1],input[2],input[3],[]],17,&upload):
+ Err(_):
+  if upload!=before:panic("packing partially committed")
+ Ok(_):panic("accepted malformed pack")
+for size in [0,2,257]:
+ if (trays.seed(size,8,0)??[]).len!=0:panic("unchecked dimensions")
+if (trays.seed(256,512,0)??[]).len!=0:panic("unchecked total capacity")
+small:[f32]=[0.0]*9
+other:[f32]=[0.0]*9
+small[4]=1.0
+other[4]=1.0
+if !grid.tick(&small,&other,3)||!grid.tick(&other,&small,3)||small[4]!=0.25:
+ panic("reusable buffer failed")
+match native.batch_read():
+ Err(_):print("batch verified")
+ Ok(_):panic("read from closed device")

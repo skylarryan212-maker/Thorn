@@ -192,7 +192,9 @@ resolutions, not new keywords, and do not alter standalone v0 or v1 files.
 **Project workers.** [`std.tasks`](../docs/tasks.md) runs
 `tasks.map(texts,workers,queue,timeout_ms,work)?` in a bounded scope. Each
 worker receives and returns copied text (`str` or `str!str` result); the owner
-joins and gets an ordered list or an error. Concurrent
+joins and gets an ordered list or an error. `tasks.map_f32` works the same
+way with `[[f32]]` chunks and a `[f32]` or `[f32]!str` callback, without
+encoding the numbers as text. Concurrent
 `http.serve(limit,workers,queue,timeout_ms,handler)?` dispatches independent
 requests. Use exact functions or unmanaged captures only. The checker
 rejects global state, process I/O, native calls, dynamic dispatch, explicit

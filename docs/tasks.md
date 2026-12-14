@@ -47,6 +47,28 @@ print(tasks.map(rows,2,4,500,normalize)?)
   index still **end the process** with status 101, not just that request.
   Use `?`/`??` or explicit validation for input errors.
 
+## Typed numeric batches
+
+`tasks.map_f32(chunks,workers,queue,timeout_ms,work):[[f32]]!str` sends
+one contiguous `[f32]` per invocation of an exact `[f32] -> [f32]` or
+`[f32] -> [f32]!str` worker. No conversion through text or JSON, no shared
+Thorn lists, no native calls inside a worker. Each input is copied into the
+worker; each successful result is copied back to the owner. Workers can
+return a different length from their input, including zero. Scalar
+captures, queue and deadline bounds, cooperative cancellation, discard on
+failure, and input-order results are the same as for text. A scope creates
+and joins its pool on each call. Amortize that and the copies with
+substantial chunks; queue capacity does not bound total input/result storage.
+
+For a deterministic reduction, compute per-chunk summaries (e.g. an
+output of one value each), then fold those in input order on the owner.
+Floating-point rounding can differ if you change chunk boundaries or the
+sum order. The [thermal trays example](../examples/heat_grid#phase-21-batched-thermal-trays)
+keeps binary32 steps and one explicit binary64 reduction order, and compares
+all cells against its serial path. It also shows explicitly reserved OpenCL
+buffers with synchronous transfer and a CPU fallback, not worker-driven
+automatic GPU execution.
+
 ## Control inside a worker
 
 | Function | Meaning |
