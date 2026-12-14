@@ -1,0 +1,10 @@
+raw=[7,-1,0,3]
+a=raw.map{_-1}
+b=a.map{_*3}
+c=b.map{_<0?-_:_}
+copy=c
+copy[0]=42
+print(raw,c,copy)
+u=range(0).map{_}
+v=u.map{_+1}
+print(v)

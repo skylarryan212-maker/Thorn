@@ -1,0 +1,4 @@
+# panic: division by zero
+a=range(6).map{100//(4-_)}
+b=a.map{_+9223372036854775807}
+print(b)
