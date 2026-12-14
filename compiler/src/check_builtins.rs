@@ -1027,7 +1027,8 @@ impl<'p> Checker<'p> {
                 done!(b, Ty::BOOL)
             }
             "get" => {
-                self.arity(name, &a, 3, 3, span)?;
+                self.arity(name, &a, 3, 3, span)
+                    .map_err(|e| e.help("write `m.get(key, default)` or `get(m, key, default)`"))?;
                 let Some(TyKind::Map(k, v)) = k0 else {
                     return Err(Diag::new(span, "`get` needs a map: `m.get(key,default)`"));
                 };
