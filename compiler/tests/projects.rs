@@ -189,6 +189,38 @@ match f.text("🏁"*1024):
 }
 
 #[test]
+fn project_integer_helpers_agree_with_their_reference_semantics() {
+    let d = Scratch::project();
+    d.write(
+        "src/main.th",
+        r#"use std.collections as c
+use std.json as j
+xs:[i32]=[i32(1),i32(2),i32(2147483647)]
+if (j.positive_i32s(" [1,\r\n2,2147483647] ",3,2147483647)?)!=xs:panic("integer JSON")
+if (j.positive_i32_span("🏁[3,5]!",1,6,2,5)?)!=[i32(3),i32(5)]:panic("character span")
+empty:[i32]=[]
+if (j.positive_i32s("[]",0,1)?)!=empty:panic("empty array")
+for bad in ["[0]","[01]","[1.0]","[1e1]","[1,]","[2147483648]","[1] tail","[1 2]"]:
+ match j.positive_i32s(bad,2,2147483647):
+  Ok(_):panic("accepted non-positive or noninteger JSON")
+  Err(e):
+   if e!="expected a bounded JSON array of positive i32 integers":panic(e)
+match j.positive_i32s("[1,2]",1,2):
+ Ok(_):panic("ignored item limit")
+ Err(_):print("limited")
+if (c.i32_bins([i32(-2),i32(0),i32(-2)],-2,3)?)!=[i32(2),i32(0),i32(1)]:panic("histogram")
+if (c.i32_bins(empty,0,0)?)!=empty:panic("empty histogram")
+match c.i32_bins([i32(1)],2,1):
+ Ok(_):panic("accepted value outside histogram")
+ Err(e):
+  if e!="integer is outside the bounded i32 histogram":panic(e)
+"#,
+    );
+    d.ok(&["check", "--library"]);
+    assert_eq!(d.ok(&["run"]), "limited\n");
+}
+
+#[test]
 fn abi_text_ownership_errors_and_header_changes() {
     let d = Scratch::project();
     d.write(

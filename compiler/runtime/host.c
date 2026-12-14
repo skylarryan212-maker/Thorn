@@ -190,16 +190,25 @@ static bool sockets_ready(void){ return true; }
 
 static Socket listener=BAD, peer=BAD;
 enum { HEADER_LIMIT=16384, BODY_LIMIT=1048576 };
-static bool set_options(Socket s) {
+static bool protect_socket(Socket s) {
 #ifdef _WIN32
-    DWORD t=4000;
+    (void)s;
 #else
     if (fcntl(s,F_SETFD,FD_CLOEXEC)<0) return false;
-    struct timeval t={4,0};
 #ifdef SO_NOSIGPIPE
     int yes=1;
     if(setsockopt(s,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof yes)) return false;
 #endif
+#endif
+    return true;
+}
+
+static bool set_options(Socket s) {
+    if (!protect_socket(s)) return false;
+#ifdef _WIN32
+    DWORD t=4000;
+#else
+    struct timeval t={4,0};
 #endif
     return !setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,(const char*)&t,sizeof t) &&
            !setsockopt(s,SOL_SOCKET,SO_SNDTIMEO,(const char*)&t,sizeof t);
@@ -241,17 +250,26 @@ static bool transient(void);
 #endif
 static bool send_all(Socket s, ThornView data) {
     if (data.len > HEADER_LIMIT+BODY_LIMIT) return false;
-    int64_t t=th_host_steady_ms();
+#ifdef THORN_TASKS
+    bool worker = th_task_worker() != 0;
+    int64_t t = worker ? 0 : th_host_steady_ms();
+#else
+    int64_t t = th_host_steady_ms();
+#endif
     while(data.len){
 #ifdef THORN_TASKS
-        if (th_task_worker()) {
-            if (!task_io_ready(s, true)) return false;
+        if (worker) {
+            if (th_task_cancelled()) return false;
         } else
 #endif
         if(th_host_steady_ms()-t>10000) return false;
         int n=(int)send(s,data.data,(int)data.len,TH_MSG);
 #ifdef THORN_TASKS
-        if (n<0 && th_task_worker() && transient()) continue;
+        /* Worker sockets are nonblocking. Try once before polling. */
+        if (n < 0 && worker && transient()) {
+            if (!task_io_ready(s, true)) return false;
+            continue;
+        }
 #endif
         if(n<=0)return false;
         data.data+=n; data.len-=(size_t)n;
@@ -310,28 +328,46 @@ static bool content_size(const char *data,size_t head,bool request,size_t body_l
     return true;
 }
 static ThornResult receive_http(Socket s,bool request){
-    size_t cap=4096,len=0,head=0,needed=SIZE_MAX;
+#ifdef THORN_TASKS
+    bool worker = th_task_worker() != 0;
+    /* Make a moderate request fit a single ordinary receive window. This
+       changes no framing, byte limits or deadline rules. */
+    size_t cap = worker ? 8192 : 4096;
+#else
+    size_t cap = 4096;
+#endif
+    size_t len=0,head=0,needed=SIZE_MAX;
     char *data=malloc(cap+1);
     if(!data)return problem("HTTP allocation failed");
-    int64_t start=th_host_steady_ms();
+#ifdef THORN_TASKS
+    int64_t start = worker ? 0 : th_host_steady_ms();
+#else
+    int64_t start = th_host_steady_ms();
+#endif
     for(;;){
 #ifdef THORN_TASKS
-        if (th_task_worker()) {
-            if (!task_io_ready(s, false)) break;
+        if (worker) {
+            if (th_task_cancelled()) break;
         } else
 #endif
         if(th_host_steady_ms()-start>10000)break;
         if(len==cap){
             size_t max=HEADER_LIMIT+BODY_LIMIT+1;
             if(cap==max)break;
-            cap=cap*2>max?max:cap*2;
+            /* Leave room to notice surplus bytes already available in the
+               socket instead of making every length an exact read cap. */
+            if (needed > cap && needed <= 2 * HEADER_LIMIT) cap = needed + 1;
+            else cap=cap*2>max?max:cap*2;
             char *more=realloc(data,cap+1);
             if(!more)break;
             data=more;
         }
         int n=(int)recv(s,data+len,(int)(cap-len),0);
 #ifdef THORN_TASKS
-        if (n<0 && th_task_worker() && transient()) continue;
+        if (n < 0 && worker && transient()) {
+            if (!task_io_ready(s, false)) break;
+            continue;
+        }
 #endif
         if(n<=0){
             if(!n&&head&&!request&&needed==SIZE_MAX)

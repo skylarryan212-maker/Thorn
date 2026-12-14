@@ -31,3 +31,20 @@ binary_search(xs,x)=
   if xs[mid]<x:lo=mid+1
   else:hi=mid
  lo<xs.len&&xs[lo]==x?lo:-1
+
+# Dense frequencies from first through first+width-1, in order.
+i32_bins(values:[i32],first:int,width:int):[i32]!str=_i32_bins(values,first,width)
+
+# Portable implementation for the standalone compiler. The hosted compiler
+# lowers calls to this bundled function to its contiguous-buffer equivalent.
+_i32_bins(values:[i32],first:int,width:int):[i32]!str=
+ bad="integer is outside the bounded i32 histogram"
+ if values.len>2147483647||first< -2147483648||first>2147483647||width<0||width>1048576:return Err(bad)
+ if width==0&&values:return Err(bad)
+ bins:[i32]=[]
+ for i in range(width):bins.push(i32(0))
+ for v in values:
+  i=int(v)-first
+  if i<0||i>=width:return Err(bad)
+  bins[i]=bins[i]+i32(1)
+ bins

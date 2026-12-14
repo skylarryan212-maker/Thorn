@@ -282,6 +282,28 @@ For typed events and asynchronous data, see [Relay’s browser adapters](../exam
 
 ## Standard modules
 
+`json.positive_i32s(text, limit, upper)` reads a JSON array of positive
+integers into `[i32]!str`. It accepts an empty array, rejects other JSON
+values, and requires `limit >= 0` and `1 <= upper <= 2147483647`.
+`json.positive_i32_span(text, a, b, limit, upper)` accepts the same input
+as parsing `text[a:b]`; the hosted compiler does not allocate that
+substring. Both follow ordinary JSON whitespace and decimal spelling
+rules. Use `json.fields` when values can have arbitrary JSON types.
+
+`collections.i32_bins(values, first, width)` returns one count for each
+integer from `first` through `first+width-1`. It requires `first` to
+fit in i32, a width from 0 through 1,048,576, no more than 2,147,483,647
+input values, and every value to be in the interval. The standalone
+compiler uses portable Thorn implementations of both helpers.
+
+`http.serve_span(limit, workers, queue, timeout_ms, handler)` offers the
+same buffered worker scope as `http.serve`. Its handler receives
+`(method, target, raw, start)`, where `raw[start:]` is the body and `start`
+is a character offset. Header names, framing and line endings are still
+checked. The host need not build a header map or copy the body into a
+second string. Use `http.serve` if the handler needs headers.
+
+
 Import by name (for example `use std.json` or `use std.unicode as utf`). The
 [Thorn modules](../compiler/std) contain the public APIs. Existing builtins
 remain available. Errors use v1 `T!str`, `?`, `??` or `match`.

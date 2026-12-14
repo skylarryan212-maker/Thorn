@@ -233,6 +233,8 @@ pub enum TaskOp {
 pub enum Builtin {
     Native(u32),
     Task(TaskOp),
+    JsonPositiveI32s,
+    I32Bins,
     Print,
     Len,
     // mutating

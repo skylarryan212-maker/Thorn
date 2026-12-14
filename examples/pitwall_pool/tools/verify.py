@@ -20,12 +20,13 @@ PARTIAL = b"GET /health HTTP/1.0\r\n"
 HEALTH = PARTIAL + b"\r\n"
 CONTROL = """use std.tasks
 use std.http
-route(r:http.Request):http.Response=
- if r.target=="/drain":tasks.drain()
- if r.target=="/cancel":tasks.cancel()
- if r.target=="/wait":tasks.wait(8000)
- if r.target=="/invalid":return http.Response(0,"text/plain","bad status")
+handle(method:str,target:str,raw:str,start:int):http.Response=
+ if target=="/drain":tasks.drain()
+ if target=="/cancel":tasks.cancel()
+ if target=="/wait":tasks.wait(8000)
+ if target=="/invalid":return http.Response(0,"text/plain","bad status")
  http.Response(200,"text/plain","ready")
+route(r:http.Request):http.Response=handle(r.method,r.target,r.body,0)
 """
 
 
