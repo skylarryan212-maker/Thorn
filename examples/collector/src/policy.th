@@ -1,7 +1,7 @@
 use std.json
-use std.stream as io
 use std.time
 use std.unicode
+use native
 
 type Policy(bytes:int,deadline:int,logical:bool,trace:bool)
 type Pass(code:str,staged:int,at:int)
@@ -50,14 +50,13 @@ _pass(p:Policy,at:int,n:int,record:str,code:str):Pass=
  Pass(code,n,at)
 
 _time(s:str,last:int):(int,str)!str=
- fields=s.split(" ")
- if fields.len<2:return Err("missing logical time")
- first=fields[0]
+ first=s.split(" ")[0]??""
+ if first.len>=s.len:return Err("missing logical time")
  t=number(first)?
  if t<last||t>600000:return Err("logical clock outside 0..600000 or moved backward")
  (t,s[first.len+1:])
 
-collect(source:io.Stream,p:Policy,&samples:[int]):Pass!str=
+collect(p:Policy,&samples:[int]):Pass!str=
  origin=p.logical?0:time.monotonic_ms()?
  at=0
  n=0
@@ -65,7 +64,7 @@ collect(source:io.Stream,p:Policy,&samples:[int]):Pass!str=
   line=""
   # Logical input adds at most the six digits of its clock plus one
   # delimiter. The underlying wire record retains the same byte limit.
-  match io.line(source,p.logical?103:96):
+  match native.read_line(p.logical?103:96):
    Err(_):return _pass(p,at,n,"","read_error")
    Ok(value):line=value
   if !line:return _pass(p,at,n,"","incomplete")
@@ -82,7 +81,7 @@ collect(source:io.Stream,p:Policy,&samples:[int]):Pass!str=
   # live checkpoint before deciding whether this batch can be published.
   tail=false
   if signal.kind=="end"&&signal.value==n:
-   match io.line(source,96):
+   match native.read_line(p.logical?103:96):
     Ok(next):tail=next!=""
     Err(_):tail=true
   if !p.logical:

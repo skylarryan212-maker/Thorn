@@ -1,5 +1,5 @@
 # Thorn roadmap proposal: Phases 13–24
-December 14, 2026 · Phase 13 outside trial pending; 14–16 merged; Phase 17 operator trial pending; 18 installed preview; 19–20 opt-in tooling; 21 measured; 22 emulator candidate with hardware pending; 23–24 planned
+December 14, 2026 · Phase 13 outside trial pending; 14–16 merged; Phase 17 operator trial pending; 18 installed preview; 19–20 opt-in tooling; 21 measured; 22 emulator candidate with hardware pending; 23 desktop candidate; 24 planned
 
 ## What the next twelve phases are for
 
@@ -93,6 +93,7 @@ These are comparisons to ecosystems, not claims that a compiler alone supplies t
 - **Depends on:** Phase 12 and stable binary interfaces in 14. No general OS, driver ecosystem or second ISA as a finish gate.
 
 ### 23. Resource limits, failure handling and diagnosable systems
+- **Status:** [Desktop collector candidate and replay evidence](decisions/phase-23.md) under [#130](https://github.com/skylarryan212-maker/Thorn/issues/130); physical Phase 22 qualification is separately open.
 - **Unlock:** An app can declare a meaningful resource policy, fail in a predictable way and replay or diagnose the failure. Start with explicit bounded storage for one pipeline, checked external boundaries, structured traces and deterministic scheduler/input replay in the supported scope. Escalate to more general invariants only where a checker can enforce them.
 - **Flagship:** A constrained telemetry collector runs through a memory cap, deadline cancellation, corrupt records, and restart, with clear, reproducible reports.
 - **Done when:** Opt-in contracts demonstrably enforce the specified limits; normal, exhausted and cancelled outputs match their stated outcomes. Pinned property/differential tests retain minimized ordinary counterexamples and replay in CI. Measure instrumentation overhead and preserve normal builds. No arbitrary-program proof, full OS replay or hard real-time claim.

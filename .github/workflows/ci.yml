@@ -47,6 +47,8 @@ jobs:
         run: cargo +1.92.0 run --locked -- run examples/squares.th
       - name: Run compiler and golden tests
         run: cargo +1.92.0 test --locked --workspace
+      - name: Check local collector limits, replay and restart
+        run: python examples/collector/tools/verify.py --thorn target/debug/thorn
       - name: Check concurrent service lifecycle on loopback
         run: python examples/pitwall_pool/tools/verify.py --thorn target/debug/thorn
       - name: Check private streaming service and SQLite lifecycle

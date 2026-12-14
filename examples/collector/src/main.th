@@ -1,5 +1,5 @@
 use std.json
-use std.stream as io
+use native
 use policy
 use ledger
 
@@ -14,9 +14,9 @@ _result(code:str,disposition:str,n:int,at:int,detail:str):int=
  code=="committed"?0:1
 
 _read(path:str,p:policy.Policy,&values:[int]):policy.Pass!str=
- f=io.open(path)?
- result=policy.collect(f,p,&values)
- io.close(f)?
+ if !native.open_input(path):return Err("expected a readable regular input file")
+ result=policy.collect(p,&values)
+ if !native.close_input():return Err("could not close collector input")
  result?
 
 run(db:str,id:str,path:str,p:policy.Policy):int=
