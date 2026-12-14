@@ -10,6 +10,8 @@ pub type NodeId = u32;
 #[derive(Debug, Default)]
 pub struct Program {
     pub bindings: Vec<crate::native::Binding>,
+    /// Bundled project modules, never a standalone lookalike on disk.
+    pub project_intrinsics: bool,
     pub fns: Vec<FnDef>,
     pub types: Vec<TypeDef>,
     /// Top-level statements, in order: the body of the program.

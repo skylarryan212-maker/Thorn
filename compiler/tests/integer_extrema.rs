@@ -1,4 +1,4 @@
-//! A direct int scan may avoid a slice, but must observe the same values and errors.
+//! Direct i64 and i32 scans may avoid a slice, but must preserve values and errors.
 use std::{fs, process::Command};
 use thorn::{compile_to_c, diag::Source, Options};
 
@@ -7,7 +7,7 @@ fn c(src: &str, v1: bool) -> String {
 }
 
 #[test]
-fn plain_integer_lists_only() {
+fn plain_i64_and_i32_lists_only() {
     for v1 in [false, true] {
         let out = c("xs=[2,3,1]\nprint(min(xs[1:]),max(xs))\n", v1);
         assert!(out.contains(" = int_min_T"));
@@ -30,7 +30,24 @@ fn plain_integer_lists_only() {
             );
         }
     }
-    assert!(!c("xs=[i32(3),i32(2)]\nprint(min(xs))\n", true).contains("int_min_T"));
+    let narrow = c(
+        "xs=[i32(3),i32(2),i32(-1)]\nprint(min(xs[1:]),max(xs))\n",
+        true,
+    );
+    assert!(narrow.contains("static int32_t int_min_T"));
+    assert!(narrow.contains("static int32_t int_max_T"));
+    assert!(narrow.contains("slice_bounds(len_T"));
+    assert!(!narrow.contains(" = slice_T"));
+    for ty in ["i8", "i16", "u8", "u16", "u32", "u64", "f32"] {
+        let fallback = c(
+            &format!("xs=[{ty}(3),{ty}(2)]\nprint(min(xs),max(xs))\n"),
+            true,
+        );
+        assert!(
+            !fallback.contains("int_min_T") && !fallback.contains("int_max_T"),
+            "{ty}"
+        );
+    }
 }
 
 #[test]
@@ -71,6 +88,18 @@ fn extremes_bounds_and_snapshot() {
             );
         }
     }
+    let narrow = run(
+        "v=[i32(-2147483648),i32(7),i32(2147483647),i32(-4)]\nprint(min(v),max(v),min(v[1:-1]),max(v[1:-1]))\n",
+        true,
+    );
+    assert!(
+        narrow.status.success() && narrow.stderr.is_empty(),
+        "{narrow:?}"
+    );
+    assert_eq!(
+        std::str::from_utf8(&narrow.stdout).unwrap().trim(),
+        "-2147483648 2147483647 7 2147483647"
+    );
     let alias = run(
         "shift(&x:[int])=\n x[1]=52\n return 3\nx=[7,10,-4,6]\nprint(max(x[:shift(&x)]),x[1])\n",
         true,

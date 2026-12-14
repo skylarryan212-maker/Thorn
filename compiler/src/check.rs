@@ -87,6 +87,7 @@ impl Cx {
 
 pub(crate) struct Checker<'p> {
     bindings: &'p [crate::native::Binding],
+    project_intrinsics: bool,
     pub(crate) t: TypeTable,
     fns: HashMap<&'p str, &'p FnDef>,
     type_by_name: HashMap<String, Ty>,
@@ -296,6 +297,7 @@ pub(crate) fn check_c_library(prog: &ast::Program) -> Result<CLibrary> {
 fn start(prog: &ast::Program, opts: crate::Options) -> Result<(Checker<'_>, FnId)> {
     let mut c = Checker {
         bindings: &prog.bindings,
+        project_intrinsics: prog.project_intrinsics,
         t: TypeTable::new(),
         fns: HashMap::new(),
         type_by_name: HashMap::new(),
@@ -3749,6 +3751,17 @@ impl<'p> Checker<'p> {
                     typed,
                 ),
             ));
+        }
+        if self.project_intrinsics
+            && matches!(
+                name,
+                "std.json._positive_i32s" | "std.collections._i32_bins"
+            )
+        {
+            let typed = self.args(cx, args)?;
+            return self
+                .builtin_typed(cx, name, typed, span)?
+                .ok_or_else(|| Diag::new(span, "unknown project primitive"));
         }
         // Only bundled project modules can name these intrinsics. A plain
         // --v1 file with a coincidentally named local module is not a project.

@@ -31,3 +31,6 @@ binary_search(xs,x)=
   if xs[mid]<x:lo=mid+1
   else:hi=mid
  lo<xs.len&&xs[lo]==x?lo:-1
+
+# Dense frequencies from first through first+width-1, in order.
+i32_bins(values:[i32],first:int,width:int):[i32]!str=_i32_bins(values,first,width)

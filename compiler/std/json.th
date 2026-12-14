@@ -139,6 +139,12 @@ parse(input:str):Value!str=(_scan(input,false)?)[0]
 text(v:Value):str!str=
  if v.kind!="string":return Err("expected JSON string")
  _string(v.raw.chars,0)?.text
+# Parse one complete JSON string, without building a temporary Value.
+parse_string(raw:str):str!str=
+ s=raw.chars
+ value=_string(s,_skip(s,0))?
+ if _skip(s,value.next)!=s.len:return Err("trailing data after JSON string")
+ value.text
 fields(v:Value):{str:Value}!str=
  if v.kind!="object":return Err("expected JSON object")
  root,props,items=_scan(v.raw,true)?
@@ -157,3 +163,10 @@ object(vs:{str:Value}):Value!str=
  parts:[str]=[]
  for k,v in vs.items:parts.push(quote(k)+":"+parse(v.raw)?.raw)
  parse("{"+parts.join(",")+"}")?
+
+# Parse one array directly into compact integers. Validate the original text,
+# even if the caller has already checked a containing document.
+positive_i32s(raw:str,limit:int,upper:int):[i32]!str=positive_i32_span(raw,0,raw.len,limit,upper)
+
+# Same as parsing raw[a:b], without allocating the intermediate substring.
+positive_i32_span(raw:str,a:int,b:int,limit:int,upper:int):[i32]!str=_positive_i32s(raw,a,b,limit,upper)
