@@ -186,6 +186,13 @@ def ambiguities(exe, base):
     i = raw_local.index(b"=f(x)") + 1
     view = query(exe, base, "inspect", "src/main.th", str(i))
     assert view["site"]["exact"] and view["site"]["roles"] == ["indirect"]
+    main.write_text("type Weather=Dry|Rain\nx=Dry\n"
+                    "adjust(margin:int):[int]=[50].map{_+margin}\n"
+                    "print(adjust(7))\n", encoding="utf-8")
+    for name in ("Dry", "margin"):
+        h, sym = symbol(exe, base, name)
+        partial = query(exe, base, "refs", h, sym["id"])
+        assert not partial["complete"] and partial["unresolved"] == 1, partial
     print("Stale bytes, parser error, uncalled generic, ambiguous specializations, result bounds and indirect calls passed")
 
     # A modified vendored source is not the version whose digest was pinned.
@@ -207,6 +214,20 @@ def apply_preview(path, plan):
             assert raw[lo:hi].decode() == edit["old"]
             raw = raw[:lo] + edit["new"].encode() + raw[hi:]
         file.write_bytes(raw)
+
+
+def nested_package(exe, app):
+    # A nested project's files can live below src/, but remain owned by
+    # their package, not by the application that verified the pin.
+    shutil.copytree(app / "vendor", app / "src/pinned")
+    edit(app, {"thorn.toml": [(b'"vendor/pitfuel"', b'"src/pinned/pitfuel"')]})
+    command(exe, app, "lock", query=True)
+    before = files(app)
+    snapshot, picked = symbol(exe, app, "pkg.pitfuel.burned")
+    assert picked["at"]["file"] == "src/pinned/pitfuel/src/lib.th", picked
+    p = query(exe, app, "rename", snapshot, picked["id"], "used_fuel", ok=False)
+    assert p["error"]["code"] == "QUERY_RENAME" and "edits" not in p
+    assert files(app) == before
 
 
 def edit(path, changes):
@@ -272,6 +293,7 @@ def main():
         assert files(app) == before and not (app / "target").exists()
         print("Read-only preview: 5 edits, 2 pinned packages, 4 function references, 2 checked roots")
         ambiguities(thorn, fixture(root / "refusals"))
+        nested_package(thorn, fixture(root / "nested"))
         bridge = root / "native-query"
         shutil.copytree(EXAMPLE.parent / "bridge", bridge, ignore=shutil.ignore_patterns("target"))
         before = files(bridge)

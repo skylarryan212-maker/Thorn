@@ -126,6 +126,7 @@ fn collect_words(
 struct Snapshot {
     project: Project,
     files: BTreeMap<String, Input>,
+    owned: BTreeSet<String>,
     tests: Vec<String>,
     hash: String,
 }
@@ -216,6 +217,7 @@ impl Snapshot {
         // Freeze module identities as well as the bytes. Keep read-only
         // dependency/stdlib files in the snapshot and in rename's name audit.
         let mut files = BTreeMap::new();
+        let mut owned = BTreeSet::new();
         for (module, file) in &project.files.modules {
             let path = relative(&project.root, &file.path)?;
             let raw = if file.path.is_absolute() {
@@ -231,6 +233,11 @@ impl Snapshot {
             field(&mut bytes, &raw);
             if bytes.len() > MAX_BYTES {
                 return Err("query snapshot exceeds 2 MiB".into());
+            }
+            // Folder placement doesn't confer ownership. A pinned package
+            // can live inside src/ and must remain immutable all the same.
+            if file.path.is_absolute() && !module.starts_with("pkg.") {
+                owned.insert(path.clone());
             }
             files.insert(path, Input::new(raw));
         }
@@ -250,13 +257,14 @@ impl Snapshot {
         Ok(Self {
             project,
             files,
+            owned,
             tests: entries,
             hash,
         })
     }
 
     fn editable(&self, p: &Pos) -> bool {
-        p.file.starts_with("src/") || self.tests.contains(&p.file)
+        self.owned.contains(&p.file) || self.tests.contains(&p.file)
     }
 
     fn at(&self, src: &Source, span: Span, spelling: &str) -> Option<Pos> {
@@ -456,6 +464,22 @@ impl Index {
                 .get(p)
                 .is_some_and(|hits| hits.iter().all(|h| h.evidence != "unmapped"))
     }
+
+    fn unresolved(&self, site: &Pos, definition: &Pos, form: Form) -> bool {
+        if !self.seen(site)
+            || (self.mentions(site, definition) && !self.unambiguous(site, definition))
+        {
+            return true;
+        }
+        // A known non-function token can safely be left alone in a function
+        // rename. That doesn't prove its own binding (e.g. a captured local).
+        // Never report complete refs for a form with untracked matching sites.
+        form != Form::Function
+            && self
+                .uses
+                .get(site)
+                .is_some_and(|hits| hits.iter().any(|hit| hit.definition.is_none()))
+    }
 }
 
 fn quote(s: &str) -> String {
@@ -598,7 +622,7 @@ impl Snapshot {
     fn check_rename(&self, index: &Index, def: &Pos, new: &str) -> Result<Vec<Pos>, String> {
         let symbol = &index.defs[def];
         if symbol.form != Form::Function
-            || !def.file.starts_with("src/")
+            || !self.owned.contains(&def.file)
             || self.project.library
             || self.project.manifest.native
         {
@@ -661,6 +685,7 @@ impl Snapshot {
         let mut overlay = Self {
             project: self.project.clone(),
             files: self.files.clone(),
+            owned: self.owned.clone(),
             tests: self.tests.clone(),
             hash: self.hash.clone(),
         };
@@ -834,7 +859,7 @@ pub(crate) fn run(args: &[String]) -> Result<ExitCode, String> {
                     let total = matches().count();
                     let unresolved = s
                         .words(short(&symbol.name))
-                        .filter(|x| !i.seen(x) || (i.mentions(x, &p) && !i.unambiguous(x, &p)))
+                        .filter(|x| i.unresolved(x, &p, symbol.form))
                         .count();
                     let complete =
                         unresolved == 0 && i.problems.is_empty() && !symbol.types.is_empty();
