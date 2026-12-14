@@ -5,14 +5,20 @@ use crate::tir::*;
 use crate::types::{TyKind, TypeTable};
 use std::collections::HashSet;
 
-pub fn check(types: &TypeTable, fns: &[TFn]) -> Result<()> {
+pub fn check(types: &TypeTable, fns: &[TFn], bindings: &[crate::native::Binding]) -> Result<()> {
     let mut seen = HashSet::new();
     let mut work = Vec::new();
     let mut error = None;
     for f in fns {
         visit_block(&f.body, &mut |n| {
             let Node::Expr(TExpr {
-                kind: TExprKind::Builtin(Builtin::Task(TaskOp::Map(id) | TaskOp::Serve(id)), args),
+                kind:
+                    TExprKind::Builtin(
+                        Builtin::Task(
+                            op @ (TaskOp::Map(id) | TaskOp::Serve(id) | TaskOp::Stream(id)),
+                        ),
+                        args,
+                    ),
                 ..
             }) = n
             else {
@@ -31,11 +37,13 @@ pub fn check(types: &TypeTable, fns: &[TFn]) -> Result<()> {
                     Diag::new(job.span, "a worker must return str or str!str")
                 });
             }
-            work.push(*id);
+            work.push((*id, matches!(op, TaskOp::Stream(_))));
         });
     }
-    while let Some(id) = work.pop() {
-        if !seen.insert(id) {
+    // A helper can be reached from both a database-capable stream and
+    // a plain worker. Check both paths, independent of traversal order.
+    while let Some((id, stream)) = work.pop() {
+        if !seen.insert((id, stream)) {
             continue;
         }
         let f = &fns[id as usize];
@@ -53,14 +61,26 @@ pub fn check(types: &TypeTable, fns: &[TFn]) -> Result<()> {
                         Global(_) => "read a top-level value",
                         CallFn(..) => "call a dynamic function",
                         Call(id, _) | CallClosure(id, ..) => {
-                            work.push(*id);
+                            work.push((*id, stream));
                             return;
                         }
                         Builtin(b, _) => {
                             use crate::tir::Builtin as B;
                             match b {
+                                B::Native(idx)
+                                    if stream
+                                        && bindings[*idx as usize].host
+                                        && bindings[*idx as usize]
+                                            .symbol
+                                            .starts_with("th_host_sql_") =>
+                                {
+                                    return
+                                }
                                 B::Native(_) => "call host or native code",
-                                B::Task(TaskOp::Map(_) | TaskOp::Serve(_)) => {
+                                B::Task(TaskOp::Line | TaskOp::Stats) if !stream => {
+                                    "access a request stream"
+                                }
+                                B::Task(TaskOp::Map(_) | TaskOp::Serve(_) | TaskOp::Stream(_)) => {
                                     "start another worker scope"
                                 }
                                 B::Print | B::ReadFile | B::WriteFile | B::Stdin | B::Args => {
@@ -70,7 +90,7 @@ pub fn check(types: &TypeTable, fns: &[TFn]) -> Result<()> {
                                     "exit or panic (including implicit list unpacking checks)"
                                 }
                                 _ => {
-                                    work.extend(b.lambda());
+                                    work.extend(b.lambda().map(|id| (id, stream)));
                                     return;
                                 }
                             }

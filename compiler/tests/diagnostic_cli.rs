@@ -286,3 +286,60 @@ fn suggested_module_names_are_in_scope_at_the_error() {
     );
     assert!(message(scratch.check(&["--v1", "main.th"])).contains("write `ink.color`"));
 }
+
+#[test]
+fn map_get_arity_help_shows_the_receiver_and_default() {
+    let s = Scratch::new();
+    let hint = "write `m.get(key, default)` or `get(m, key, default)`";
+    for mode in [vec![], vec!["--v1"]] {
+        let mut text = mode.clone();
+        text.push("main.th");
+        let mut json = mode;
+        json.extend(["--diagnostic-format=json", "main.th"]);
+        for (expr, count) in [
+            ("m.get(\"b\")", 2),
+            ("get(m,\"b\")", 2),
+            ("m.get(\"b\",0,1)", 4),
+            ("get(m,\"b\",0,1)", 4),
+        ] {
+            s.write("main.th", &format!("m={{\"a\":1}}\nprint({expr})\n"));
+            let arity = format!("`get` takes 3 argument(s) but got {count}");
+            let result = s.check(&text);
+            assert_eq!(result.status.code(), Some(1));
+            let err = String::from_utf8(result.stderr).unwrap();
+            assert!(err.contains(&arity) && err.contains(hint), "{err}");
+
+            let result = s.check(&json);
+            assert_eq!(result.status.code(), Some(1));
+            assert!(result.stderr.is_empty());
+            let data = String::from_utf8(result.stdout).unwrap();
+            assert!(data.contains(r#""code":"THORN_TYPE""#), "{data}");
+            let end = 7 + expr.len();
+            let span =
+                format!(r#""start":{{"line":2,"column":7}},"end":{{"line":2,"column":{end}}}"#);
+            assert!(data.contains(&span), "{data}");
+            let details = format!(r#""message":"{arity}","help":"{hint}""#);
+            assert!(data.contains(&details), "{data}");
+        }
+        for source in [
+            "m={\"a\":1}\nprint(m.get(\"b\",0),get(m,\"b\",0))\n",
+            "get(x)=x\nprint(get(1))\n",
+            "type Box(v:int)\nget(b:Box,k:int)=b.v+k\nb=Box(1)\nprint(b.get(2))\n",
+        ] {
+            s.write("main.th", source);
+            assert!(s.check(&text).status.success(), "{source}");
+        }
+        // A wrong default type or a user-defined get is not a map arity error.
+        for source in [
+            "m={\"a\":1}\nprint(m.get(\"b\",\"bad\"))\n",
+            "get(x)=x\nprint(get(1,2))\n",
+            "type Box(v:int)\nget(b:Box)=b.v\nb=Box(1)\nprint(b.get(2))\n",
+        ] {
+            s.write("main.th", source);
+            let result = s.check(&text);
+            assert_eq!(result.status.code(), Some(1), "{source}");
+            let err = String::from_utf8(result.stderr).unwrap();
+            assert!(!err.contains(hint), "{err}");
+        }
+    }
+}

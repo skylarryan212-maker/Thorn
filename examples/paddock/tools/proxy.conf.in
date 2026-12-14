@@ -1,0 +1,56 @@
+# One local, unprivileged Nginx process. Run in a dedicated private directory.
+daemon off;
+master_process off;
+pid nginx.pid;
+error_log stderr warn;
+events { worker_connections 256; }
+http {
+    access_log off;
+    client_body_temp_path tmp-body;
+    proxy_temp_path tmp-proxy;
+    fastcgi_temp_path tmp-fastcgi;
+    scgi_temp_path tmp-scgi;
+    uwsgi_temp_path tmp-uwsgi;
+    map $ssl_client_s_dn $paddock_actor {
+        default "";
+        ~^CN=red$ red;
+        ~^CN=blue$ blue;
+        ~^CN=observer$ observer;
+        ~^CN=ops$ ops;
+    }
+    upstream paddock {
+        server @SOCKET@;
+    }
+    server {
+        listen 127.0.0.1:@PORT@ ssl;
+        ssl_certificate @PKI@/server.crt;
+        ssl_certificate_key @PKI@/server.key;
+        ssl_client_certificate @PKI@/clients.crt;
+        ssl_verify_client on;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_session_tickets off;
+        client_max_body_size 8m;
+        client_header_timeout 5s;
+        client_body_timeout 5s;
+        send_timeout 5s;
+        keepalive_timeout 15s;
+        location / {
+            if ($paddock_actor = "") { return 403; }
+            if ($http_transfer_encoding != "") { return 411; }
+            proxy_http_version 1.1;
+            proxy_pass_request_headers off;
+            proxy_set_header Host localhost;
+            proxy_set_header Connection close;
+            proxy_set_header Content-Length $content_length;
+            proxy_set_header X-Paddock $paddock_actor;
+            proxy_request_buffering off;
+            proxy_buffering off;
+            proxy_ignore_client_abort off;
+            proxy_next_upstream off;
+            proxy_connect_timeout 1s;
+            proxy_send_timeout 8s;
+            proxy_read_timeout 8s;
+            proxy_pass http://paddock;
+        }
+    }
+}
