@@ -1,0 +1,34 @@
+{
+  "cases": {
+    "capacity": {
+      "guest_stack_paint_bytes": 296,
+      "rows": 128,
+      "timer_ticks": 39640
+    },
+    "interrupted": {
+      "error": "discarded partial capture",
+      "rows": 0
+    },
+    "new-vm-after-interruption": {
+      "guest_stack_paint_bytes": 296,
+      "rows": 8,
+      "timer_ticks": 2715
+    },
+    "out-of-range": {
+      "error": "ERR frame",
+      "rows": 0
+    },
+    "over-count": {
+      "error": "ERR frame",
+      "rows": 0
+    },
+    "sample-timeout": {
+      "error": "ERR timeout",
+      "rows": 0
+    }
+  },
+  "elf_sha256": "162862ef4031f1f8942f32c82ea9a5fc036e78637591af98550283f4f7f213e3",
+  "matched_interval_rows": 136,
+  "mode": "QEMU Icicle SoC model, cold boots only",
+  "version": "QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)"
+}

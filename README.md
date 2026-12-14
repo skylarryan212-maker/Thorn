@@ -90,6 +90,9 @@ before choosing a compiler.
 The default compiler can [emit a bounded RV64IM sensor step](examples/sensor)
 for an emulated board with no OS, libc or heap. See [what the target supports
 and how resource limits were checked](docs/decisions/phase-12.md).
+The [Icicle emulator candidate](examples/icicle) boots that filter with timer
+and UART I/O and imports readings into the offline catalogue. Physical-board
+validation is still open.
 
 ### Checking library exports
 

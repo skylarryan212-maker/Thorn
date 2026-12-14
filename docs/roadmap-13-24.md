@@ -1,5 +1,5 @@
 # Thorn roadmap proposal: Phases 13–24
-December 14, 2026 · Phase 13 outside trial pending; 14–16 merged; Phase 17 operator trial pending; 18 installed preview; 19–20 opt-in tooling; 21–24 planned
+December 14, 2026 · Phase 13 outside trial pending; 14–16 merged; Phase 17 operator trial pending; 18 installed preview; 19–20 opt-in tooling; 21 measured; 22 emulator candidate with hardware pending; 23–24 planned
 
 ## What the next twelve phases are for
 
@@ -86,6 +86,7 @@ These are comparisons to ecosystems, not claims that a compiler alone supplies t
 - **Depends on:** Phases 7, 9 and 10, and the buffer/interop interface in 14. No automatic GPU offload or general kernel compiler required.
 
 ### 22. Supported firmware on a physical board
+- **Status:** [Icicle emulator candidate and catalogue replay](decisions/phase-22.md). Track the actual board, approved boot path and independent physical trial in [#128](https://github.com/skylarryan212-maker/Thorn/issues/128). Not physically qualified.
 - **Unlock:** Compile, flash and debug a small real embedded program, instead of only invoking a scalar entry point in an emulator. Publish one board's startup, memory map, timer and UART or sensor support, plus a small safe hardware interface around audited native boundaries.
 - **Flagship:** A physical board samples and filters sensor data and streams readings to the Phase 16 tool.
 - **Done when:** An independent operator reproduces a clean build/flash; compare physical and emulator outputs on the same recordings; verify reset, idle/overload, literal flash/RAM limits and observed stack; document board versions and hardware measurements. Any timing bound needs its own evidence.

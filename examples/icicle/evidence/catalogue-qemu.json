@@ -1,0 +1,259 @@
+{
+  "capture_sha256": "a7eb16979929abb159d79d0d83af3927a8a58e32790e454e723fe81f12446756",
+  "commands": [
+    {
+      "command": [
+        "python.exe",
+        "import_capture.py",
+        "bench.uart",
+        "bench.jsonl",
+        "--label",
+        "Icicle test lane"
+      ],
+      "status": 0,
+      "stderr": "",
+      "stdout": "validated 128 bench intervals\r\n"
+    },
+    {
+      "command": [
+        "python.exe",
+        "import_capture.py",
+        "bench.uart",
+        "bench.jsonl",
+        "--label",
+        "Icicle test lane"
+      ],
+      "status": 1,
+      "stderr": "[Errno 17] File exists: 'bench.jsonl'\r\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "python.exe",
+        "import_capture.py",
+        "truncated.uart",
+        "truncated.jsonl",
+        "--label",
+        "Icicle test lane"
+      ],
+      "status": 1,
+      "stderr": "capture lacks a complete begin/end pair\r\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "python.exe",
+        "import_capture.py",
+        "after-trailer.uart",
+        "after-trailer.jsonl",
+        "--label",
+        "Icicle test lane"
+      ],
+      "status": 1,
+      "stderr": "capture lacks a complete begin/end pair\r\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "python.exe",
+        "import_capture.py",
+        "checksum.uart",
+        "checksum.jsonl",
+        "--label",
+        "Icicle test lane"
+      ],
+      "status": 1,
+      "stderr": "capture checksum mismatch\r\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "python.exe",
+        "import_capture.py",
+        "filter-not-just-checksum.uart",
+        "filter-not-just-checksum.jsonl",
+        "--label",
+        "Icicle test lane"
+      ],
+      "status": 1,
+      "stderr": "filter output differs from the independent integer reference\r\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "python.exe",
+        "import_capture.py",
+        "sequence.uart",
+        "sequence.jsonl",
+        "--label",
+        "Icicle test lane"
+      ],
+      "status": 1,
+      "stderr": "sample out of order or unsupported interval\r\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "python.exe",
+        "import_capture.py",
+        "size.uart",
+        "size.jsonl",
+        "--label",
+        "Icicle test lane"
+      ],
+      "status": 1,
+      "stderr": "empty or oversized capture\r\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "python.exe",
+        "import_capture.py",
+        "bench.uart",
+        "label.jsonl",
+        "--label",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "status": 1,
+      "stderr": "use a 1..128 scalar test-lane name without NUL\r\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "thorn.exe",
+        "build"
+      ],
+      "status": 0,
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "catalogue.exe",
+        "migrate",
+        "bench.db"
+      ],
+      "status": 0,
+      "stderr": "",
+      "stdout": "schema 2\n"
+    },
+    {
+      "command": [
+        "catalogue.exe",
+        "import",
+        "bench.db",
+        "jsonl",
+        "bench.jsonl"
+      ],
+      "status": 0,
+      "stderr": "",
+      "stdout": "committed 128\n"
+    },
+    {
+      "command": [
+        "catalogue.exe",
+        "summary",
+        "bench.db"
+      ],
+      "status": 0,
+      "stderr": "",
+      "stdout": "{\"car\":\"Icicle test lane\",\"laps\":128,\"best_ms\":11769,\"total_ms\":1538088}\n"
+    },
+    {
+      "command": [
+        "catalogue.exe",
+        "export",
+        "bench.db",
+        "jsonl",
+        "export.jsonl"
+      ],
+      "status": 0,
+      "stderr": "",
+      "stdout": "exported 128\n"
+    },
+    {
+      "command": [
+        "catalogue.exe",
+        "import",
+        "bench.db",
+        "jsonl",
+        "bench.jsonl"
+      ],
+      "status": 1,
+      "stderr": "<receipt>/src/main.th:27: error: SQLite (19): UNIQUE constraint failed: laps.car, laps.lap\r\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "catalogue.exe",
+        "summary",
+        "bench.db"
+      ],
+      "status": 0,
+      "stderr": "",
+      "stdout": "{\"car\":\"Icicle test lane\",\"laps\":128,\"best_ms\":11769,\"total_ms\":1538088}\n"
+    },
+    {
+      "command": [
+        "python.exe",
+        "import_capture.py",
+        "bench.uart",
+        "interrupted.jsonl",
+        "--label",
+        "Unfinished new lane"
+      ],
+      "status": 0,
+      "stderr": "",
+      "stdout": "validated 128 bench intervals\r\n"
+    },
+    {
+      "command": [
+        "catalogue.exe",
+        "import",
+        "bench.db",
+        "jsonl",
+        "interrupted.jsonl"
+      ],
+      "status": 1,
+      "stderr": "<receipt>/src/main.th:27: error: missing end count\r\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "catalogue.exe",
+        "summary",
+        "bench.db"
+      ],
+      "status": 0,
+      "stderr": "",
+      "stdout": "{\"car\":\"Icicle test lane\",\"laps\":128,\"best_ms\":11769,\"total_ms\":1538088}\n"
+    }
+  ],
+  "converter_rejected": [
+    "truncated",
+    "after-trailer",
+    "checksum",
+    "filter-not-just-checksum",
+    "sequence",
+    "size",
+    "overwrite",
+    "label"
+  ],
+  "export_sha256": "0a6aaa7fdc9405dae23b66db3c16238feb05dfdde91e85c04c86a8e674fa0999",
+  "platform": "Windows AMD64",
+  "python": "3.13.14",
+  "python_sqlite_oracle": "3.50.4",
+  "rollback": [
+    "duplicate import",
+    "missing trailer after new valid rows"
+  ],
+  "rows": 128,
+  "summary": [
+    {
+      "best_ms": 11769,
+      "car": "Icicle test lane",
+      "laps": 128,
+      "total_ms": 1538088
+    }
+  ]
+}
