@@ -63,6 +63,8 @@ across several projects and offline rollback, try the
 [two-repository telemetry walkthrough](examples/workspaces).
 For larger logs, [import one record at a time](examples/catalogue),
 then reopen a local SQLite database to query or export the laps.
+For an interactive dashboard, [install Relay](examples/relay). Save targets and
+recordings offline on Windows, or follow live laps from a local Paddock preview in Chromium.
 
 [Project guide](docs/projects.md) · [Local HTTP example](examples/pitwall) ·
 [Bounded workers](docs/tasks.md) · [Concurrent Pitwall](examples/pitwall_pool) ·
@@ -120,7 +122,7 @@ object. The names are sorted and use full module paths for imports.
 
 Start with the [language specification](spec/thorn.md), [22 worked programs](bench/tasks), the [decisions and Phase 1 review](docs/decisions/phase-1.md), or the [Phase 3 decisions](docs/decisions/phase-3.md) behind v1.
 
-Want to contribute? Start with [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.md) has the goals, rules and current status. The [roadmap](docs/roadmap.md) lists the capability milestones through Phase 24; [Phase 13](docs/decisions/phase-13.md) awaits an outside trial, [Phase 14](docs/decisions/phase-14.md) and [Phase 15](docs/decisions/phase-15.md) are merged, [Phase 16](docs/decisions/phase-16.md) added an offline catalogue, [Phase 17](examples/paddock) has a private service candidate awaiting an independent operator, and [18–24](docs/roadmap-13-24.md) remain plans.
+Want to contribute? Start with [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.md) has the goals, rules and current status. The [roadmap](docs/roadmap.md) lists the capability milestones through Phase 24; [Phase 13](docs/decisions/phase-13.md) awaits an outside trial, [Phase 14](docs/decisions/phase-14.md) and [Phase 15](docs/decisions/phase-15.md) are merged, [Phase 16](docs/decisions/phase-16.md) added an offline catalogue, [Phase 17](examples/paddock) has a private service candidate awaiting an independent operator, [Phase 18](docs/decisions/phase-18.md) has an installed dashboard preview, and [19–24](docs/roadmap-13-24.md) remain plans.
 
 ## What we measured
 

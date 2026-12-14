@@ -1,5 +1,5 @@
 # Thorn roadmap proposal: Phases 13–24
-December 13, 2026 · Phase 13 outside trial pending; 14–16 merged; Phase 17 operator trial pending; 18–24 planned
+December 14, 2026 · Phase 13 outside trial pending; 14–16 merged; Phase 17 operator trial pending; 18 installed preview; 19–24 planned
 
 ## What the next twelve phases are for
 
@@ -58,6 +58,7 @@ These are comparisons to ecosystems, not claims that a compiler alone supplies t
 - **Depends on:** 14–16 and Phase 7. A bounded async I/O library can come before async syntax. No homegrown TLS or authentication.
 
 ### 18. Build interactive apps people can install and use
+- **Status:** [Install Relay](../examples/relay) under [#120](https://github.com/skylarryan212-maker/Thorn/issues/120). [Evidence and limits](decisions/phase-18.md) cover the Windows offline dashboard, Chromium and a local Paddock stop/restart. The Phase 17 human trial ([#114](https://github.com/skylarryan212-maker/Thorn/issues/114)) remains separate.
 - **Unlock:** Move past the narrow Phase 8 file viewer. Use typed browser bindings for events, async data, workers and limited storage; use one documented desktop toolkit path with app packaging. Keep UI design in HTML/CSS or toolkit markup, and allow Thorn to own business rules and validated state.
 - **Flagship:** A telemetry dashboard with editable settings, shared Thorn logic, live API data and an offline desktop mode.
 - **Done when:** Automated end-to-end tests cover the supported browsers and desktop OSs, keyboard access, bad input, lost connection and upgrade without losing saved data. Test actual installed apps and state limitations; no mobile-store or universal GUI-framework promise.
