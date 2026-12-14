@@ -1,6 +1,6 @@
 # Paddock: a multi-user telemetry service
 
-**Linux x86-64 candidate.** One host, one Thorn process, one SQLite database and a same-user Nginx sidecar on 127.0.0.1. No public endpoint. The [Phase 17 report](https://github.com/skylarryan212-maker/Thorn/blob/main/docs/decisions/phase-17.md) distinguishes implementation, automated rehearsal and the **outstanding independent human trial** [#106](https://github.com/skylarryan212-maker/Thorn/issues/106).
+**Linux x86-64 implementation preview.** One host, one Thorn process, one SQLite database and a same-user Nginx sidecar on 127.0.0.1. No public endpoint. The [Phase 17 report](https://github.com/skylarryan212-maker/Thorn/blob/main/docs/decisions/phase-17.md) distinguishes implementation, automated rehearsal and the **outstanding independent human trial** [#114](https://github.com/skylarryan212-maker/Thorn/issues/114).
 
 Four identities illustrate permissions. Red and blue can write and read **their own** laps. Observer can read red but cannot write. Ops can see aggregate service health and metrics, never telemetry. A lap is the key within one team. A retry with identical values does not duplicate it; later successful writes replace earlier values.
 
@@ -111,7 +111,7 @@ Expect API 2 and the old 72,400 ms lap. Observer now sees lap 2 at 71,425 ms. Af
 
 If interrupted, inspect service.log and proxy.log. Drain the application and then the proxy using only the recorded live child PIDs for this trial. A stale socket is deliberately never removed on startup: confirm the old process has exited and use a new private run directory. Restore a stopped, consistent copy of the database there if needed. Inspect the trial files, then discard the disposable VM or just this trial directory including test keys. The throwaway certificates expire after one day.
 
-**Report in #106:** exact revision, architecture and versions, whether these steps worked without hand-holding, observed health/role/upgrade/rollback results, and any unexpected step or workaround. Do not attach identities, private keys, database contents or raw local paths. An AI running verify.py does **not** count as this independent trial.
+**Report in [#114](https://github.com/skylarryan212-maker/Thorn/issues/114):** exact revision, architecture and versions, whether these steps worked without hand-holding, observed health/role/upgrade/rollback results, and any unexpected step or workaround. Do not attach identities, private keys, database contents or raw local paths. An AI running verify.py does **not** count as this independent trial.
 
 ## Trust and operating limits
 

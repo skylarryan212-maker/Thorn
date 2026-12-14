@@ -147,6 +147,22 @@ python bench/measure.py --rounds 7 --output bench/.work/local-timings.json
 
 A fresh checkout runs the compiler suite with the bundled small and medium cases, without fetching benchmark data. For full checks and timing, `prepare_large.py` regenerates the 22 large inputs and retrieves the 22 frozen reference outputs from the [fixture release](https://github.com/skylarryan212-maker/Thorn/releases/tag/phase-1-fixtures-v1). It verifies all 44 files against the checked-in SHA-256 manifest. Use `--archive PATH` for an offline copy.
 
+If another checkout already has the large fixtures but you did not save the ZIP,
+run this in the new worktree:
+
+```sh
+python bench/prepare_large.py --from-worktree ../prepared-thorn
+```
+
+This reads only the 22 Phase 1 `tests/3.out` files from the named checkout.
+It regenerates inputs here and checks all 44 hashes against **this checkout's**
+manifest before creating missing files. There is no download, shared cache
+or overwrite. Missing or changed source outputs, symlinks in fixture paths
+below either checkout and conflicting destination files fail validation.
+Use separate, trusted checkouts with no concurrent writers. This is not an
+atomic transaction: an interruption or disk error during writing can leave a
+partial set. Inspect any conflicting file before retrying.
+
 The Jelly check deliberately returns a nonzero status if a fixture exceeds its 180-second limit. [See the actual coverage](bench/tasks/JELLY_NOTES.md), not just counts of solutions in the repository. Timing is not run as part of `cargo test`; use an otherwise idle machine.
 
 Licensed under [Apache-2.0](LICENSE).

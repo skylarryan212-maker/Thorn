@@ -1,9 +1,10 @@
 # Phase 17: operating a team telemetry API
 
-**Candidate, independent operator trial pending.** [Paddock](../../examples/paddock) is a
+**Implementation preview, independent operator trial pending.** [Paddock](../../examples/paddock) is a
 single-host Linux x86-64 deployment. An independent human operator still
 needs to [deploy, upgrade, roll back and report](../../examples/paddock#independent-operator-trial)
-in [#106](https://github.com/skylarryan212-maker/Thorn/issues/106).
+in [#114](https://github.com/skylarryan212-maker/Thorn/issues/114). Keep the Phase 17 tracker
+[#106](https://github.com/skylarryan212-maker/Thorn/issues/106) open until then.
 Automated checks do not meet that gate. No public listener, real credentials
 or public package is required.
 

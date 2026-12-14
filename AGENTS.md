@@ -466,6 +466,9 @@ THORN_CC="gcc -fsanitize=undefined,float-cast-overflow -fno-sanitize-recover=all
 # Benchmarks, in a Python virtual environment:
 python -m pip install -r bench/requirements.txt
 python bench/prepare_large.py                      # download and verify the large fixtures
+# Or restore offline from a separate checkout with prepared Phase 1 outputs:
+# python bench/prepare_large.py --from-worktree ../prepared-thorn
+python bench/test_harness.py WorktreeFixtures      # focused offline checks (stdlib only)
 cargo build --release -p thorn-scorecard
 cargo run --release -p thorn-scorecard --bin gen-inputs   # write the Phase 4 tasks' large inputs
 nice -n 10 target/release/scorecard --pin 4 --rounds 11 --build-rounds 3 --json bench/.work/scorecard.json
