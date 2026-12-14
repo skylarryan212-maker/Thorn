@@ -7500,13 +7500,24 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                 templates::INT_EXTREME,
                 &[
                     ("$L", &self.cty(item.ty)),
+                    (
+                        "$E",
+                        &self.cty(if let TyKind::List(e) = self.kind(item.ty) {
+                            e
+                        } else {
+                            unreachable!("checked integer list")
+                        }),
+                    ),
                     ("$NAME", &helper),
                     ("$MODE", mode),
                     ("$OP", op),
                 ],
             );
         }
-        let result = fx.tmp_plain("int64_t".into());
+        let TyKind::List(element) = self.kind(item.ty) else {
+            unreachable!("checked integer list");
+        };
+        let result = fx.tmp_plain(self.cty(element));
         fx.frames.push(vec![]);
         let (list, lo, hi) =
             if let Some(Seq::Slice { list, lo, hi }) = self.slice_in_place(fx, item) {
@@ -7689,8 +7700,8 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             }
         }
         if let (B::MinOf | B::MaxOf, [item]) = (b, args) {
-            if matches!(self.kind(ty), TyKind::Int)
-                && matches!(self.kind(item.ty), TyKind::List(t) if matches!(self.kind(t), TyKind::Int))
+            if matches!(self.kind(ty), TyKind::Int | TyKind::Num(Num::I32))
+                && matches!(self.kind(item.ty), TyKind::List(t) if self.t.shallow(t) == self.t.shallow(ty))
             {
                 return self.int_extreme(fx, item, b == B::MaxOf, line);
             }
@@ -7738,6 +7749,42 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         }
         match b {
             B::Task(op) => self.task_call(fx, op, args, &a, ty),
+            B::I32Bins => {
+                let key = self.key(at(0));
+                let helper = format!("i32_bins_{key}");
+                if self.lazy_done.insert(helper.clone()) {
+                    self.helpers += &fill(
+                        include_str!("i32_bins.c"),
+                        &[
+                            ("$NAME", &helper),
+                            ("$R", &self.cty(ty)),
+                            ("$L", &self.cty(at(0))),
+                            ("$K", &key),
+                        ],
+                    );
+                }
+                owned!(format!("{helper}({}, {}, {})", a[0], a[1], a[2]))
+            }
+            B::JsonPositiveI32s => {
+                let (list, _) = self.t.result_parts(ty).expect("JSON parser result");
+                let helper = format!("json_positive_i32s_{rk}");
+                if self.lazy_done.insert(helper.clone()) {
+                    self.helpers += &fill(
+                        include_str!("json_positive_i32s.c"),
+                        &[
+                            ("$NAME", &helper),
+                            ("$R", &self.cty(ty)),
+                            ("$L", &self.cty(list)),
+                            ("$K", &self.key(list)),
+                        ],
+                    );
+                }
+                owned!(format!(
+                    "{helper}({}, {}, {}, {}, {})",
+                    a[0], a[1], a[2], a[3], a[4]
+                ))
+            }
+
             B::Native(index) => {
                 use crate::native::Abi;
                 let binding = &self.src.project.as_ref().unwrap().bindings[index as usize];

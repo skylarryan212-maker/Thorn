@@ -68,7 +68,7 @@ struct Group {
     bool closed, server, streaming;
     int64_t accepted, rejected, bad_request, unavailable;
     uint64_t lines;
-    atomic_bool cancel, drain;
+    atomic_bool cancel, drain, have_rejected;
     ThornJob run;
     const void *context;
     const ThornView *input;
@@ -213,7 +213,7 @@ static WORKER work(void *arg) {
         g->head = (g->head + 1) % g->cap;
         g->count--;
         if (++g->active > g->peak_active) g->peak_active = g->active;
-        notify(&g->space);
+        if (!g->server) notify(&g->space);
         unlock(&g->mutex);
 
         current->deadline = item.deadline;
@@ -258,6 +258,7 @@ static const char *start_group(Group *g, int64_t n, int64_t cap, int64_t timeout
     if (!g->queue) return "task queue allocation failed";
     atomic_init(&g->cancel, false);
     atomic_init(&g->drain, false);
+    atomic_init(&g->have_rejected, false);
 #ifdef _WIN32
     InitializeSRWLock(&g->mutex);
     InitializeConditionVariable(&g->ready);
@@ -309,9 +310,9 @@ static bool submit(Group *g, Item item) {
     if (accept) {
         g->queue[(g->head + g->count) % g->cap] = item;
         if (++g->count > g->peak_queue) g->peak_queue = g->count;
-        notify(&g->ready);
     }
     unlock(&g->mutex);
+    if (accept) notify(&g->ready);
     return accept;
 }
 
@@ -518,6 +519,7 @@ static void defer_rejected_close(Group *g, Socket s) {
         Rejections *r = &g->replies;
         if (r->count < REJECTED_SOCKETS) {
             r->entries[r->count++] = (Rejected){s, after_ms(REJECT_GRACE_MS)};
+            atomic_store(&g->have_rejected, true);
             unlock(&g->mutex);
             return;
         }
@@ -589,6 +591,25 @@ static Outcome process_http(Group *g, Item item) {
     return outcome;
 }
 
+/* Linux can arrange both descriptor flags at accept, before any other
+   thread could see the descriptor. Keep accept plus configuration elsewhere. */
+#if defined(__linux__) && defined(SOCK_NONBLOCK) && defined(SOCK_CLOEXEC)
+#ifndef _GNU_SOURCE
+extern int accept4(int, struct sockaddr *, socklen_t *, int);
+#endif
+#endif
+static Socket accept_pool(Socket s, bool *configured) {
+    *configured = false;
+#if defined(__linux__) && defined(SOCK_NONBLOCK) && defined(SOCK_CLOEXEC)
+    Socket next = accept4(s, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+    if (next != BAD || (errno != ENOSYS && errno != EINVAL)) {
+        *configured = true;
+        return next;
+    }
+#endif
+    return accept(s, NULL, NULL);
+}
+
 static ThornResult serve_pool(int64_t limit, int64_t workers, int64_t queue,
                               int64_t ms, ThornJob job, const void *ctx, bool streaming) {
     if (listener == BAD || peer != BAD) return problem("serve requires an idle HTTP listener");
@@ -610,20 +631,29 @@ static ThornResult serve_pool(int64_t limit, int64_t workers, int64_t queue,
     }
     int64_t accepted = 0;
     while (accepted < (limit ? limit : INT64_MAX) && !stopping(&g) && !draining(&g)) {
-        lock(&g.mutex);
-        if (g.replies.count) reap_rejected(&g.replies);
-        unlock(&g.mutex);
-        int r = ready(listener, false);
-        if (r < 0) { err = "cannot wait for HTTP connections"; break; }
-        if (!r || stopping(&g) || draining(&g)) continue;
-        Socket s = accept(listener, NULL, NULL);
+        /* The usual accepted request does not need to take the rejection
+           lock. The hint is updated under that lock; shutdown still drains
+           every deferred close after joining the workers. */
+        if (atomic_load(&g.have_rejected)) {
+            lock(&g.mutex);
+            reap_rejected(&g.replies);
+            atomic_store(&g.have_rejected, g.replies.count != 0);
+            unlock(&g.mutex);
+        }
+        if (stopping(&g) || draining(&g)) continue;
+        bool configured;
+        Socket s = accept_pool(listener, &configured);
         if (s == BAD) {
-            if (transient()) continue;
-            err = "HTTP accept failed";
+            if (transient()) {
+                if (ready(listener, false) >= 0) continue;
+                err = "cannot wait for HTTP connections";
+            } else err = "HTTP accept failed";
             break;
         }
         int64_t end = after_ms(ms);
-        if (end < 0 || !set_options(s) || !nonblocking(s)) {
+        /* Pool I/O never blocks on a socket call. Its poll loop owns the
+           request deadline, so blocking send/receive timeouts are unused. */
+        if (end < 0 || (!configured && (!protect_socket(s) || !nonblocking(s)))) {
             th_close(s);
             err = "cannot configure HTTP request deadline";
             break;

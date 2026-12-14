@@ -4,34 +4,52 @@ use std.unicode as u
 use std.strings as s
 type Request(method:str,target:str,headers:{str:str},body:str)
 type Response(status:int,content_type:str,body:str)
-_token(x:str)=x!=""&&x.chars.all{ord(_)>32&&ord(_)<127}
+_token(x:str)=
+ if !x:return false
+ for c in x:
+  n=ord(c)
+  if n<33||n>126:return false
+ true
 _path(p:str)=p.starts("/")&&_token(p)&&!("#" in p)
 _message(wire:str):(str,{str:str},str)!str=
  head,body,found=s.cut(wire,"\r\n\r\n")
  if !found:return Err("missing HTTP head")
- lines=head.split("\r\n")
+ first=""
  headers:{str:str}={}
- for line in lines[1:]:
+ for i,line in head.split("\r\n").enumerate:
+  if i==0:
+   first=line
+   continue
   key,value,colon=s.cut(line,":")
   if !colon||!_token(key)||"\r" in value||"\n" in value:return Err("bad header")
   headers[key.lower]=value.trim
- (lines[0],headers,body)
+ (first,headers,body)
 _decode(wire:str):Request!str=
  first,headers,body=_message(wire)?
+ verb,target=_request_line(first)?
+ Request(verb,target,headers,body)
+_request_line(first:str):(str,str)!str=
  parts=first.split(" ")
  if parts.len!=3:return Err("bad HTTP request")
  verb=parts[0]
  target=parts[1]
  version=parts[2]
  if !_token(verb)||!_path(target)||!(version in ["HTTP/1.0","HTTP/1.1"]):return Err("bad HTTP request")
- Request(verb,target,headers,body)
+ (verb,target)
 _wire(r:Response,head_only:bool):str!str=
  n=u.bytes(r.body)
  t=r.content_type
  if r.status<200||r.status>599||n>1048576||t.len>1024||!t||t.chars.any{ord(_)<32||ord(_)>126}:
   return Err("invalid HTTP response")
- names={200:"OK",201:"Created",204:"No Content",400:"Bad Request",404:"Not Found",405:"Method Not Allowed",500:"Internal Server Error"}
- status=names.get(r.status,"Response")
+ status=match r.status:
+  200:"OK"
+  201:"Created"
+  204:"No Content"
+  400:"Bad Request"
+  404:"Not Found"
+  405:"Method Not Allowed"
+  500:"Internal Server Error"
+  _:"Response"
  # Do not guess a GET representation length for HEAD or 304. A 204
  # cannot carry a Content-Length header, even when its value is zero.
  no_length=head_only||r.status==204||r.status==304
@@ -53,6 +71,31 @@ _dispatch(raw:str,handler):str!str=
 # Starts an explicit worker scope; always closes an idle listener before returning.
 serve(limit:int,workers:int,queue:int,timeout_ms:int,handler):str!str=
  _serve(limit,workers,queue,timeout_ms,{raw->_dispatch(raw,handler)})
+# The buffered C receiver has already validated header names and framing.
+# Check stray CR/LF in the header values without allocating strings for them.
+_span_header(raw:str):(str,str,int)!str=
+ end=raw.find("\r\n\r\n")
+ if end<0:return Err("missing HTTP head")
+ line=raw.find("\r\n")
+ if line<0||line>end:return Err("missing HTTP request line")
+ verb,target=_request_line(raw[:line])?
+ cr=false
+ for c in raw[line+2:end]:
+  n=ord(c)
+  if cr:
+   if n!=10:return Err("bad header")
+   cr=false
+  elif n==10:return Err("bad header")
+  else:cr=n==13
+ if cr:return Err("bad header")
+ (verb,target,end+4)
+_dispatch_span(raw:str,handler):str!str=
+ match _span_header(raw):
+  Err(_):_wire(Response(400,"text/plain","bad request"),false)?
+  Ok((verb,target,start)):_wire(handler(verb,target,raw,start),verb=="HEAD")?
+# In the callback raw[start:] is the body; start is in characters, not bytes.
+serve_span(limit:int,workers:int,queue:int,timeout_ms:int,handler):str!str=
+ _serve(limit,workers,queue,timeout_ms,{raw->_dispatch_span(raw,handler)})
 # Linux only, in an owned mode-0700 working directory.
 listen_private():()!str=
  h.listen_private()?

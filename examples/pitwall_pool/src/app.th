@@ -1,11 +1,12 @@
 use std.http
 use std.json
 use std.tasks
+use std.collections
 
-_car(fields:{str:json.Value}):str!str=
- car=json.text(fields["car"]?)?
+_name(car:str):str!str=
  if !car||car.len>128:return Err("invalid car name")
  car
+_car(fields:{str:json.Value}):str!str=_name(json.text(fields["car"]?)?)
 _ms(raw:str):int!str=
  ms=int(raw)?
  if ms<=0||ms>86400000:return Err("invalid lap time")
@@ -15,7 +16,7 @@ _lap(text:str):str!str=
  car=_car(data)?
  ms=_ms(data["ms"]?.raw)?
  "{\"car\":"+json.quote(car)+",\"ms\":{ms}}"
-_stint(text:str):str!str=
+_stint_generic(text:str):str!str=
  # fields validates the entire raw document and the actual root type,
  # including duplicate keys. Avoid validating the same request twice.
  data=json.fields(json.Value("object",text))?
@@ -25,24 +26,82 @@ _stint(text:str):str!str=
  # nested value fails integer conversion at its opening delimiter.
  laps=data["laps_ms"]?
  if laps.kind!="array":return Err("expected JSON array")
- times:[int]=[]
+ times:[i32]=[]
  for raw in laps.raw[1:-1].split(","):
   if times.len>=4096:return Err("expected 1 to 4096 laps")
-  if tasks.cancelled():return Err("deadline")
-  times.push(_ms(raw)?)
+  if times.len%32==0&&tasks.cancelled():return Err("deadline")
+  times.push(i32(_ms(raw)?))
+ if tasks.cancelled():return Err("deadline")
  if !times:return Err("expected 1 to 4096 laps")
- sorted=times.sort
- n=times.len
- # The nearest-rank 90th percentile; ties keep their input order.
- p90=sorted[(n*9+9)//10-1]
- "{\"car\":"+json.quote(car)+",\"count\":{n},\"best_ms\":{sorted[0]},\"mean_ms\":{times.sum//n},\"p90_ms\":{p90}}"
+ _summarize(car,times)
 
-route(r:http.Request):http.Response=
- if r.method=="GET"&&r.target=="/health":return http.Response(200,"text/plain","ready")
- if r.method=="POST"&&(r.target=="/laps"||r.target=="/stints"):
-  if r.body.len>65536:return http.Response(413,"text/plain","too large")
-  lap=r.target=="/laps"
-  match (lap?_lap(r.body):_stint(r.body)):
-   Ok(body):return http.Response(lap?201:200,"application/json",body)
+_summarize(car:str,times:[i32]):str=
+ n=times.len
+ low=times.min
+ high=times.max
+ p90=_rank(times,low,high,(n*9+9)//10-1)
+ # At most 4,096 values of at most 86,400,000 fit comfortably in int.
+ total=0
+ for v in times:total=total+%int(v)
+ "{{\"car\":{json.quote(car)},\"count\":{n},\"best_ms\":{low},\"mean_ms\":{total//n},\"p90_ms\":{p90}}}"
+
+# For tightly grouped integer lap times, counting avoids a full comparison
+# sort. The count buffer is bounded separately from the number of inputs.
+_rank(times:[i32],low:i32,high:i32,idx:int):i32=
+ span=int(high)-int(low)+1
+ if span<=4096&&span<=4*times.len:
+  counts=collections.i32_bins(times,int(low),span)??return times.sort[idx]
+  total=0
+  for i,count in counts.enumerate:
+   total=total+%int(count)
+   if total>idx:return i32(int(low)+i)
+ times.sort[idx]
+
+# Only the first, sole array can take this path. Match the exact two-field
+# compact spelling first, validating the car string to its end. Other
+# objects must have exactly the same proven array span after a full JSON
+# metadata parse with [null] in that spot. The numeric scan checks the
+# complete original array; anything else uses the ordinary route.
+_compact(text:str,start:int):(str,[i32])!str=
+ a=text.find("[")
+ b=text.find("]")
+ if a<start||b<=a:return Err("not a flat integer array")
+ head=text[start:a]
+ tail=text[b+1:]
+ car_first="{\"car\":"
+ array_next=",\"laps_ms\":"
+ array_first="{\"laps_ms\":"
+ car_next=",\"car\":"
+ car=""
+ if tail=="}"&&head.starts(car_first)&&head.ends(array_next):
+  car=_name(json.parse_string(head[car_first.len:-array_next.len])?)?
+ elif head==array_first&&tail.starts(car_next)&&tail.ends("}"):
+  car=_name(json.parse_string(tail[car_next.len:-1])?)?
+ else:
+  if tail.find("[")>=0:return Err("not a sole array")
+  data=json.fields(json.Value("object",head+"[null]"+tail))?
+  if data["laps_ms"]?.raw!="[null]":return Err("not a lap array")
+  car=_car(data)?
+ if tasks.cancelled():return Err("deadline")
+ times=json.positive_i32_span(text,a,b+1,4096,86400000)?
+ if !times||tasks.cancelled():return Err("invalid or expired lap array")
+ (car,times)
+
+_stint(text:str,start:int):str!str=
+ match _compact(text,start):
+  Ok((car,times)):_summarize(car,times)
+  Err(_):
+   if tasks.cancelled():return Err("deadline")
+   _stint_generic(text[start:])?
+
+route(r:http.Request):http.Response=handle(r.method,r.target,r.body,0)
+
+handle(method:str,target:str,raw:str,start:int):http.Response=
+ if method=="GET"&&target=="/health":return http.Response(200,"text/plain","ready")
+ if method=="POST"&&(target=="/laps"||target=="/stints"):
+  if raw.len-start>65536:return http.Response(413,"text/plain","too large")
+  lap=target=="/laps"
+  match (lap?_lap(raw[start:]):_stint(raw,start)):
+   Ok(reply):return http.Response(lap?201:200,"application/json",reply)
    Err(_):return http.Response(400,"text/plain","invalid telemetry")
  http.Response(404,"text/plain","not found")

@@ -155,6 +155,7 @@ pub fn load(src: &mut Source, v1: bool) -> std::result::Result<Program, (Diagnos
     // the main file starts at offset 0, and each module one byte after the file before it
     if let Some(project) = &src.project {
         prog.bindings = project.bindings.clone();
+        prog.project_intrinsics = true;
     }
     prog.main_end = text.len() as u32 + 1;
     Ok(prog)

@@ -1,8 +1,17 @@
 /* Validate bytes before creating a Thorn string. Also used by OS primitives. */
-static bool th_valid_utf8(const unsigned char *s, size_t len) {
-    for (size_t i = 0; i < len;) {
+static bool th_scan_utf8(const unsigned char *s, size_t len, bool *ascii) {
+    *ascii = true;
+    size_t i = 0;
+    /* Skip initial ASCII words. memcpy does not require aligned input. */
+    for (; len - i >= sizeof(uint64_t); i += sizeof(uint64_t)) {
+        uint64_t word;
+        memcpy(&word, s + i, sizeof word);
+        if (word & UINT64_C(0x8080808080808080)) break;
+    }
+    for (; i < len;) {
         unsigned n = s[i++];
         if (n < 128) continue;
+        *ascii = false;
         if (n < 194 || n > 244) return false;
         unsigned more = n < 224 ? 1 : n < 240 ? 2 : 3;
         n &= (1u << (6 - more)) - 1;
@@ -17,6 +26,11 @@ static bool th_valid_utf8(const unsigned char *s, size_t len) {
     }
     return true;
 }
+static bool th_valid_utf8(const unsigned char *s, size_t len) {
+    bool ascii;
+    return th_scan_utf8(s, len, &ascii);
+}
+
 static Str th_copy_result(ThornResult *r) {
     const char *bad = "invalid text returned by native function";
     bool valid = r->len <= INT64_MAX && (!r->len || r->data) &&

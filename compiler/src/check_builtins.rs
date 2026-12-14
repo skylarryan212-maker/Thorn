@@ -415,6 +415,25 @@ impl<'p> Checker<'p> {
         let n = a.len();
         use crate::tir::TaskOp;
         match name {
+            "std.collections._i32_bins" => {
+                self.arity(name, &a, 3, 3, span)?;
+                let value = self.t.mk(TyKind::Num(Num::I32));
+                let list = self.t.list(value);
+                want!(0, list);
+                want!(1, Ty::INT);
+                want!(2, Ty::INT);
+                done!(B::I32Bins, self.t.result(list, Ty::STR))
+            }
+            "std.json._positive_i32s" => {
+                self.arity(name, &a, 5, 5, span)?;
+                want!(0, Ty::STR);
+                for i in 1..5 {
+                    want!(i, Ty::INT);
+                }
+                let value = self.t.mk(TyKind::Num(Num::I32));
+                let list = self.t.list(value);
+                done!(B::JsonPositiveI32s, self.t.result(list, Ty::STR))
+            }
             "std.http._line" | "std.http._stats" => {
                 self.arity(name, &a, 0, 0, span)?;
                 let op = if name == "std.http._line" {

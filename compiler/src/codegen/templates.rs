@@ -9,14 +9,14 @@ pub const LIST_STRUCT: &str = "struct $L_ { int64_t rc, len, cap; $E data[]; };\
 /// case proves lo+1 is representable; each group checks the remaining count.
 /// Each element is read in bounds, with exactly hi-lo-1 integer comparisons.
 pub const INT_EXTREME: &str = r#"
-static int64_t $NAME($L a, int64_t lo, int64_t hi, int line) {
+static $E $NAME($L a, int64_t lo, int64_t hi, int line) {
     if (lo == hi) rt_panic(line, "$MODE of an empty list");
-    int64_t x = a->data[lo];
+    $E x = a->data[lo];
     int64_t i = lo + 1;
     if (hi - i >= 3) {
-        int64_t y = a->data[i++];
-        int64_t z = a->data[i++];
-        int64_t w = a->data[i++];
+        $E y = a->data[i++];
+        $E z = a->data[i++];
+        $E w = a->data[i++];
         for (; hi - i >= 4; i += 4) {
             if (a->data[i] $OP x) x = a->data[i];
             if (a->data[i+1] $OP y) y = a->data[i+1];
