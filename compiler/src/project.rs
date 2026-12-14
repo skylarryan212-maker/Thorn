@@ -66,6 +66,10 @@ fn directory(dir: PathBuf) -> Result<PathBuf, String> {
 }
 
 pub const MANIFEST: &str = "thorn.toml";
+// A hyphen cannot occur in a manifest package name, which is also the
+// basename of a release executable. Reserve a disjoint directory on Unix
+// as well as Windows, where executables have a suffix.
+const DEV_DIR: &str = "dev-build";
 
 pub fn find_root(start: &Path) -> Result<PathBuf, String> {
     for dir in start.ancestors() {
@@ -566,9 +570,9 @@ impl Project {
         replace(&stem.with_extension("h"), &output.header)?;
         replace_bytes(&stem.with_extension("a"), &archive)?;
         let folder = if self.profile == BuildProfile::Dev {
-            "target/dev"
+            format!("target/{DEV_DIR}")
         } else {
-            "target"
+            "target".into()
         };
         println!("built {folder}/{name}_v1.h and {folder}/{name}_v1.a");
         Ok(())
@@ -577,7 +581,7 @@ impl Project {
     fn target(&self) -> Result<PathBuf, String> {
         let target = directory(self.root.join("target"))?;
         if self.profile == BuildProfile::Dev {
-            directory(target.join("dev"))
+            directory(target.join(DEV_DIR))
         } else {
             Ok(target)
         }

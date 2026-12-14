@@ -31,7 +31,7 @@ Use `thorn doctor` to compile, link and run a fixed probe without building your 
 
 Run `thorn query symbols PREFIX` or `thorn query deps` inside a project to see checked declaration locations, inferred types and verified local dependency versions. Keep the `snapshot` and `id` from a result when requesting references or an in-memory rename preview. The tool won't edit files, run packages or see unsaved editor buffers. See [the Strategy replay](../examples/strategy) and [protocol and limits](decisions/phase-19.md).
 
-For repeated saved-file edits, try `thorn session`. Type `check`, `build` or `test` and the tool reloads the project and verifies pins for that operation. It reuses only bounded, exact file lexing in memory, not types or the import graph. Run `thorn session --dev` or `thorn build --dev` for a fast, unoptimized native build in `target/dev`; test release behavior with the ordinary profile. Existing builds, editor actions and browser targets are unchanged. [Guide and comparison](../examples/edit_loop/README.md).
+For repeated saved-file edits, try `thorn session`. Type `check`, `build` or `test` and the tool reloads the project and verifies pins for that operation. It reuses only bounded, exact file lexing in memory, not types or the import graph. Run `thorn session --dev` or `thorn build --dev` for a fast, unoptimized native build in `target/dev-build`; test release behavior with the ordinary profile. Existing builds, editor actions and browser targets are unchanged. [Guide and comparison](../examples/edit_loop/README.md).
 
 ## Runnable examples
 

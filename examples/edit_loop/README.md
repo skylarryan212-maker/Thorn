@@ -9,7 +9,10 @@ command stream.
 
 Use `thorn session --dev` or a one-shot `thorn build --dev` when the C
 optimization time is getting in the way of edits. Dev executables and C
-libraries go under `target/dev`, not over the default build. Dev native
+libraries go under `target/dev-build`, not over the default build. For a
+standalone file, use `thorn build --dev FILE.th -o OUT` to name a distinct
+output. `thorn run --dev FILE.th` compiles in scratch and runs without
+publishing an executable. Dev native
 binaries are for local iteration, not deployment. Continue using the normal
 build for final verification. A dev no-op can be slower than an eligible
 default build that already has an exact executable cached.

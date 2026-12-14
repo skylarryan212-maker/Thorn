@@ -45,7 +45,8 @@ usage:
   thorn version
 
 --dev, immediately after build/run/test, uses an opt-in fast native build.
-Project dev outputs go to target/dev; default builds are unchanged.
+Project dev outputs go to target/dev-build; standalone dev builds require -o OUT.
+Default builds are unchanged.
 --library also checks public functions with declared parameter types in the
 entry file and its imports. Generic functions still need callers.
 --v1 enables Thorn v1 (spec/thorn.md): errors as values (`T!E`, `?`, `??`),
@@ -357,16 +358,16 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             let path = file()?;
             let mut src = load(&path)?;
             let c = thorn::compile_to_c(&mut src, opts)?;
-            let out = output_flag(&args[2..])?.unwrap_or_else(|| {
-                let ext = std::env::consts::EXE_EXTENSION;
-                match (profile, ext) {
-                    (BuildProfile::Dev, "") => PathBuf::from(&path).with_extension("dev"),
-                    (BuildProfile::Dev, ext) => {
-                        PathBuf::from(&path).with_extension(format!("dev.{ext}"))
-                    }
-                    (BuildProfile::Release, ext) => PathBuf::from(&path).with_extension(ext),
+            let out = match output_flag(&args[2..])? {
+                Some(out) => out,
+                // Standalone names aren't restricted like packages. An
+                // automatic .dev suffix could be another file's default
+                // release output (e.g. unit.dev.th).
+                None if profile == BuildProfile::Dev => {
+                    return Err("error: standalone --dev builds require -o OUT".into());
                 }
-            });
+                None => PathBuf::from(&path).with_extension(std::env::consts::EXE_EXTENSION),
+            };
             // Diagnose an obviously colliding default even when no C compiler is installed.
             if out == std::path::Path::new(&path) {
                 return Err(format!(

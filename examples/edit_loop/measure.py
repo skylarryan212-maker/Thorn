@@ -19,7 +19,7 @@ import time
 
 import psutil
 
-from verify import ROOT, Session, cli, loopback
+from verify import DEV_OUTPUT, ROOT, Session, cli, loopback
 
 STAGES = ("cold", "no-op", "leaf", "api")
 WORKLOADS = ("laps", "pitwall", "bridge")
@@ -64,7 +64,7 @@ def update(name, stage, folder, thorn, env):
 
 
 def result_for(name, folder, dev):
-    out = folder / ("target/dev" if dev else "target")
+    out = folder / (DEV_OUTPUT if dev else Path("target"))
     exe = out / (name + (".exe" if os.name == "nt" else ""))
     if name == "laps":
         actual = json.loads(cli(exe, folder, "fixtures/laps.csv"))

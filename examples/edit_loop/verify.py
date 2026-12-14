@@ -15,6 +15,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 MARK = "thorn-session "
+DEV_OUTPUT = Path("target/dev-build")
 
 
 class Session:
@@ -218,7 +219,7 @@ def verify_profiles(thorn, work):
     bridge = work / "profiles"
     shutil.copytree(ROOT / "examples/bridge", bridge, ignore=shutil.ignore_patterns("target"))
     release = bridge / "target" / ("bridge" + suffix)
-    dev = bridge / "target/dev" / ("bridge" + suffix)
+    dev = bridge / DEV_OUTPUT / ("bridge" + suffix)
     cli(thorn, bridge, "build")
     prev = hashlib.sha256(release.read_bytes()).hexdigest()
     with Session(thorn, bridge, "--dev") as session:
@@ -243,18 +244,51 @@ def verify_profiles(thorn, work):
     assert "only supports native" in cli(thorn, bridge, "build", "--dev", "--web", ok=False)
 
     put(work / "unit.th", 'print("phase twenty")\n')
+    put(work / "unit.dev.th", 'print("ordinary dotted name")\n')
     cli(thorn, work, "build", "unit.th")
-    cli(thorn, work, "build", "--dev", "unit.th")
-    assert cli(work / ("unit.dev" + suffix), work) == cli(work / ("unit" + suffix), work)
+    cli(thorn, work, "build", "unit.dev.th")
+    normal = work / ("unit" + suffix)
+    dotted = work / ("unit.dev" + suffix)
+    before = [hashlib.sha256(path.read_bytes()).hexdigest() for path in (normal, dotted)]
+    assert "require -o OUT" in cli(thorn, work, "build", "--dev", "unit.th", ok=False)
+    separate = "unit-development" + suffix
+    cli(thorn, work, "build", "--dev", "unit.th", "-o", separate)
+    assert cli(work / separate, work) == cli(normal, work) == "phase twenty\n"
+    assert cli(dotted, work) == "ordinary dotted name\n"
+    assert [hashlib.sha256(path.read_bytes()).hexdigest() for path in (normal, dotted)] == before
     assert cli(thorn, work, "run", "--dev", "unit.th") == "phase twenty\n"
 
     lib = work / "telemetry"
     shutil.copytree(ROOT / "examples/telemetry", lib, ignore=shutil.ignore_patterns("target"))
     cli(thorn, lib, "build", "--dev")
-    assert (lib / "target/dev/telemetry_v1.h").is_file()
-    assert (lib / "target/dev/telemetry_v1.a").stat().st_size > 0
+    assert (lib / DEV_OUTPUT / "telemetry_v1.h").is_file()
+    dev_archive = lib / DEV_OUTPUT / "telemetry_v1.a"
+    dev_archive_hash = hashlib.sha256(dev_archive.read_bytes()).hexdigest()
     assert not (lib / "target/telemetry_v1.a").exists()
+    assert "target/telemetry_v1.a" in cli(thorn, lib, "build")
+    assert (lib / "target/telemetry_v1.a").stat().st_size > 0
+    assert hashlib.sha256(dev_archive.read_bytes()).hexdigest() == dev_archive_hash
     print("Standalone, bridge and native-library dev artifacts stay separate; flags recompile")
+
+
+def verify_dev_package_name(thorn, work):
+    suffix = ".exe" if os.name == "nt" else ""
+    for sequence in (("release", "dev"), ("dev", "release")):
+        folder = work / (sequence[0] + "-first")
+        folder.mkdir()
+        app = folder / "dev"
+        cli(thorn, folder, "new", "dev")
+        checks = {}
+        for mode in sequence:
+            cli(thorn, app, "build", *(["--dev"] if mode == "dev" else []))
+            out = app / (DEV_OUTPUT if mode == "dev" else Path("target"))
+            checks[out / ("dev" + suffix)] = None
+            for path, previous in checks.items():
+                assert cli(path, app) == "Hello, world!\n"
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                assert previous is None or previous == digest
+                checks[path] = digest
+    print("Package named dev: release-first and dev-first both keep separate runnable binaries")
 
 
 def verify_service(thorn, work):
@@ -320,7 +354,7 @@ if r.status!=200||r.body!="reserve=12":panic("wrong reserve")
 """)
         result, info = warm.request("test", timeout=120)
         assert result["ok"], info
-    print("Two pinned packages: leaf 7→9, invalid public API rejected, repaired service 12")
+    print("Two pinned packages: leaf 7 -> 9, invalid public API rejected, repaired service 12")
 
 
 def main():
@@ -335,6 +369,7 @@ def main():
         if not args.check_only:
             verify_builds(thorn, work)
             verify_profiles(thorn, work)
+            verify_dev_package_name(thorn, work)
             verify_service(thorn, work)
 
 
