@@ -1,16 +1,20 @@
 """Small regressions for the benchmark itself (run after installing bench/requirements.txt)."""
+import hashlib
+import io
+import json
 import os
 import sys
 import tempfile
 import unittest
+import zipfile
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+import prepare_large
 import run
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tokens"))
-import report
 
 
 class BenchmarkTests(unittest.TestCase):
@@ -85,13 +89,129 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(binary.read_text(encoding="utf-8"), "current-toolchain")
 
     def test_token_source_normalization(self):
+        import report
         self.assertEqual(report.source_text("a\r\n b\r\n\r\n"), "a\n b\n")
         self.assertNotEqual(report.source_text("a "), report.source_text("a"))
         self.assertEqual(report.source_text("a\r\n"), report.source_text("a"))
 
     def test_minified_control_uses_benchmark_output_rule(self):
+        import report
         for text in ("a \t\r\nb \r\n\r\n", "a\n\n b\n", "", "a\x0bb\n"):
             self.assertEqual(report.compare_output(text.encode()), run.normalise(text.replace("\r\n", "\n")))
+
+
+class WorktreeFixtures(unittest.TestCase):
+    """Offline CLI checks using two real generators and tiny stand-in outputs."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        self.src, self.dst = root / "source tree", root / "destination"
+        self.files = {
+            "bench/tasks/01-fizzbuzz/tests/3.in": b"100000\n",
+            "bench/tasks/01-fizzbuzz/tests/3.out": b"one\n",
+            "bench/tasks/02-primes/tests/3.in": b"5000000\n",
+            "bench/tasks/02-primes/tests/3.out": b"two\n",
+        }
+        self.archive = root / "outputs.zip"
+        with zipfile.ZipFile(self.archive, "w") as z:
+            for name, data in self.files.items():
+                for worktree in (self.src, self.dst):
+                    (worktree / name).parent.mkdir(parents=True, exist_ok=True)
+                if name.endswith(".out"):
+                    z.writestr(name, data)
+                    (self.src / name).write_bytes(data)
+        manifest = self.dst / "bench/large-fixtures.json"
+        manifest.write_text(json.dumps({
+            "schema": 1,
+            "archive_sha256": hashlib.sha256(self.archive.read_bytes()).hexdigest(),
+            "files": {name: hashlib.sha256(data).hexdigest() for name, data in self.files.items()},
+        }), encoding="utf-8")
+        roots = patch.multiple(prepare_large, ROOT=self.dst, TASKS=self.dst / "bench/tasks",
+                               MANIFEST=manifest)
+        roots.start()
+        self.addCleanup(roots.stop)
+        offline = patch("urllib.request.urlopen", side_effect=AssertionError("network access"))
+        offline.start()
+        self.addCleanup(offline.stop)
+
+    def cli(self, *args, failure=None):
+        with patch.object(sys, "argv", ["prepare_large.py", *map(str, args)]), \
+                patch("sys.stdout", new_callable=io.StringIO) as out, \
+                patch("sys.stderr", new_callable=io.StringIO) as err:
+            if failure is None:
+                prepare_large.main()
+                self.assertEqual(out.getvalue(), "Verified 4 large benchmark files.\n")
+                self.assertEqual(self.contents(), self.files)
+            else:
+                before = self.contents()
+                with self.assertRaises(SystemExit) as exit_code:
+                    prepare_large.main()
+                self.assertNotEqual(exit_code.exception.code, 0)
+                self.assertIn(failure, err.getvalue())
+                self.assertEqual(self.contents(), before)
+
+    def contents(self):
+        return {name: (self.dst / name).read_bytes() for name in self.files
+                if (self.dst / name).is_file()}
+
+    def test_only_outputs_are_reused_and_repeating_is_a_no_op(self):
+        stale = self.src / "bench/tasks/01-fizzbuzz/tests/3.in"
+        stale.write_bytes(b"not a generated input")
+        self.cli("--from-worktree", self.src)
+        for name in self.files:
+            os.utime(self.dst / name, (1000000000, 1000000000))
+            if name.endswith(".out"):
+                self.assertFalse((self.dst / name).samefile(self.src / name))
+        self.cli("--from-worktree", self.src)
+        self.assertEqual(stale.read_bytes(), b"not a generated input")
+        for name in self.files:
+            self.assertEqual((self.dst / name).stat().st_mtime, 1000000000)
+
+    def test_validation_precedes_any_write(self):
+        name = "bench/tasks/02-primes/tests/3.out"
+        (self.src / name).unlink()
+        self.cli("--from-worktree", self.src, failure="3.out")
+        (self.src / name).write_bytes(b"wrong")
+        self.cli("--from-worktree", self.src, failure="checksum")
+        (self.src / name).write_bytes(self.files[name])
+        with patch.dict(prepare_large.GENERATORS, g02=lambda *_: "wrong"):
+            self.cli("--from-worktree", self.src, failure="checksum")
+        (self.dst / name).write_bytes(b"keep this")
+        self.cli("--from-worktree", self.src, failure="refusing to overwrite")
+
+    def test_incomplete_destination_does_not_write_other_tasks(self):
+        directory = self.dst / "bench/tasks/02-primes/tests"
+        directory.rmdir()
+        self.cli("--from-worktree", self.src, failure="fixture directory")
+        directory.touch()
+        self.cli("--from-worktree", self.src, failure="fixture directory")
+
+    def test_select_one_distinct_source(self):
+        self.cli("--from-worktree", self.dst, failure="different source")
+        self.cli("--from-worktree", self.src, "--archive", self.archive, failure="--archive")
+
+    def test_worktree_refuses_linked_fixtures(self):
+        name = "bench/tasks/02-primes/tests/3.out"
+        output = self.src / name
+        try:
+            (self.dst / name).symlink_to(output)
+        except OSError as error:
+            self.skipTest(f"cannot create a test symlink: {error}")
+        self.cli("--from-worktree", self.src, failure="linked fixture")
+        (self.dst / name).unlink()
+        saved = output.rename(self.src / "saved.out")
+        output.symlink_to(saved)
+        self.cli("--from-worktree", self.src, failure="linked fixture")
+
+    def test_archive_and_download_still_require_the_pinned_zip(self):
+        self.cli("--archive", self.archive)
+        with patch("urllib.request.urlopen", return_value=io.BytesIO(self.archive.read_bytes())) as get:
+            self.cli()
+            get.assert_called_once_with(prepare_large.URL, timeout=60)
+        self.archive.write_bytes(b"wrong archive")
+        self.cli("--archive", self.archive, failure="checksum")
 
 
 if __name__ == "__main__":
