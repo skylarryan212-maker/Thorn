@@ -36,6 +36,7 @@ Run these from the checkout after installing the tool:
 | [catalogue](../examples/catalogue) | `thorn test`, `thorn build`, `./target/catalogue migrate race.db` | Incremental CSV and JSON Lines import into SQLite, recovery and indexed queries |
 | [lap_viewer](../examples/lap_viewer) | `thorn deps`, `python tools/package.py` | Tk desktop app and static WebAssembly browser app sharing one Thorn engine |
 | [laps](../examples/laps) | `thorn test`, `thorn run -- fixtures/laps.csv` | Validated synthetic records, stable JSON summaries, recoverable errors |
+| [paddock](../examples/paddock) | `thorn test`, `thorn build`, then follow the operator trial | Linux private request streams, mTLS proxy, independent team data, metrics, upgrades and rollback |
 | [pitwall](../examples/pitwall) | `thorn test`, `thorn run -- 0 2` | The actual port printed first, then two HTTP requests on loopback |
 | [pitwall_pool](../examples/pitwall_pool) | `thorn test`, `thorn run -- 0 3 4 32 2000` | Concurrent requests, lap summaries, overload and drain counters |
 | [telemetry](../examples/telemetry) | `thorn build`, `thorn test`, link two native consumers | Generated C API with a library-owned native decoder |
@@ -295,16 +296,18 @@ remain available. Errors use v1 `T!str`, `?`, `??` or `match`.
 | `std.process` | `status(program,argv)?` returns the exit code; `check(program,argv)?` also fails on nonzero status. Synchronous, no shell, inherits stdio/environment. At most 1,023 arguments, no NUL; OS size and encoding limits apply. |
 | `std.time` | `unix_ms()?` for wall time, `monotonic_ms()?` for intervals, `sleep_ms(ms)?` for 0 to 86,400,000 ms. |
 | `std.math` | `clamp`, `lerp`, `degrees`, `radians`, `hypot`, `gcd` and `mean` (rejects empty input). Ordinary checked integer overflow rules apply. |
-| `std.http` | `get(host,port,target)?`, `post(host,port,target,kind,body)?`, `listen(port)?`, `serve_one(handler)?`, `stop()`. [Synchronous example](../examples/pitwall/README.md). For concurrent dispatch use [`serve(limit,workers,queue,timeout_ms,handler)?`](tasks.md#serving-requests). |
+| `std.http` | `get(host,port,target)?`, `post(host,port,target,kind,body)?`, `listen(port)?`, `serve_one(handler)?`, `stop()`. [Synchronous example](../examples/pitwall/README.md). For concurrent dispatch use [`serve(limit,workers,queue,timeout_ms,handler)?`](tasks.md#serving-requests). For trusted proxy deployments see [`listen_private`, `serve_stream`, `body_line`, `stats`](tasks.md#request-streams). |
 | `std.tasks` | [`map(inputs,workers,queue,timeout_ms,work)?`](tasks.md) on UTF-8 messages; `worker`, `cancelled`, `wait`, `cancel`, `drain`. |
 
 ## Data streams and SQLite
 
 [Run the offline catalogue](../examples/catalogue) for a complete
 transaction, indexed queries and tested recovery steps. These modules
-are for native v1 projects, on the synchronous owner thread only. They
-do not add ambient file or database capabilities to a web build, a
-`no_alloc` kernel, a worker or a freestanding program. No new syntax.
+are for native v1 projects on the synchronous owner thread. Only
+`std.sqlite` is also available with request-local handles inside
+[`http.serve_stream`](tasks.md#request-streams). No file or database
+capabilities are added to a web build, a `no_alloc` kernel, ordinary
+workers or a freestanding program. No new syntax.
 All I/O operations return `T!str`. Preserve or handle the first error
 *and* release owned resources, including on a returned error:
 

@@ -21,10 +21,13 @@ static SqlModule th_sql_load(void) {
 }
 #endif
 
+#define TH_SQL_AVAILABLE 1
+#include <stdatomic.h>
 typedef struct sqlite3 sqlite3;
 typedef struct sqlite3_stmt sqlite3_stmt;
 typedef void (*ThSqlFree)(void *);
 #define TH_SQL_API(F) \
+    F(int,threadsafe,(void)) \
     F(int,open_v2,(const char *,sqlite3 **,int,const char *)) \
     F(int,close,(sqlite3 *)) \
     F(const char *,errmsg,(sqlite3 *)) \
@@ -77,9 +80,20 @@ typedef struct {
     unsigned count;
     uint64_t bound;
 } ThStatement;
-static ThConnection th_connections[TH_CONNECTIONS];
-static ThStatement th_statements[TH_STATEMENTS];
-static int64_t th_sql_serial;
+/* Calls normally happen on the owner. A private request scope may
+   also use SQLite after the owner loads and checks the system library.
+   Tables and scratch never cross threads. A copied numeric ID can never
+   alias an unrelated handle even when the same worker is reused. */
+static _Thread_local ThConnection th_connections[TH_CONNECTIONS];
+static _Thread_local ThStatement th_statements[TH_STATEMENTS];
+static _Atomic int64_t th_sql_serial;
+static int64_t th_sql_next(void) {
+    int64_t id=atomic_load(&th_sql_serial);
+    while (id<INT64_MAX) {
+        if (atomic_compare_exchange_weak(&th_sql_serial,&id,id+1)) return id+1;
+    }
+    return 0;
+}
 
 static sqlite3 *th_connection(int64_t id) {
     for (size_t i=0;i<TH_CONNECTIONS;i++)
@@ -97,14 +111,14 @@ static ThornResult th_sql_ok(const char *text) {
     return (ThornResult){true,text,strlen(text),NULL};
 }
 
-static ThornResult th_sql_id(void) {
-    static char token[32];
-    snprintf(token,sizeof token,"%lld",(long long)th_sql_serial);
+static ThornResult th_sql_id(int64_t id) {
+    static _Thread_local char token[32];
+    snprintf(token,sizeof token,"%lld",(long long)id);
     return th_sql_ok(token);
 }
 
 static ThornResult th_sql_error(sqlite3 *db,int code) {
-    static char text[512];
+    static _Thread_local char text[512];
     int n=snprintf(text,sizeof text,"SQLite (%d): %s",code,db ? sql_errmsg(db) : "cannot allocate database");
     if (n<0) return problem("SQLite error");
     if ((size_t)n>=sizeof text) {
@@ -121,7 +135,7 @@ ThornResult th_host_sql_open(ThornView path,bool create) {
     if (!path.len || path.len>4095 || memchr(path.data,0,path.len) ||
             (path.len>=5 && !memcmp(path.data,"file:",5))) return problem("expected a plain database path");
     if (!th_sql_ready()) return problem("SQLite 3 system library unavailable");
-    for (size_t i=0;i<TH_CONNECTIONS && th_sql_serial<INT64_MAX;i++) {
+    for (size_t i=0;i<TH_CONNECTIONS;i++) {
         if (th_connections[i].db) continue;
         char name[4096];
         memcpy(name,path.data,path.len);
@@ -136,8 +150,10 @@ ThornResult th_host_sql_open(ThornView path,bool create) {
         sql_limit(db,0,TH_VALUE_BYTES); /* SQLITE_LIMIT_LENGTH */
         sql_limit(db,1,65536);          /* SQLITE_LIMIT_SQL_LENGTH */
         sql_limit(db,9,TH_PARAMS);      /* SQLITE_LIMIT_VARIABLE_NUMBER */
-        th_connections[i]=(ThConnection){++th_sql_serial,db};
-        return th_sql_id();
+        int64_t token=th_sql_next();
+        if (!token) { sql_close(db); break; }
+        th_connections[i]=(ThConnection){token,db};
+        return th_sql_id(token);
     }
     return problem("SQLite connection limit reached");
 }
@@ -160,7 +176,7 @@ ThornResult th_host_sql_prepare(int64_t id,ThornView text) {
     sqlite3 *db=th_connection(id);
     if (!db) return problem("closed SQLite connection");
     if (!text.len || text.len>65536 || memchr(text.data,0,text.len)) return problem("invalid SQL text");
-    for (size_t i=0;i<TH_STATEMENTS && th_sql_serial<INT64_MAX;i++) {
+    for (size_t i=0;i<TH_STATEMENTS;i++) {
         ThStatement *s=&th_statements[i];
         if (s->stmt) continue;
         const char *tail=NULL;
@@ -175,8 +191,10 @@ ThornResult th_host_sql_prepare(int64_t id,ThornView text) {
             sql_finalize(stmt);
             return problem("expected one SQL statement with at most 32 parameters");
         }
-        *s=(ThStatement){++th_sql_serial,stmt,db,TH_READY,(unsigned)count,0};
-        return th_sql_id();
+        int64_t token=th_sql_next();
+        if (!token) { sql_finalize(stmt); break; }
+        *s=(ThStatement){token,stmt,db,TH_READY,(unsigned)count,0};
+        return th_sql_id(token);
     }
     return problem("SQLite statement limit reached");
 }
@@ -227,7 +245,7 @@ ThornResult th_host_sql_column(int64_t id,int64_t col) {
     ThStatement *s=th_statement(id);
     if (kind==1) {
         /* Do not convert a column in place and then rely on column_type. */
-        static char number[32];
+        static _Thread_local char number[32];
         snprintf(number,sizeof number,"%lld",sql_column_int64(s->stmt,(int)col));
         return th_sql_ok(number);
     }
@@ -257,3 +275,26 @@ ThornResult th_host_sql_finish(int64_t id) {
     *s=(ThStatement){0};
     return rc ? th_sql_error(db,rc) : th_sql_ok("");
 }
+
+#ifdef THORN_TASKS
+/* Fail the request rather than silently leak resources into the next
+   request. Closing after finalize also rolls back a pending transaction. */
+static bool th_sql_request_clean(void) {
+    bool clean=true;
+    for (size_t i=0;i<TH_STATEMENTS;i++) {
+        ThStatement *s=&th_statements[i];
+        if (!s->stmt) continue;
+        sql_finalize(s->stmt);
+        *s=(ThStatement){0};
+        clean=false;
+    }
+    for (size_t i=0;i<TH_CONNECTIONS;i++) {
+        ThConnection *c=&th_connections[i];
+        if (!c->db) continue;
+        if (sql_close(c->db)) abort(); /* all statements were finalized */
+        *c=(ThConnection){0};
+        clean=false;
+    }
+    return clean;
+}
+#endif

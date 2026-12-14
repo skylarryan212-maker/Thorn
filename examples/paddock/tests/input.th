@@ -1,0 +1,6 @@
+use api
+if api.parse("1,71200\n")?!=(1,71200):panic("valid row")
+for bad in ["1,71200","01,71200\n","0,71200\n","-1,71200\n","2,0\n","1,10,1\n","3,12345\r\n","α,80000\n"]:
+ match api.parse(bad):
+  Err(_):continue
+  Ok(_):panic("invalid row")

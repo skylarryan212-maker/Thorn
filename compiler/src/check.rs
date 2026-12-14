@@ -3757,6 +3757,9 @@ impl<'p> Checker<'p> {
                 name,
                 "std.tasks._map"
                     | "std.http._serve"
+                    | "std.http._stream"
+                    | "std.http._line"
+                    | "std.http._stats"
                     | "std.tasks._cancelled"
                     | "std.tasks._cancel"
                     | "std.tasks._drain"
@@ -4554,7 +4557,7 @@ impl<'p> Checker<'p> {
             .collect();
         if self.v1 {
             check_global_refs(&fns, &globals)?;
-            crate::task_check::check(&self.t, &fns)?;
+            crate::task_check::check(&self.t, &fns, self.bindings)?;
             crate::no_alloc::check(&self.t, &fns)?;
         }
         Ok(TProgram {

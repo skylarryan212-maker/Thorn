@@ -49,6 +49,9 @@ jobs:
         run: cargo +1.92.0 test --locked --workspace
       - name: Check concurrent service lifecycle on loopback
         run: python examples/pitwall_pool/tools/verify.py --thorn target/debug/thorn
+      - name: Check private streaming service and SQLite lifecycle
+        if: runner.os == 'Linux'
+        run: python examples/paddock/tools/verify.py --thorn target/debug/thorn
       - name: Install benchmark dependencies
         if: runner.os == 'Linux'
         run: python -m pip install -r bench/requirements.txt
