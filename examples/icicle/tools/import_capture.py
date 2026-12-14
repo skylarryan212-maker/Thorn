@@ -38,8 +38,10 @@ def decode(data):
     if not data or len(data) > MAX_BYTES:
         raise ValueError("empty or oversized capture")
     parts = data.splitlines(keepends=True)
-    if len(parts) < 4 or parts[0] != READY or any(len(line) > 64 for line in parts):
+    if parts[0] != READY or any(len(line) > 64 for line in parts):
         raise ValueError("missing reset marker or invalid record framing")
+    if len(parts) < 4:
+        raise ValueError("capture lacks a complete begin/end pair")
     opened, closed = BEGIN.fullmatch(parts[1]), END.fullmatch(parts[-1])
     if not opened or not closed:
         raise ValueError("capture lacks a complete begin/end pair")

@@ -217,6 +217,16 @@ def run(image, layout, out):
         raw = bytes(replay.output)
         outcome = replay.result(2, detail=0)
         result = check_capture(raw, samples)
+        if name == "single":
+            # A complete one-row body can end cleanly at LF and still be
+            # missing its footer. Report incompleteness, not a bad banner.
+            try:
+                decode(b"".join(raw.splitlines(keepends=True)[:-1]))
+            except ValueError as error:
+                require(str(error) == "capture lacks a complete begin/end pair",
+                        "truncated one-row capture reported the wrong error")
+            else:
+                raise ValueError("truncated one-row capture was accepted")
         require(0 < result.stack_touched <= outcome["write_depth_bytes"]
                 <= outcome["sp_depth_bytes"] <= 512, f"{name}: stack outside proof budget")
         require(0 < result.timer_ticks < 30_000_000 and
