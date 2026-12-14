@@ -40,6 +40,7 @@ Run these from the checkout after installing the tool:
 | Directory | Try | What to inspect |
 |---|---|---|
 | [catalogue](../examples/catalogue) | `thorn test`, `thorn build`, `./target/catalogue migrate race.db` | Incremental CSV and JSON Lines import into SQLite, recovery and indexed queries |
+| [heat_grid](../examples/heat_grid#phase-21-batched-thermal-trays) | `thorn test`, `thorn build`, `./target/heat_grid batch auto` | Ordered typed CPU workers, reusable OpenCL buffers, and a tested CPU fallback |
 | [lap_viewer](../examples/lap_viewer) | `thorn deps`, `python tools/package.py` | Tk desktop app and static WebAssembly browser app sharing one Thorn engine |
 | [laps](../examples/laps) | `thorn test`, `thorn run -- fixtures/laps.csv` | Validated synthetic records, stable JSON summaries, recoverable errors |
 | [paddock](../examples/paddock) | `thorn test`, `thorn build`, then follow the operator trial | Linux private request streams, mTLS proxy, independent team data, metrics, upgrades and rollback |

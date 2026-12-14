@@ -80,7 +80,7 @@ On Windows use `python` and append `.exe`. Omit `--gpu` on hosts without an
 accelerator; that run verifies the forced fallback and failure behavior, **not**
 GPU execution. To change the sweep, pass e.g.
 `--widths 96 128 160 192 --steps 32 --rounds 16`.
-# Phase 21 batched thermal trays
+## Phase 21 batched thermal trays
 
 One synthetic pipeline, several execution paths: smooth independent square
 thermal trays, then sum their output in a fixed order. This represents
@@ -147,4 +147,3 @@ an independent binary32 oracle. For the physical device pass use
 The Windows NVIDIA path measures host processes (including runtime and
 driver), device payload and warm/cold stages separately. See the [design
 and evidence](../../docs/decisions/phase-21.md) for measurement limits.
-

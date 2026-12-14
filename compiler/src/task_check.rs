@@ -43,11 +43,11 @@ pub fn check(types: &TypeTable, fns: &[TFn], bindings: &[crate::native::Binding]
                 });
             }
             let ret = fns[*id as usize].ret;
-            let success = match types.kind(ret) {
-                TyKind::Result(value, Ty::STR) => *value,
-                _ => ret,
-            };
             if matches!(op, TaskOp::MapF32(_)) {
+                let success = match types.kind(ret) {
+                    TyKind::Result(value, err) if matches!(types.kind(*err), TyKind::Str) => *value,
+                    _ => ret,
+                };
                 if !matches!(types.kind(success), TyKind::List(element)
                     if matches!(types.kind(*element), TyKind::Num(Num::F32)))
                 {
@@ -55,7 +55,10 @@ pub fn check(types: &TypeTable, fns: &[TFn], bindings: &[crate::native::Binding]
                         Diag::new(job.span, "a numeric worker must return [f32] or [f32]!str")
                     });
                 }
-            } else if success != Ty::STR {
+            } else if !matches!(
+                types.kind(ret),
+                TyKind::Str | TyKind::Result(Ty::STR, Ty::STR)
+            ) {
                 error.get_or_insert_with(|| {
                     Diag::new(job.span, "a worker must return str or str!str")
                 });

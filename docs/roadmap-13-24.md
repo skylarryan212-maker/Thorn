@@ -79,6 +79,7 @@ These are comparisons to ecosystems, not claims that a compiler alone supplies t
 - **Depends on:** 14–16 and known snapshot boundaries from 19. Starts from #24, #38 and #67. No forced LLVM move or mixed old/new caches.
 
 ### 21. Reusable multicore and GPU numerical computing
+- **Status:** [Implemented and measured on an RTX 4070](decisions/phase-21.md) with a CPU-only path. [#126](https://github.com/skylarryan212-maker/Thorn/issues/126) retains qualification on a second physical hardware family before any broader GPU support claim.
 - **Unlock:** Use typed reusable buffers for data-parallel kernels across CPU workers and an explicit accelerator path. Offer practical operators such as parallel maps/reductions with documented order, precision and cancellation. Expand the Phase 10 demonstration into a kernel interface with explicit transfers, ownership and synchronization.
 - **Flagship:** One numerical pipeline works on serial CPU, multicore CPU and a supported GPU without being rewritten per device.
 - **Done when:** Reference outputs agree within specified precision; report 1/2/4-worker scaling, transfer-inclusive and cold/warm GPU times, break-even sizes and host/device memory with fair Rust/C++ controls. Verify failure and CPU fallback and test a second available hardware family before broadening support claims.
