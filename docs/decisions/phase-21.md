@@ -45,6 +45,13 @@ dispatch, synchronization, readback or release failures. It also simulates
 a slow fence and invalid device output. This fixture is not a physical
 accelerator test.
 
+Independent review found that internal disposal dropped release errors,
+so a second close could let the CLI report successful fallback. The
+corrected bridge keeps a pending cleanup failure until explicit close,
+blocks reopening before the failure is observed, and reports both
+failures together. Combined partial setup, reserve and dispatch failures
+with failed release are checked in auto and strict modes.
+
 The independent Python binary32 reference checks full outputs at 3, 5, 17,
 19 and 23 per side, with odd/even passes, multiple trays and three seeds.
 Windows ran **167,244 cell comparisons** across Thorn serial, 1/2/4 workers,

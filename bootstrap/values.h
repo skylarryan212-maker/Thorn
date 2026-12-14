@@ -273,6 +273,30 @@ static B b_native_text(ThornResult value) {
     return b_result(b_s(copy),!value.ok);
 }
 #ifdef THORN_TASKS
+static ThornF32View b_native_input(B x);
+
+/* Numeric tasks use counted float bytes end to end, not UTF-8.
+   Each owner/worker expands the bytes into boxes in its own heap. */
+static B b_worker_f32_values(ThornView raw) {
+    B row={0};
+    const size_t n=raw.len/sizeof(float);
+    if (n) {
+        b_reserve(&row,(int64_t)n);
+        for (size_t i=0;i<n;++i) {
+            float value;
+            memcpy(&value,raw.data+i*sizeof value,sizeof value);
+            row.box->items[row.box->len++]=b_f(value);
+        }
+    }
+    return row;
+}
+static ThornResult b_worker_f32_reply(B row) {
+    ThornF32View data=b_native_input(row);
+    ThornResult reply=th_task_copy(true,(ThornView){(const char*)data.data,data.len*sizeof(float)});
+    if (data.data) rt_free((void*)data.data);
+    return reply;
+}
+
 /* The bootstrap boxes even scalar-only aggregates and closure environments.
    Rebuild these on the worker rather than retaining the owner's box: its
    reference count is not atomic. The checker rejects all managed fields. */
@@ -287,14 +311,19 @@ static B b_worker_capture(B source) {
         local.box->items[local.box->len++]=b_worker_capture(source.box->items[i]);
     return local;
 }
-static B b_worker_map(B batch,int64_t workers,int64_t depth,int64_t timeout,
-                      ThornJob job,const void *ctx) {
+static B b_worker_map_impl(B batch,int64_t workers,int64_t depth,int64_t timeout,
+                           ThornJob job,const void *ctx,bool numeric) {
     int64_t n=b_len(batch);
     ThornView *inputs=n?rt_calloc((size_t)n,sizeof(ThornView)):NULL;
     ThornResult *results=n?rt_calloc((size_t)n,sizeof(ThornResult)):NULL;
     for (int64_t j=0;j<n;++j) {
-        Str s=batch.box->items[j].s;
-        inputs[j]=(ThornView){str_ptr(s),(size_t)str_bytes(s)};
+        if (numeric) {
+            ThornF32View row=b_native_input(batch.box->items[j]);
+            inputs[j]=(ThornView){(const char*)row.data,row.len*sizeof(float)};
+        } else {
+            Str s=batch.box->items[j].s;
+            inputs[j]=(ThornView){str_ptr(s),(size_t)str_bytes(s)};
+        }
     }
     ThornResult reply=th_task_map(inputs,n,workers,depth,timeout,job,ctx,results);
     B result={0};
@@ -302,14 +331,28 @@ static B b_worker_map(B batch,int64_t workers,int64_t depth,int64_t timeout,
     else {
         B values={0};
         for (int64_t j=0;j<n;++j) {
-            B_LOCAL item=b_s(th_copy_result(&results[j]));
+            ThornResult *reply=&results[j];
+            B_LOCAL item=numeric ? b_worker_f32_values((ThornView){reply->data,reply->len})
+                                 : b_s(th_copy_result(reply));
+            if (numeric && reply->release) reply->release(reply->data);
             b_push(&values,item);
         }
         result=b_result(values,false);
     }
+    if (numeric)
+        for (int64_t j=0;j<n;++j)
+            if (inputs[j].data) rt_free((void*)inputs[j].data);
     rt_free(results);
     rt_free(inputs);
     return result;
+}
+static B b_worker_map(B batch,int64_t workers,int64_t depth,int64_t timeout,
+                      ThornJob job,const void *ctx) {
+    return b_worker_map_impl(batch,workers,depth,timeout,job,ctx,false);
+}
+static B b_worker_map_f32(B batch,int64_t workers,int64_t depth,int64_t timeout,
+                          ThornJob job,const void *ctx) {
+    return b_worker_map_impl(batch,workers,depth,timeout,job,ctx,true);
 }
 #endif
 static ThornU8View b_bytes_input(B x) {

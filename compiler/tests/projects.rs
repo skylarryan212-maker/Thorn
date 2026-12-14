@@ -901,28 +901,33 @@ fn heat_grid_handles_unavailable_devices_without_a_gpu() {
 
 #[test]
 fn heat_grid_selects_device_platform_and_discards_failed_dispatches() {
+    let scaffold = |project: &Scratch| {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/heat_grid");
+        fs::create_dir(project.0.join("native")).unwrap();
+        for path in [
+            "thorn.toml",
+            "src/grid.th",
+            "src/main.th",
+            "src/trays.th",
+            "native/bridge.abi",
+            "native/bridge.c",
+        ] {
+            fs::copy(root.join(path), project.0.join(path)).unwrap();
+        }
+        let header = fs::read_to_string(root.join("native/opencl.h")).unwrap();
+        project.write(
+            "native/opencl.h",
+            &format!("{header}\n{}", include_str!("fixtures/heat_grid_opencl.h")),
+        );
+    };
     let d = Scratch::project();
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/heat_grid");
-    fs::create_dir(d.0.join("native")).unwrap();
-    for path in [
-        "thorn.toml",
-        "src/grid.th",
-        "src/main.th",
-        "src/trays.th",
-        "native/bridge.abi",
-        "native/bridge.c",
-    ] {
-        fs::copy(root.join(path), d.0.join(path)).unwrap();
-    }
-    let header = fs::read_to_string(root.join("native/opencl.h")).unwrap();
-    d.write(
-        "native/opencl.h",
-        &format!("{header}\n{}", include_str!("fixtures/heat_grid_opencl.h")),
-    );
+    scaffold(&d);
     d.ok(&["build"]);
-    let run = |args: &[&str], failure| {
+    let run_project = |project: &Scratch, args: &[&str], failure: &str| {
         Command::new(
-            d.0.join("target")
+            project
+                .0
+                .join("target")
                 .join(format!("heat_grid{}", std::env::consts::EXE_SUFFIX)),
         )
         .args(args)
@@ -931,6 +936,7 @@ fn heat_grid_selects_device_platform_and_discards_failed_dispatches() {
         .output()
         .unwrap()
     };
+    let run = |args: &[&str], failure: &str| run_project(&d, args, failure);
     let legacy = |mode, failure| run(&[mode, "3", "3", "1"], failure);
     let ok = legacy("compare", "");
     let out = String::from_utf8_lossy(&ok.stdout);
@@ -1001,6 +1007,7 @@ fn heat_grid_selects_device_platform_and_discards_failed_dispatches() {
     assert_eq!(cells(&ok), oracle);
     assert!(String::from_utf8_lossy(&ok.stdout).contains("batch_device_bytes 216"));
     for (failure, reason, timeout) in [
+        ("setup", "cannot create GPU kernel", "0"),
         ("reserve", "batch GPU allocation", "0"),
         ("upload", "batch GPU upload", "0"),
         ("dispatch", "batch GPU dispatch", "0"),
@@ -1021,6 +1028,33 @@ fn heat_grid_selects_device_platform_and_discards_failed_dispatches() {
         );
         assert_eq!(cells(&fallback), oracle);
     }
+    for (failure, reason) in [
+        ("dispatch_release", "batch GPU dispatch"),
+        ("reserve_release", "batch GPU allocation"),
+        ("setup_release", "cannot create GPU kernel"),
+    ] {
+        for mode in ["auto", "gpu", "compare"] {
+            let out = batch(mode, failure, "0");
+            let err = String::from_utf8_lossy(&out.stderr);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.code() == Some(1)
+                    && err.contains(reason)
+                    && err.contains("GPU batch cleanup failed")
+                    && !stdout
+                        .lines()
+                        .any(|s| s.starts_with("fallback ") || s.starts_with("batch ")),
+                "{failure} {mode}: {out:?}"
+            );
+            assert!(cells(&out).is_empty());
+        }
+    }
+    let legacy_setup = legacy("auto", "setup_release");
+    assert!(
+        legacy_setup.status.code() == Some(101)
+            && String::from_utf8_lossy(&legacy_setup.stderr).contains("GPU cleanup failed"),
+        "{legacy_setup:?}"
+    );
     let closed = batch("gpu", "release", "0");
     assert!(
         !closed.status.success()
@@ -1035,13 +1069,32 @@ fn heat_grid_selects_device_platform_and_discards_failed_dispatches() {
         "{timeout:?}"
     );
 
-    d.write(
+    // Use a different project for the direct ABI exercise. The standalone
+    // compiler deliberately refuses to replace a different existing output.
+    let direct = Scratch::project();
+    scaffold(&direct);
+    direct.write(
         "src/main.th",
         r#"use native
 refuse(x:str!str)=
  match x:
   Ok(_):panic("bad batch operation accepted")
   Err(_):()
+if (args[0]??"")=="combined":
+ native.batch_open()?
+ native.batch_reserve(3,1)?
+ seed:[f32]=[1.0]*9
+ native.batch_upload(seed)?
+ refuse(native.batch_run(2,0))
+ if native.batch_bytes()!=0:panic("storage not discarded")
+ refuse(native.batch_open())
+ refuse(native.open())
+ first=native.close()
+ second=native.close()
+ if first||!second:panic("cleanup error lost or repeated")
+ native.batch_open()?
+ if !native.close():panic("cannot open a fresh session after reporting failure")
+ exit(0)
 if native.batch_bytes()!=0:panic("hidden reservation")
 refuse(native.batch_run(1,0))
 native.batch_open()?
@@ -1071,7 +1124,9 @@ native.batch_reserve(3,1)?
 if !native.close():panic("reuse after close")
 "#,
     );
-    d.ok(&["build"]);
-    let lifecycle = run(&[], "");
+    direct.ok(&["build"]);
+    let lifecycle = run_project(&direct, &[], "");
     assert!(lifecycle.status.success(), "{lifecycle:?}");
+    let combined = run_project(&direct, &["combined"], "dispatch_release");
+    assert!(combined.status.success(), "{combined:?}");
 }

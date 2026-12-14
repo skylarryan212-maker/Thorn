@@ -51,6 +51,7 @@ pack(input:[[f32]],side:int,&out:[f32]):()!str=
   for value in tile:
    out[cell]=value
    cell+=1
+ ()
 
 sum(rows:[[f32]]):float=
  s=0.0
@@ -120,7 +121,7 @@ _run(options:[str]):()!str=
     use_gpu=true
    Err(e):
     if mode!="auto":return Err(e)
-    if !native.close():return Err("GPU batch cleanup failed")
+    if !native.close():return Err(e+"; GPU batch cleanup failed")
     print("fallback",e)
  for round in range(rounds):
   input=seed(side,count,round)?
@@ -152,7 +153,7 @@ _run(options:[str]):()!str=
       gpu_ns=_elapsed(start)?
      Err(e):
       if mode!="auto":return Err(e)
-      if !native.close():return Err("GPU batch cleanup failed")
+      if !native.close():return Err(e+"; GPU batch cleanup failed")
       use_gpu=false
       print("fallback",e)
   if !use_gpu&&!a:
@@ -173,8 +174,12 @@ _run(options:[str]):()!str=
      for x in tile:print("cell",float(x))
  print("batch_device_bytes",device_bytes)
  print("host_peak_kib",native.host_peak_kib())
+ ()
 
 cli(options:[str]):()!str=
  report=_run(options)
- if !native.close():return Err("GPU batch cleanup failed")
+ if !native.close():
+  match report:
+   Err(e):return Err(e+"; GPU batch cleanup failed")
+   Ok(_):return Err("GPU batch cleanup failed")
  report

@@ -130,13 +130,16 @@ one private host readback buffer, then repeat:
    call. CPU cancellation is also cooperative, at stencil-step boundaries.
 3. Read the completed slot back synchronously. The bridge must validate
    the result before Thorn copies it into a new list. A later read or
-   close cannot change that result. Close releases both device allocations
-   and the session even when one release reports a failure.
+   close cannot change that result. Close attempts to release both device
+   allocations and the session even when one release reports a failure.
 
 No data are shared across Thorn workers or held by the GPU without an
 explicit upload. A bad stage/shape is rejected without advancing the stage.
 A driver failure invalidates the session; there is no partial output.
-The final process status also reports failed cleanup. The kernel is a
+If internal disposal reports a release failure, the next explicit close
+reports it once before a session can be opened again. The CLI reports the
+operation and cleanup errors together instead of falling back after failed
+cleanup. The kernel is a
 registered implementation in the trusted example bridge, not a general
 runtime GPU-program executor. The original single-grid commands still work.
 

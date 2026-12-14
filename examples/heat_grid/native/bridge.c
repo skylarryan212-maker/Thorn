@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+/* The standalone compiler provides ABI types rather than app prototypes. */
+int64_t th_user_now(void);
 #include "opencl.h"
 
 static const char *source =
@@ -43,6 +45,7 @@ static Program program;
 static Kernel kernel;
 static char message[640];
 static int64_t payload;
+static bool cleanup_failed;
 int64_t th_user_device_bytes(void) { return payload; }
 
 enum Phase { UNRESERVED, READY, UPLOADED, COMPLETE };
@@ -57,7 +60,7 @@ static struct {
     int64_t bytes;
 } batch;
 
-bool th_user_close(void) {
+static bool release_session(void) {
     bool ok = true;
     for (size_t i = 0; i < 2; ++i)
         if (batch.slots[i] && ReleaseMemObject(batch.slots[i])) ok = false;
@@ -76,8 +79,21 @@ bool th_user_close(void) {
     return ok;
 }
 
+/* Internal error paths clear handles to avoid double release, but the
+   owner must still observe a failed release before trying again. */
+static void discard_session(void) {
+    if (!release_session()) cleanup_failed = true;
+}
+
+bool th_user_close(void) {
+    discard_session();
+    const bool ok = !cleanup_failed;
+    cleanup_failed = false;
+    return ok;
+}
+
 static ThornResult unavailable(const char *what, Status code) {
-    th_user_close();
+    discard_session();
     snprintf(message, sizeof message, "%s (%d)", what, (int)code);
     return (ThornResult){false, message, strlen(message), NULL};
 }
@@ -127,7 +143,8 @@ static ThornResult open_kernel(const char *code, const char *entry) {
 }
 
 ThornResult th_user_open(void) {
-    if (!th_user_close())
+    discard_session();
+    if (cleanup_failed)
         return (ThornResult){false, "GPU cleanup failed", sizeof("GPU cleanup failed")-1, NULL};
     return open_kernel(source, "heat");
 }
@@ -207,13 +224,14 @@ static ThornResult batch_error(const char *why, Status status, bool dispose) {
         /* A submitted command must finish (or report failure) before its
            storage is released. Never expose output from a failed session. */
         if (queue) Finish(queue);
-        th_user_close();
+        discard_session();
     }
     snprintf(message, sizeof message, "%s (%d)", why, (int)status);
     return (ThornResult){false, message, strlen(message), NULL};
 }
 
 ThornResult th_user_batch_open(void) {
+    if (cleanup_failed) return batch_error("GPU batch cleanup failed", 0, false);
     if (module) return batch_error("GPU session already open", 0, false);
     ThornResult result = open_kernel(tray_source, "trays");
     batch.open = result.ok;

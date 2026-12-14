@@ -35,10 +35,18 @@ static Context context_for_test(const intptr_t *props, const Device *devices, St
     *err = 0;
     return (Context)&objects[0];
 }
+static Kernel kernel_for_test(Program program, Status *err) {
+    if (simulate("setup") || simulate("setup_release")) {
+        *err = -5;
+        return NULL;
+    }
+    *err = 0;
+    return (Kernel)program;
+}
 static Buffer allocate_for_test(size_t bytes, Status *err) {
     if (bytes < 9*sizeof(float) || bytes > sizeof cells[0] ||
         bytes%(9*sizeof(float)) || allocated == 2) abort();
-    if (allocated == 1 && simulate("reserve")) {
+    if (allocated == 1 && (simulate("reserve") || simulate("reserve_release"))) {
         *err = -5;
         return NULL;
     }
@@ -57,7 +65,7 @@ static Status step_for_test(UInt dims, const size_t *global) {
     if (!width || count != values || buffers[0] == buffers[1]) abort();
     if (dims == 3 && (global[0] != width || global[1] != width)) abort();
     finished = 0;
-    if (++dispatched == 2 && simulate("dispatch")) return -5;
+    if (++dispatched == 2 && (simulate("dispatch") || simulate("dispatch_release"))) return -5;
     const float *src = (const float *)buffers[0];
     float *dst = (float *)buffers[1];
     memcpy(dst, src, values*sizeof(float));
@@ -78,8 +86,12 @@ static Status release_for_test(Buffer buf) {
     int slot = buf == (Buffer)cells[0] ? 1 : buf == (Buffer)cells[1] ? 2 : 0;
     if (!slot || (released & slot)) abort();
     released |= slot;
-    if (simulate("dispatch") && !finished) abort();
-    return simulate("release") ? -5 : 0;
+    if ((simulate("dispatch") || simulate("dispatch_release")) && !finished) abort();
+    return (simulate("release") || simulate("dispatch_release") || simulate("reserve_release")) ? -5 : 0;
+}
+static Status release_context_for_test(Context context) {
+    if (context != (Context)&objects[0]) abort();
+    return simulate("setup_release") ? -5 : 0;
 }
 static void unload_for_test(void) {
     if (released != (1 << allocated)-1) abort();
@@ -112,7 +124,7 @@ static Status finish_for_test(void) {
 #define CreateCommandQueue(c,d,f,e) ((Queue)c)
 #define CreateProgramWithSource(c,n,s,l,e) ((Program)c)
 #define BuildProgram(...) 0
-#define CreateKernel(p,n,e) ((Kernel)p)
+#define CreateKernel(p,n,e) kernel_for_test(p,e)
 #define CreateBuffer(c,f,n,p,e) allocate_for_test(n,e)
 #define GetMemObjectInfo(b,k,n,v,z) (*(v) = values*sizeof(float), 0)
 #define EnqueueWriteBuffer(q,b,f,o,n,d,...) transfer_for_test(f,b,d,n,false)
@@ -124,4 +136,4 @@ static Status finish_for_test(void) {
 #define ReleaseKernel(k) 0
 #define ReleaseProgram(p) 0
 #define ReleaseCommandQueue(q) 0
-#define ReleaseContext(c) 0
+#define ReleaseContext(c) release_context_for_test(c)
