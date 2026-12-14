@@ -489,12 +489,12 @@ python eval/phase6/regrade.py                      # grade every published Phase
 
 Thorn needs a C compiler: `clang` or `gcc` on PATH, or `python -m ziglang cc` from the benchmark requirements. `THORN_CC` picks one explicitly, and on Unix `THORN_CACHE` selects the parent of the private build cache. Windows builds use private temporary workspaces.
 
-### Replaying the arithmetic and map property tests
+### Replaying the arithmetic, map and Unicode slice property tests
 
-[Issue #59](https://github.com/skylarryan212-maker/Thorn/issues/59) adds two
-hosted families alongside `bench/guardfuzz`. Run both with
-`cargo test --locked -p thorn --test signed_divmod --test map_order -- --nocapture`
-or the usual workspace suite. Both use the normal Thorn CLI and C toolchain
+[Issue #59](https://github.com/skylarryan212-maker/Thorn/issues/59) adds three
+hosted families alongside `bench/guardfuzz`. Run them with
+`cargo test --locked -p thorn --test signed_divmod --test map_order --test unicode_slice -- --nocapture`
+or the usual workspace suite. All use the normal Thorn CLI and C toolchain
 with seeds 23, 59 and 20261213.
 
 - [Signed arithmetic](compiler/tests/signed_divmod.rs) compares `//` and `%`
@@ -504,6 +504,13 @@ with seeds 23, 59 and 20261213.
   then removes and reinserts the key. Its position must be last in the
   changed map and unchanged in the copy. Inputs are map size (1–257)
   and the key's original zero-based position.
+- [Unicode slicing](compiler/tests/unicode_slice.rs) checks two signed bounds on
+  a six-scalar string with all four UTF-8 widths and a combining mark. The
+  Rust `chars()` model counts negative bounds from the end and selects only
+  existing positions in `[lo,hi)`, clipping out-of-range bounds and leaving
+  reversed slices empty. Two integers encode the selected scalars exactly,
+  three per column at most. Each seed replays all 225 bound pairs in −7…7
+  plus 64 cases with a wider bound (up to ±4096).
 
 The [shared reducer](compiler/tests/pair_cases/mod.rs) tries a single row
 and smaller valid inputs. A wrong answer must reproduce with the same
@@ -511,4 +518,4 @@ error direction in each output column. If removing other rows loses
 the failure, it keeps the original batch. Review the temporary `.th`,
 `.in` and model-generated `.out` files before copying them to `tests/run/`.
 Build, process and I/O failures fail separately and are not reduced.
-The truncation and key-position controls inject mock responses only.
+The truncation, key-position and dropped-mark controls inject mock responses only.
