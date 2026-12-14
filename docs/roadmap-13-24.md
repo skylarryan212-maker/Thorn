@@ -1,11 +1,11 @@
 # Thorn roadmap proposal: Phases 13–24
-December 13, 2026 · Phase 13 outside trial pending; 14–15 merged; Phase 16 candidate; 17–24 planned
+December 13, 2026 · Phase 13 outside trial pending; 14–16 merged; Phase 17 operator trial pending; 18–24 planned
 
 ## What the next twelve phases are for
 
 The first twelve phases proved a wide range of capabilities, often through one intentionally narrow example. The next twelve make those capabilities usable and supportable by people who didn't write the compiler. The gap is mostly libraries, tooling, interfaces and operational reliability, not a need to redesign Thorn's syntax or replace its C backend.
 
-**Baseline:** [Thorn main at the Phase 12 merge](https://github.com/skylarryan212-maker/Thorn/tree/b4eaae7538a97ae9152fa1b75b372445331adfc4), [roadmap](https://github.com/skylarryan212-maker/Thorn/blob/b4eaae7538a97ae9152fa1b75b372445331adfc4/docs/roadmap.md), [project docs](https://github.com/skylarryan212-maker/Thorn/blob/b4eaae7538a97ae9152fa1b75b372445331adfc4/docs/projects.md), and [62-idea catalogue](https://github.com/skylarryan212-maker/Thorn/blob/b4eaae7538a97ae9152fa1b75b372445331adfc4/docs/idea-catalogue.md). Phase 6 is still open; the Phase 7 independent review (#69) is a separate follow-up. Keep Phase 4 performance work (#38) running independently.
+**Baseline:** [Thorn main at the Phase 12 merge](https://github.com/skylarryan212-maker/Thorn/tree/b4eaae7538a97ae9152fa1b75b372445331adfc4), [roadmap](https://github.com/skylarryan212-maker/Thorn/blob/b4eaae7538a97ae9152fa1b75b372445331adfc4/docs/roadmap.md), [project docs](https://github.com/skylarryan212-maker/Thorn/blob/b4eaae7538a97ae9152fa1b75b372445331adfc4/docs/projects.md), and [62-idea catalogue](https://github.com/skylarryan212-maker/Thorn/blob/b4eaae7538a97ae9152fa1b75b372445331adfc4/docs/idea-catalogue.md). Phase 6 is still open; see the [Phase 7 service review](decisions/phase-17.md#phase-7-review) for #69. Keep Phase 4 performance work (#38) running independently.
 
 ## What mature ecosystems do that Thorn doesn't yet
 
@@ -44,13 +44,14 @@ These are comparisons to ecosystems, not claims that a compiler alone supplies t
 - **Depends on:** 13–14 and Phase 8 distribution.
 
 ### 16. Build reliable data applications
-- **Status:** [Streaming and SQLite candidate](decisions/phase-16.md) under [#94](https://github.com/skylarryan212-maker/Thorn/issues/94). [Replay imports, queries and recovery](../examples/catalogue); [independent review](decisions/phase-16.md#independent-review) complete; verify the desktop matrix on the final head.
+- **Status:** [Streaming and SQLite](decisions/phase-16.md) merged in [#105](https://github.com/skylarryan212-maker/Thorn/pull/105) after [review](decisions/phase-16.md#independent-review) and the native matrix. [Replay imports, queries and recovery](../examples/catalogue).
 - **Unlock:** Programs can read large files incrementally, validate data and persist it without depending on one-off glue. Prioritize byte/text streams, CSV/JSON reader and writer APIs, explicit Unicode behavior, and a SQLite package with transactions and schema migrations. Grow other libraries from actual use.
 - **Flagship:** An offline race telemetry catalogue that imports a large log, indexes it, and answers queries after restart.
 - **Done when:** Verify identical results to an independent reference, bounded peak memory as inputs grow, clean handling of truncated input, transaction rollback on interrupted import, and migration plus downgrade/restore instructions. Test the same fixture on all supported desktops.
 - **Depends on:** 14–15. **Parallel option:** Develop the data API before the package index is finalized.
 
 ### 17. Deploy and operate a web service
+- **Status:** [Paddock candidate](../examples/paddock) under [#106](https://github.com/skylarryan212-maker/Thorn/issues/106). [Evidence and limits](decisions/phase-17.md). A real independent operator must still deploy and roll back. Automated runs do not count.
 - **Unlock:** Ship a long-running Thorn backend with request streaming, backpressure, cancellation, metrics and predictable upgrades. Extend Phase 7 rather than rewrite it. Use an established TLS proxy and external identity provider; package the deployment and document its threat and trust boundaries.
 - **Flagship:** Deploy a multi-user telemetry API backed by Phase 16 storage. It survives traffic bursts, client disconnects, storage outages, shutdown and restart.
 - **Done when:** Resolve or document #69's concurrency review findings. An independent operator deploys and rolls back; sustained load verifies bounded queues, p95/p99, RAM and recovery; permissions and data isolation have automated tests. Report runtime versus an equivalent Go or Rust service without weakening the peer.
@@ -104,4 +105,4 @@ These are comparisons to ecosystems, not claims that a compiler alone supplies t
 - **Separate the claims:** Correctness and compatibility are prerequisites. Report run time, memory, build time or AI tokens only for the actual measured workload, with matched controls. Favor measurable user benefits over feature counts. Avoid changing syntax just to shrink a code sample.
 - **Parallel work:** Phase 6 and performance can continue independently of Phase 13. After 14, 15/16 groundwork can overlap; 18 and 19 can proceed once their respective dependencies exist. 21 and 22 share interfaces but don't depend on each other's hardware. Preserve the roadmap's milestones as capability labels, not rigid start dates.
 - **Use the catalogue:** #57/#58 and catalogue IDs 1–3, 5–6, 9, 38–39 feed Phase 19; IDs 4, 17, 41–43 feed 19/20 only when evidence supports them; IDs 11–19, 44–45, 48–50 and 59 feed 23 with narrow scopes; IDs 21–36, 51–53 and 61 stay mostly under continuous performance (#38), with practical 20/21 deliverables. Reproducibility (#62 in the catalogue) spans 13, 15 and 24. General proof, automatic algorithm search/offload, new backends, and full compiler replacement stay research, not mandatory.
-- **Next:** Get an independent tester through the Phase 13 release trial and verify the Phase 16 catalogue on the native matrix. The Phase 15 signed HTTPS replay currently targets Linux only. In parallel, keep the Phase 6 methodology independent and finish the Phase 7 review before extending its service. Claim and scope implementation separately; listing a phase does not assign it.
+- **Next:** Get independent testers through the Phase 13 release trial and Phase 17 service trial. The Phase 15 signed HTTPS replay currently targets Linux only. In parallel, keep Phase 6 and performance work separate. Claim and scope implementation separately; listing a phase does not assign it.

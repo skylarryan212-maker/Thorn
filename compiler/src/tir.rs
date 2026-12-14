@@ -218,6 +218,9 @@ pub enum TExprKind {
 pub enum TaskOp {
     Map(FnId),
     Serve(FnId),
+    Stream(FnId),
+    Line,
+    Stats,
     Cancelled,
     Cancel,
     Drain,
@@ -333,7 +336,7 @@ impl Builtin {
     pub fn lambda(self) -> Option<FnId> {
         use Builtin::*;
         match self {
-            Task(TaskOp::Map(f) | TaskOp::Serve(f)) => Some(f),
+            Task(TaskOp::Map(f) | TaskOp::Serve(f) | TaskOp::Stream(f)) => Some(f),
             SumBy(f) | MinBy(f) | MaxBy(f) | SortBy(f) | MapF(f) | Filter(f) | Fold(f) | Any(f)
             | All(f) | CountBy(f) | FindBy(f) | GroupBy(f) => Some(f),
             _ => None,

@@ -108,3 +108,57 @@ UTF-8, fixed lengths, 16 KiB headers, 1 MiB bodies, one request per connection.
 It does not offer end-to-end encryption, durable work queues, exactly-once
 delivery, rate limiting, authentication or per-request memory isolation.
 See [design and measurements](decisions/phase-7.md).
+
+## Request streams
+
+The [Paddock candidate](../examples/paddock) uses the same worker pool,
+FIFO, signal handling, deadline, response limit and cooperative cancellation,
+but permits a request to be consumed before the upload completes:
+
+```
+use std.http
+route(r:http.Request):http.Response=
+ match http.body_line():
+  Err(_):http.Response(400,"text/plain","bad line")
+  Ok(line):http.Response(200,"text/plain",line)
+http.listen_private()?
+print(http.serve_stream(0,4,16,5000,route)?)
+```
+
+* `http.listen_private():()!str` binds `thorn-http.sock` in a Linux
+  working directory owned by the effective user and mode 0700. It
+  refuses to replace an existing entry; stop removes the listener.
+  This is a same-account trust boundary, **not** client authentication.
+  Only the configured proxy should supply actor headers. Ordinary
+  `listen` binds TCP loopback: other local processes can reach it.
+* `http.serve_stream(limit,workers,queue,timeout_ms,handler):str!str`
+  takes over an idle listener. The request has an empty `body`; headers
+  are available immediately. The stream accepts at most 8 MiB by
+  Content-Length. Missing length means no body. No transfer encodings.
+  The response still uses the ordinary bounded UTF-8 wire format.
+* `http.body_line():str!str` reads at most 4,096 **bytes** through
+  and including LF; empty means declared end. Missing final LF,
+  invalid UTF-8, disconnect before the expected bytes, cancellation and
+  oversize lines are errors. Return on error, do not treat it as EOF.
+  Read through EOF before committing a batch. Reading doesn't reserve
+  a whole body: a 16 KiB receive window plus one line per active reader.
+* `http.stats():str!str` snapshots JSON **inside** a streaming handler.
+  Counters above plus `active`, `queued`, `lines`, `status_4xx` and
+  `status_5xx`. Accepted work includes the sampler itself. Lines count
+  LF-delimited items pulled, including input later rejected. Application
+  status counters count written responses, not overload/deadline replies.
+  Neither method exposes another connection's data. On the owner these
+  functions return an error; ordinary worker scopes cannot call them.
+* Only this scope permits `std.sqlite` host calls. Handles are thread-
+  and request-local. The application must finalize and close each handle.
+  Leftovers are finalized and closed at callback return, rolling back
+  unfinished transactions and failing the reply. This **does not** reverse
+  a completed commit. The compiler checks shared helpers separately for
+  different worker kinds. No other native, filesystem or arbitrary network
+  effects are authorized. SQLite operations may block; check cancellation
+  during long jobs and bound both lock waits and query work.
+* Use a system [SQLite build with threading support](https://www.sqlite.org/threadsafe.html).
+  The owner loads the dynamic API before starting workers and rejects a
+  build compiled without mutex support. Keep the system threading mode;
+  do not reconfigure SQLite from another host library.
+  [Qualification and remaining limits](decisions/phase-17.md).

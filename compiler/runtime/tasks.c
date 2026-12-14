@@ -38,14 +38,15 @@ typedef struct {
     Socket socket;
 } Item;
 typedef struct Group Group;
+typedef struct Body Body;
 typedef struct {
     Group *group;
+    Body *body;
     int64_t number, deadline;
     Thread thread;
 } Worker;
 typedef enum { FINISHED, EXPIRED, CANCELLED, INVALID, FAILED, OUTCOMES } Outcome;
 
-#ifdef _WIN32
 enum { REJECTED_SOCKETS = 32, REJECT_GRACE_MS = 100 };
 typedef struct {
     Socket socket;
@@ -56,19 +57,17 @@ typedef struct {
     unsigned count;
 } Rejections;
 
-#endif
-
 struct Group {
     Lock mutex;
-#ifdef _WIN32
     Rejections replies;
-#endif
     Cond ready, space;
     Worker workers[MAX_WORKERS];
     int started;
     Item *queue;
     int cap, head, count, active, peak_active, peak_queue;
-    bool closed, server;
+    bool closed, server, streaming;
+    int64_t accepted, rejected, bad_request, unavailable;
+    uint64_t lines;
     atomic_bool cancel, drain;
     ThornJob run;
     const void *context;
@@ -303,6 +302,10 @@ static bool submit(Group *g, Item item) {
     while (!g->server && g->count == g->cap && !stopping(g))
         wait_for(&g->space, &g->mutex);
     bool accept = g->count < g->cap && !stopping(g) && !draining(g);
+    if (g->server) {
+        g->accepted++;
+        if (!accept) g->rejected++;
+    }
     if (accept) {
         g->queue[(g->head + g->count) % g->cap] = item;
         if (++g->count > g->peak_queue) g->peak_queue = g->count;
@@ -331,7 +334,7 @@ ThornResult th_task_map(const ThornView *in, int64_t n, int64_t workers,
 }
 
 
-/* The owner accepts only on the existing IPv4 loopback listener. Workers
+/* The owner accepts only on loopback or a private Unix socket. Workers
    exclusively own their socket from dequeue until close. All task I/O is
    nonblocking, including the overload response in the accepting thread. */
 #ifdef _WIN32
@@ -389,8 +392,103 @@ static void reject(Socket s, int status) {
         (void)send(s, reply, n, TH_MSG);
 }
 
-#ifdef _WIN32
-/* Winsock can reset a freshly rejected connection if the client is still
+/* A private streaming request has no global descriptor or shared body.
+   The header buffer doubles as the receive window. Only the returned line
+   is copied to the callback. request.body is always empty in this mode. */
+enum { LINE_LIMIT = 4096, STREAM_LIMIT = 8 * 1024 * 1024 };
+struct Body {
+    Socket socket;
+    size_t next, end, remaining;
+    bool bad;
+    char buf[HEADER_LIMIT + 1], line[LINE_LIMIT];
+};
+
+static int pull(Socket s, char *data, size_t n) {
+    while (task_io_ready(s, false)) {
+        int got = (int)recv(s, data, (int)n, 0);
+        if (got < 0 && transient()) continue;
+        return got;
+    }
+    return -1;
+}
+static ThornResult stream_head(Body *b) {
+    while (b->end < HEADER_LIMIT) {
+        size_t i = b->end > 3 ? b->end - 3 : 0;
+        int got = pull(b->socket, b->buf + b->end, HEADER_LIMIT - b->end);
+        if (got <= 0) break;
+        b->end += (size_t)got;
+        b->buf[b->end] = 0;
+        for (; i + 4 <= b->end; i++) {
+            if (memcmp(b->buf + i, "\r\n\r\n", 4)) continue;
+            size_t length, head = i + 4;
+            if (!content_size(b->buf, head, true, STREAM_LIMIT, &length) || b->end > length)
+                return problem("invalid streaming request");
+            b->next = head;
+            b->remaining = length - head;
+            return (ThornResult){true, b->buf, head, NULL};
+        }
+    }
+    return problem("missing or oversized HTTP head");
+}
+
+ThornResult th_task_line(void) {
+    Body *b = current ? current->body : NULL;
+    if (!b) return problem("not in a streaming request");
+    if (b->bad) return problem("request stream failed");
+    if (!b->remaining) return (ThornResult){true, "", 0, NULL};
+    size_t len = 0;
+    while (b->remaining && len < LINE_LIMIT && !th_task_cancelled()) {
+        if (b->next == b->end) {
+            size_t n = b->remaining < HEADER_LIMIT ? b->remaining : HEADER_LIMIT;
+            int got = pull(b->socket, b->buf, n);
+            if (got <= 0) break;
+            b->next = 0;
+            b->end = (size_t)got;
+        }
+        size_t n = b->end - b->next;
+        if (n > LINE_LIMIT - len) n = LINE_LIMIT - len;
+        const char *src = b->buf + b->next;
+        const char *lf = memchr(src, '\n', n);
+        if (lf) n = (size_t)(lf - src) + 1;
+        memcpy(b->line + len, src, n);
+        b->next += n;
+        b->remaining -= n;
+        len += n;
+        if (lf) {
+            Group *g = current->group;
+            lock(&g->mutex);
+            g->lines++;
+            unlock(&g->mutex);
+            /* th_copy_result validates UTF-8 before the next read. */
+            return (ThornResult){true, b->line, len, NULL};
+        }
+    }
+    b->bad = true;
+    return problem("request line incomplete, too long or cancelled");
+}
+
+ThornResult th_task_stats(void) {
+    if (!current || !current->body) return problem("not in a streaming request");
+    static _Thread_local char text[640];
+    Group *g = current->group;
+    lock(&g->mutex);
+    int n = snprintf(text, sizeof text,
+        "{\"active\":%d,\"queued\":%d,\"peak_active\":%d,\"peak_queue\":%d,"
+        "\"accepted\":%lld,\"rejected\":%lld,\"completed\":%lld,"
+        "\"expired\":%lld,\"cancelled\":%lld,\"invalid\":%lld,\"failed\":%lld,"
+        "\"lines\":%llu,\"status_4xx\":%lld,\"status_5xx\":%lld}",
+        g->active, g->count, g->peak_active, g->peak_queue,
+        (long long)g->accepted, (long long)g->rejected,
+        (long long)g->outcomes[FINISHED], (long long)g->outcomes[EXPIRED],
+        (long long)g->outcomes[CANCELLED], (long long)g->outcomes[INVALID],
+        (long long)g->outcomes[FAILED], (unsigned long long)g->lines,
+        (long long)g->bad_request, (long long)g->unavailable);
+    unlock(&g->mutex);
+    if (n < 0 || (size_t)n >= sizeof text) return problem("cannot report service counters");
+    return (ThornResult){true, text, (size_t)n, NULL};
+}
+
+/* Closing with unread data can reset a freshly rejected connection if the client is still
    writing. Keep a small, bounded set of write-half-closed connections alive
    briefly so the status can arrive. The accept loop never waits for a
    rejected client and doesn't retain its request. */
@@ -400,7 +498,7 @@ static void reap_rejected(Rejections *r) {
         Rejected item = r->entries[i];
         char discard[4096];
         int got = recv(item.socket, discard, sizeof discard, 0);
-        if (!got || (got < 0 && !transient()) || now >= item.until) {
+        if (!got || (got < 0 && !transient()) || now < 0 || now >= item.until) {
             th_close(item.socket);
             r->entries[i] = r->entries[--r->count];
         } else {
@@ -410,7 +508,12 @@ static void reap_rejected(Rejections *r) {
 }
 
 static void defer_rejected_close(Group *g, Socket s) {
-    if (shutdown(s, SD_SEND) == 0) {
+#ifdef _WIN32
+    int side = SD_SEND;
+#else
+    int side = SHUT_WR;
+#endif
+    if (shutdown(s, side) == 0) {
         lock(&g->mutex);
         Rejections *r = &g->replies;
         if (r->count < REJECTED_SOCKETS) {
@@ -422,14 +525,35 @@ static void defer_rejected_close(Group *g, Socket s) {
     }
     th_close(s);
 }
-#endif
 
 static Outcome process_http(Group *g, Item item) {
     Socket s = item.socket;
     ThornResult request = {0}, reply = {0};
-    if (!th_task_cancelled()) request = receive_http(s, true);
-    if (request.ok && !th_task_cancelled())
+    Body *body = NULL;
+    if (!th_task_cancelled()) {
+        if (!g->streaming) request = receive_http(s, true);
+        else {
+            body = calloc(1, sizeof *body);
+            if (!body) {
+                reject(s, 503);
+                defer_rejected_close(g, s);
+                return FAILED;
+            }
+            body->socket = s;
+            request = stream_head(body);
+        }
+    }
+    if (request.ok && !th_task_cancelled()) {
+        current->body = body;
         reply = g->run(g->context, (ThornView){request.data, request.len});
+        current->body = NULL;
+#ifdef TH_SQL_AVAILABLE
+        if (body && !th_sql_request_clean()) {
+            drop_text(reply);
+            reply = problem("unreleased request database");
+        }
+#endif
+    }
     Outcome outcome;
     int rejection = 0;
     if (stopping(g)) {
@@ -449,21 +573,26 @@ static Outcome process_http(Group *g, Item item) {
     } else {
         outcome = stopping(g) ? CANCELLED : expired(item.deadline) ? EXPIRED : FAILED;
     }
+    if (body && outcome == FINISHED && reply.len > 9) {
+        lock(&g->mutex);
+        if (reply.data[9] == '4') g->bad_request++;
+        if (reply.data[9] == '5') g->unavailable++;
+        unlock(&g->mutex);
+    }
+    bool unread = body && (body->remaining || !request.ok);
     drop_text(reply);
     drop_text(request);
+    free(body);
     if (rejection) reject(s, rejection);
-#ifdef _WIN32
-    if (rejection) defer_rejected_close(g, s);
-    else
-#endif
-    th_close(s);
+    if (rejection || unread) defer_rejected_close(g, s);
+    else th_close(s);
     return outcome;
 }
 
-ThornResult th_task_serve(int64_t limit, int64_t workers, int64_t queue,
-                          int64_t ms, ThornJob job, const void *ctx) {
+static ThornResult serve_pool(int64_t limit, int64_t workers, int64_t queue,
+                              int64_t ms, ThornJob job, const void *ctx, bool streaming) {
     if (listener == BAD || peer != BAD) return problem("serve requires an idle HTTP listener");
-    Group g = {.server=true, .run=job, .context=ctx};
+    Group g = {.server=true, .run=job, .context=ctx, .streaming=streaming};
     const char *err = NULL;
     if (limit < 0) err = "HTTP connection limit must be nonnegative";
     else if (ms < 1 || ms > 86400000) err = "HTTP timeout must be between 1 and 86400000 ms";
@@ -479,13 +608,11 @@ ThornResult th_task_serve(int64_t limit, int64_t workers, int64_t queue,
         finish_group(&g);
         return problem("cannot install HTTP stop handlers");
     }
-    int64_t accepted = 0, rejected = 0;
+    int64_t accepted = 0;
     while (accepted < (limit ? limit : INT64_MAX) && !stopping(&g) && !draining(&g)) {
-#ifdef _WIN32
         lock(&g.mutex);
         if (g.replies.count) reap_rejected(&g.replies);
         unlock(&g.mutex);
-#endif
         int r = ready(listener, false);
         if (r < 0) { err = "cannot wait for HTTP connections"; break; }
         if (!r || stopping(&g) || draining(&g)) continue;
@@ -504,32 +631,42 @@ ThornResult th_task_serve(int64_t limit, int64_t workers, int64_t queue,
         accepted++;
         if (!submit(&g, (Item){accepted, end, s})) {
             reject(s, 503);
-#ifdef _WIN32
             defer_rejected_close(&g, s);
-#else
-            th_close(s);
-#endif
-            rejected++;
         }
     }
-    th_host_stop();
+    if (th_host_stop() && !err) err = "cannot clean up listener";
     finish_group(&g);
-#ifdef _WIN32
     while (g.replies.count) {
         reap_rejected(&g.replies);
-        if (g.replies.count) Sleep(1);
+        if (g.replies.count) th_host_pause_ms(1);
     }
-#endif
     restore_signals(&old);
     if (err) return problem(err);
     char summary[512];
     int n = snprintf(summary, sizeof summary,
         "accepted=%lld rejected=%lld completed=%lld expired=%lld cancelled=%lld "
         "invalid=%lld failed=%lld peak_active=%d peak_queue=%d",
-        (long long)accepted, (long long)rejected, (long long)g.outcomes[FINISHED],
+        (long long)accepted, (long long)g.rejected, (long long)g.outcomes[FINISHED],
         (long long)g.outcomes[EXPIRED], (long long)g.outcomes[CANCELLED],
         (long long)g.outcomes[INVALID], (long long)g.outcomes[FAILED],
         g.peak_active, g.peak_queue);
     if (n < 0 || (size_t)n >= sizeof summary) return problem("cannot report service counters");
     return th_task_copy(true, (ThornView){summary, (size_t)n});
+}
+
+ThornResult th_task_serve(int64_t limit, int64_t workers, int64_t queue,
+                          int64_t ms, ThornJob job, const void *ctx) {
+    return serve_pool(limit, workers, queue, ms, job, ctx, false);
+}
+
+ThornResult th_task_stream(int64_t limit, int64_t workers, int64_t queue,
+                           int64_t ms, ThornJob job, const void *ctx) {
+#ifdef TH_SQL_AVAILABLE
+    /* Load once on the owner, before any worker can read the API table. */
+    if (!th_sql_ready() || !sql_threadsafe()) {
+        if (listener != BAD && peer == BAD) th_host_stop();
+        return problem("thread-safe SQLite unavailable");
+    }
+#endif
+    return serve_pool(limit, workers, queue, ms, job, ctx, true);
 }

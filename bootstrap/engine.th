@@ -1466,18 +1466,39 @@ applyfn(&g:G,&s:Scope,id:int):str=
  g.ns[id].key=arms.join("/")
  mark(&g,id,answer,"invoke",0)
 
+# Check the value shape, not its boxed bootstrap representation. Even an
+# HTTP handler capturing a single scalar sits inside a dispatch closure.
+# Its private copy must contain no managed payload or dynamic function.
+workercapture(g:G,ty:str):bool=
+ todo=[ty]
+ seen:{str:bool}={}
+ while todo.len>0:
+  t=todo.pop()
+  if scalar(t)||t=="b"||t in seen:continue
+  seen[t]=true
+  if t.starts("T"):
+   for field in elements(t):todo.push(field)
+  elif t.starts("E"):
+   todo.push(errtype(t))
+   todo.push(oktype(t))
+  elif t.starts("R")||t.starts("F")&&!("x" in t):
+   src=g.ns[int(t[1:])]
+   if src.k==29&&src.a<0:return false
+   count=src.k==29?src.a:max(0,src.id)
+   for j in range(count):
+    item=g.ns[src.cs[j]]
+    if item.a%2==1&&item.cs.len>0&&g.ns[item.cs[0]].k==26:return false
+    todo.push(item.ty)
+  else:return false
+ true
+
 # Explicit worker controls are available only to the compiler's bundled
 # tasks and HTTP libraries, never captured from a user-defined spelling.
 workertype(&g:G,n:N,ty:str):int=
- if !ty.starts("F")||"x" in ty:bad(n,"a task needs an exact function with no managed captures")
+ if !ty.starts("F")||!workercapture(g,ty):bad(n,"a task needs an exact function with no managed captures")
  tag=int(ty[1:])
  src=g.ns[tag]
  if src.unit in ["native","std/_host"]:bad(n,"a task cannot call host or native code")
- for j in range(max(0,src.id)):
-  arg=g.ns[src.cs[j]].ty
-  if plain(arg):continue
-  if arg.starts("F")&&!("x" in arg)&&g.ns[int(arg[1:])].id<=0:continue
-  bad(n,"a task needs an exact function with no managed captures")
  fn=resolvefn(&g,n,tag,["s"],"")
  scoped=check(&g,fn)
  if !(scoped.ret in ["s",resulttype("s","s")]):bad(n,"a worker must return str or str!str")
@@ -1488,13 +1509,15 @@ workertype(&g:G,n:N,ty:str):int=
 workereffects(g:G)=
  jobs:[int]=[]
  for node in g.ns:
-  if node.op in ["task_map","task_serve"]:jobs.push(node.id)
+  if node.op in ["task_map","task_serve","task_stream"]:jobs.push(node.id*2+(node.op=="task_stream"?1:0))
  seen:{int:bool}={}
  while jobs.len>0:
-  target=jobs.pop()
-  if target in seen:continue
-  seen[target]=true
-  f=g.ns[target]
+  key=jobs.pop()
+  if key in seen:continue
+  seen[key]=true
+  stream=key%2
+  f=g.ns[key//2]
+  if stream==1&&f.unit=="std/_host"&&f.op=="hostcall"&&f.key.starts("sql_"):continue
   if f.unit in ["native","std/_host"]:bad(f,"a task cannot call host or native code")
   todo=[f.cs[-1]]
   while todo.len>0:
@@ -1503,15 +1526,16 @@ workereffects(g:G)=
    if n.op=="global":why="read a top-level value"
    if n.op in ["stdin","args","@print","@read","@write","@read_e","@write_e"]:why="use process I/O or arguments"
    if n.op in ["@exit","@panic"]||n.op=="unpack"&&g.ns[n.cs[-1]].ty.starts("L"):why="exit or panic"
-   if n.op in ["task_map","task_serve"]:why="start another worker scope"
-   if n.op=="call":jobs.push(n.id)
+   if n.op in ["task_map","task_serve","task_stream"]:why="start another worker scope"
+   if stream==0&&n.op in ["@tc_line","@tc_stats"]:why="access a request stream"
+   if n.op=="call":jobs.push(n.id*2+stream)
    if n.op=="invoke":
     receiver=g.ns[n.cs[0]]
     if "/" in n.key:why="call a dynamic function"
     if receiver.op=="local"&&receiver.id<f.a//4:
      field=g.ns[f.cs[receiver.id]]
      if field.a%2==1&&field.cs.len>0&&g.ns[field.cs[0]].k==26:why="call a dynamic function"
-    for choice in n.key.split("/"):jobs.push(int(choice.split(":")[2]))
+    for choice in n.key.split("/"):jobs.push(int(choice.split(":")[2])*2+stream)
    if why!="":suggest(n,"a task cannot "+why,"keep effects in the owner; use worker-local values and return data or Err")
    for child in n.cs:todo.push(child)
 
@@ -1843,13 +1867,16 @@ callnode(&g:G,&s:Scope,id:int,hint:str):str=
   if unit=="std/tasks"&&name in ["_cancel","_cancelled","_worker","_wait","_drain"]:
    if (name=="_wait"?ts!=["i"]:ts.len!=0):bad(n,"unexpected task control arguments")
    return mark(&g,id,name=="_worker"?"i":"b","@tc"+name,first)
-  if unit=="std/tasks"&&name=="_map"||unit=="std/http"&&name=="_serve":
-   serve=name=="_serve"
+  if unit=="std/http"&&name in ["_line","_stats"]:
+   if ts.len!=0:bad(n,"unexpected stream arguments")
+   return mark(&g,id,resulttype("s","s"),"@tc"+name,first)
+  if unit=="std/tasks"&&name=="_map"||unit=="std/http"&&name in ["_serve","_stream"]:
+   serve=name!="_map"
    if ts.len!=5||ts[0]!=(serve?"i":"Ls")||ts[1:4]!=["i","i","i"]:bad(n,"invalid task arguments")
    tasksite=g.ns[n.cs[-1]]
    taskid=workertype(&g,tasksite,ts[4])
    g.ns[id].key=str(max(0,g.ns[int(ts[4][1:])].id))
-   return mark(&g,id,resulttype("s",serve?"s":"Ls"),serve?"task_serve":"task_map",taskid)
+   return mark(&g,id,resulttype("s",serve?"s":"Ls"),"task"+name,taskid)
  result=builtin(g,n,name,ts)
  mark(&g,id,result,"@"+name,first)
 
@@ -3026,7 +3053,7 @@ emitvalue(g:G,s:Scope,id:int,transfer:bool):str=
   return start+"transformed;}})"
  if op=="select":return "("+truth(g,s,cs[0])+"?"+value(g,s,cs[1])+":"+value(g,s,cs[2])+")"
  if op=="binary"&&n.key in ["&&","||"]:return "b_i("+truth(g,s,cs[0])+n.key+truth(g,s,cs[1])+")"
- first=op in ["call","record","variant","task_map","task_serve"]?1:op.starts("@")?n.id:0
+ first=op in ["call","record","variant","task_map","task_serve","task_stream"]?1:op.starts("@")?n.id:0
  ts:[str]=[]
  args0:[str]=[]
  borrow=op=="call"&&!writes(g,id)
@@ -3056,12 +3083,14 @@ emitvalue(g:G,s:Scope,id:int,transfer:bool):str=
  b=args0.len<2?"":args0[1]
  ty=ts.len==0?"":ts[0]
  out=""
- if op.starts("@tc_"):
+ if op in ["@tc_line","@tc_stats"]:
+  out="b_native_text(th_task"+op[3:]+"())"
+ elif op.starts("@tc_"):
   out="b_i(th_task"+op[3:]+"("+(a!=""?a+".n":"")+"))"
- elif op in ["task_map","task_serve"]:
+ elif op in ["task_map","task_serve","task_stream"]:
   pre+="rt_flush();"
   tail=","+b+".n,"+args0[2]+".n,"+args0[3]+".n,job"+str(n.id)+",&"+args0[4]+")"
-  out=op=="task_map"?"b_worker_map("+a+tail:"b_native_text(th_task_serve("+a+".n"+tail+")"
+  out=op=="task_map"?"b_worker_map("+a+tail:"b_native_text(th_"+op+"("+a+".n"+tail+")"
  elif op=="@print":
   for i in range(args0.len):
    if i>0:pre+="rt_putc(32);"
@@ -3371,16 +3400,17 @@ externalbody(fn:N,s:Scope,&out:[str])=
  for stmt in free:out.push(stmt)
  out.push("return converted;")
 
-# A worker sees an owned UTF-8 message. Capture slots are restricted to
-# scalars and exact zero-capture function tags; the closure envelope
-# itself is read-only until the owner's synchronous join completes.
+# Copy the checked capture slots into the worker. The owner keeps the
+# immutable source envelope alive until the synchronous join completes.
 jobbridge(g:G,n:N,&out:[str])=
  out.push("static ThornResult job"+str(n.id)+"(const void *context,ThornView input){{")
  out.push("if(!th_valid_utf8((const unsigned char*)input.data,input.len))return th_task_invalid_text();")
  out.push("B_LOCAL message=b_s(str_new(input.data,(int64_t)input.len));")
  params:[str]=[]
  for j in range(int(n.key)):
-  params.push("((const B*)context)->box->items["+str(j)+"]")
+  name="capture"+str(j)
+  out.push("B_LOCAL "+name+"=b_worker_capture(((const B*)context)->box->items["+str(j)+"]);")
+  params.push(name)
  params.push("message")
  out.push("B_LOCAL result=f"+str(n.id)+"("+params.join(",")+");")
  if g.checked[n.id].ret=="s":out.push("bool ok=true;Str text=result.s;")
@@ -3392,7 +3422,7 @@ generate(g:G,scopes:[Scope],main:Scope,unit:str):str=
  out:[str]=[]
  tasks=false
  for node in g.ns:
-  if node.op in ["task_map","task_serve"]||node.op.starts("@tc_"):tasks=true
+  if node.op in ["task_map","task_serve","task_stream"]||node.op.starts("@tc_"):tasks=true
  if g.library!=""&&("native" in g.done||"std/_host" in g.done||tasks):
   flags=("native" in g.done?"u":"-")+(tasks?"t":"std/_host" in g.done?"h":"-")
   out.push("/*abi:"+flags+"*/")
@@ -3414,7 +3444,7 @@ generate(g:G,scopes:[Scope],main:Scope,unit:str):str=
   if g.ns[id].k==31:out.push(signature(g,id)+";")
  linked:{int:bool}={}
  for node in g.ns:
-  if node.op in ["task_map","task_serve"]&&!(node.id in linked):
+  if node.op in ["task_map","task_serve","task_stream"]&&!(node.id in linked):
    jobbridge(g,node,&out)
    linked[node.id]=true
  i=0

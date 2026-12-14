@@ -415,7 +415,16 @@ impl<'p> Checker<'p> {
         let n = a.len();
         use crate::tir::TaskOp;
         match name {
-            "std.tasks._map" | "std.http._serve" => {
+            "std.http._line" | "std.http._stats" => {
+                self.arity(name, &a, 0, 0, span)?;
+                let op = if name == "std.http._line" {
+                    TaskOp::Line
+                } else {
+                    TaskOp::Stats
+                };
+                done!(B::Task(op), self.t.result(Ty::STR, Ty::STR))
+            }
+            "std.tasks._map" | "std.http._serve" | "std.http._stream" => {
                 self.arity(name, &a, 5, 5, span)?;
                 let map = name == "std.tasks._map";
                 let output = if map { self.t.list(Ty::STR) } else { Ty::STR };
@@ -432,6 +441,8 @@ impl<'p> Checker<'p> {
                 self.unify_at(expected, ret, a[4].span, "a worker returns str or str!str")?;
                 let op = if map {
                     TaskOp::Map(f)
+                } else if name == "std.http._stream" {
+                    TaskOp::Stream(f)
                 } else {
                     TaskOp::Serve(f)
                 };

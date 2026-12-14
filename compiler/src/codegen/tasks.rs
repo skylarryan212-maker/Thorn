@@ -13,7 +13,25 @@ impl<'a> Gen<'a> {
     ) -> Val {
         self.tasks = true;
         let id = match op {
-            TaskOp::Map(id) | TaskOp::Serve(id) => id,
+            TaskOp::Map(id) | TaskOp::Serve(id) | TaskOp::Stream(id) => id,
+            TaskOp::Line | TaskOp::Stats => {
+                let result = fx.tmp(self.cty(ty), ty, true);
+                let call = if op == TaskOp::Line {
+                    "th_task_line"
+                } else {
+                    "th_task_stats"
+                };
+                fx.line(&format!(
+                    "{{ ThornResult reply = {call}();
+                    Str text = th_copy_result(&reply);
+                    {result}.ok = reply.ok;
+                    if (reply.ok) {result}.u.v = text; else {result}.u.e = text; }}"
+                ));
+                return Val {
+                    c: result,
+                    owned: true,
+                };
+            }
             _ => {
                 let call = match op {
                     TaskOp::Cancelled => "th_task_cancelled()".into(),
@@ -34,10 +52,13 @@ impl<'a> Gen<'a> {
         fx.line("rt_flush();");
         fx.line(&format!("{{ {env} context = {context};"));
         let first = &a[0];
-        if matches!(op, TaskOp::Serve(_)) {
-            fx.line(&format!(
-                "ThornResult reply = th_task_serve({first}, {params});"
-            ));
+        if matches!(op, TaskOp::Serve(_) | TaskOp::Stream(_)) {
+            let call = if matches!(op, TaskOp::Stream(_)) {
+                "th_task_stream"
+            } else {
+                "th_task_serve"
+            };
+            fx.line(&format!("ThornResult reply = {call}({first}, {params});"));
             fx.line(&format!(
                 "Str text = th_copy_result(&reply);
                 {result}.ok = reply.ok;

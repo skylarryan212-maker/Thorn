@@ -273,6 +273,20 @@ static B b_native_text(ThornResult value) {
     return b_result(b_s(copy),!value.ok);
 }
 #ifdef THORN_TASKS
+/* The bootstrap boxes even scalar-only aggregates and closure environments.
+   Rebuild these on the worker rather than retaining the owner's box: its
+   reference count is not atomic. The checker rejects all managed fields. */
+static B b_worker_capture(B source) {
+    if (source.s || source.handoff || (source.box && source.box->map))
+        rt_panic(0,"invalid worker capture");
+    if (!source.box) return source;
+    B local=source;
+    local.box=NULL;
+    b_reserve(&local,source.box->len);
+    for (int64_t i=0;i<source.box->len;i++)
+        local.box->items[local.box->len++]=b_worker_capture(source.box->items[i]);
+    return local;
+}
 static B b_worker_map(B batch,int64_t workers,int64_t depth,int64_t timeout,
                       ThornJob job,const void *ctx) {
     int64_t n=b_len(batch);
