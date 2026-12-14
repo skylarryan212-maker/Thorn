@@ -95,7 +95,7 @@ The [detailed plan](roadmap-13-24.md) compares Thorn with established language e
 | 17 | [Deploy and operate a web service](roadmap-13-24.md#17-deploy-and-operate-a-web-service) |
 | 18 | [Build interactive apps people can install and use](roadmap-13-24.md#18-build-interactive-apps-people-can-install-and-use) |
 | 19 | [Let agents understand and safely edit real projects](roadmap-13-24.md#19-let-agents-understand-and-safely-edit-real-projects); [query preview](decisions/phase-19.md) |
-| 20 | [Fast edit, check, build and test at project scale](roadmap-13-24.md#20-fast-edit-check-build-and-test-at-project-scale) |
+| 20 | [Fast edit, check, build and test at project scale](roadmap-13-24.md#20-fast-edit-check-build-and-test-at-project-scale); [optional edit loop and build trade-offs](decisions/phase-20.md) |
 | 21 | [Reusable multicore and GPU numerical computing](roadmap-13-24.md#21-reusable-multicore-and-gpu-numerical-computing) |
 | 22 | [Supported firmware on a physical board](roadmap-13-24.md#22-supported-firmware-on-a-physical-board) |
 | 23 | [Resource limits, failure handling and diagnosable systems](roadmap-13-24.md#23-resource-limits-failure-handling-and-diagnosable-systems) |

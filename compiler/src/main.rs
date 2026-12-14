@@ -9,7 +9,7 @@ use std::io;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 use thorn::diag::{render_check_read_error_json, Source, CHECK_JSON_SUCCESS};
-use thorn::driver::{build_cached, CCompiler};
+use thorn::driver::{BuildProfile, CCompiler};
 use thorn::Options;
 
 const USAGE: &str = "\
@@ -19,6 +19,7 @@ usage:
   thorn new [--lib] NAME                   create a new v1 application or library
   thorn lsp [--v1]                         editor server on stdin/stdout
   thorn query [--help]                     inspect a v1 project without building
+  thorn session [--fresh] [--dev]         repeat check, build or test after edits
   thorn fmt [--v1] [--check] [FILE.th ...] compact sources or report pending edits
   thorn workspace publish DIR KEY          stage signed release files locally
   thorn workspace search NAME | update     find or resolve signed releases
@@ -43,6 +44,9 @@ usage:
   thorn debug --break src/file.th:LINE [-- ARGS...]  step through a v1 project
   thorn version
 
+--dev, immediately after build/run/test, uses an opt-in fast native build.
+Project dev outputs go to target/dev-build; standalone dev builds require -o OUT.
+Default builds are unchanged.
 --library also checks public functions with declared parameter types in the
 entry file and its imports. Generic functions still need callers.
 --v1 enables Thorn v1 (spec/thorn.md): errors as values (`T!E`, `?`, `??`),
@@ -55,12 +59,16 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(code) => code,
         Err(msg) => {
-            eprint!("{msg}");
-            if !msg.ends_with('\n') {
-                eprintln!();
-            }
+            print_error(&msg);
             ExitCode::from(1)
         }
+    }
+}
+
+fn print_error(msg: &str) {
+    eprint!("{msg}");
+    if !msg.ends_with('\n') {
+        eprintln!();
     }
 }
 
@@ -134,7 +142,11 @@ fn check_args<'a>(
     Ok((file, format.unwrap_or_default(), library))
 }
 
-fn run_check(args: &[String], mut opts: Options) -> Result<ExitCode, String> {
+fn run_check(
+    args: &[String],
+    mut opts: Options,
+    project: Option<Result<project::Project, String>>,
+) -> Result<ExitCode, String> {
     if matches!(args, [flag] if flag == "--help" || flag == "-h") {
         print!("{USAGE}");
         return Ok(ExitCode::SUCCESS);
@@ -145,7 +157,7 @@ fn run_check(args: &[String], mut opts: Options) -> Result<ExitCode, String> {
         Some(path) => read_source(path).map_err(|e| format!("cannot read source: {e}")),
         None => {
             opts.v1 = true;
-            project::Project::here().map(|p| {
+            project.unwrap_or_else(project::Project::here).map(|p| {
                 library |= p.library;
                 c_library = p.c_library();
                 p.main()
@@ -222,6 +234,16 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         opts.v1 = true;
         args.remove(1);
     }
+    let profile = if matches!(
+        args.first().map(String::as_str),
+        Some("build" | "run" | "test")
+    ) && args.get(1).is_some_and(|a| a == "--dev")
+    {
+        args.remove(1);
+        BuildProfile::Dev
+    } else {
+        BuildProfile::Release
+    };
     let args = &args[..];
     let Some(cmd) = args.first() else {
         return Err(USAGE.into());
@@ -233,6 +255,10 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     };
     match cmd.as_str() {
         "query" => project::semantic::run(&args[1..]),
+        "session" => {
+            project::session::run(&args[1..])?;
+            Ok(ExitCode::SUCCESS)
+        }
         "version" | "--version" | "-V" => {
             println!(
                 "thorn {}",
@@ -283,18 +309,21 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         "build" if matches!(args, [_, flag] if flag == "--web") => {
+            if profile == BuildProfile::Dev {
+                return Err("--dev only supports native build, run and test".into());
+            }
             project::Project::here()?.build_web()?;
             Ok(ExitCode::SUCCESS)
         }
         "build" if args.len() == 1 => {
-            project::Project::here()?.build()?;
+            project::Project::here()?.profiled(profile).build()?;
             Ok(ExitCode::SUCCESS)
         }
-        "run" if args.len() == 1 || args[1] == "--" => {
-            project::Project::here()?.run(args.get(2..).unwrap_or_default())
-        }
+        "run" if args.len() == 1 || args[1] == "--" => project::Project::here()?
+            .profiled(profile)
+            .run(args.get(2..).unwrap_or_default()),
         "test" if args.len() == 1 => {
-            project::Project::here()?.test()?;
+            project::Project::here()?.profiled(profile).test()?;
             Ok(ExitCode::SUCCESS)
         }
         "fmt" => {
@@ -305,7 +334,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             lsp::run(opts.v1)?;
             Ok(ExitCode::SUCCESS)
         }
-        "check" => run_check(&args[1..], opts),
+        "check" => run_check(&args[1..], opts, None),
         "emit-c" => {
             let (src, c, rest) = if args.get(1).is_some_and(|s| s == "--target") {
                 if args.get(2).is_none_or(|s| s != "rv64im") || args.len() < 4 {
@@ -329,9 +358,16 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             let path = file()?;
             let mut src = load(&path)?;
             let c = thorn::compile_to_c(&mut src, opts)?;
-            let out = output_flag(&args[2..])?.unwrap_or_else(|| {
-                PathBuf::from(&path).with_extension(std::env::consts::EXE_EXTENSION)
-            });
+            let out = match output_flag(&args[2..])? {
+                Some(out) => out,
+                // Standalone names aren't restricted like packages. An
+                // automatic .dev suffix could be another file's default
+                // release output (e.g. unit.dev.th).
+                None if profile == BuildProfile::Dev => {
+                    return Err("error: standalone --dev builds require -o OUT".into());
+                }
+                None => PathBuf::from(&path).with_extension(std::env::consts::EXE_EXTENSION),
+            };
             // Diagnose an obviously colliding default even when no C compiler is installed.
             if out == std::path::Path::new(&path) {
                 return Err(format!(
@@ -339,7 +375,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 ));
             }
             let cc = CCompiler::find()?;
-            let exe = build_cached(&c, &cc, "-O2")?;
+            let exe = profile.build(&c, &cc)?;
             output::copy_executable(&src, &out, &exe)?;
             Ok(ExitCode::SUCCESS)
         }
@@ -347,7 +383,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             let mut src = load(&file()?)?;
             let c = thorn::compile_to_c(&mut src, opts)?;
             let cc = CCompiler::find()?;
-            let exe = build_cached(&c, &cc, "-O2")?;
+            let exe = profile.build(&c, &cc)?;
             let status = Command::new(&exe)
                 .args(&args[2..])
                 .status()

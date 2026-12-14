@@ -6,11 +6,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::Arc;
 use thorn::diag::{ModuleFile, ProjectSources, Source};
-use thorn::driver::{build_cached, BuildArtifact, CCompiler};
+use thorn::driver::{BuildArtifact, BuildProfile, CCompiler};
+use thorn::parser::SyntaxCache;
 use thorn::Options;
 
 pub mod packages;
 pub mod semantic;
+pub mod session;
 
 /// Publish only a complete file in its own directory. Reject links rather
 /// than accidentally replacing a linked source, manifest or lock.
@@ -64,6 +66,10 @@ fn directory(dir: PathBuf) -> Result<PathBuf, String> {
 }
 
 pub const MANIFEST: &str = "thorn.toml";
+// A hyphen cannot occur in a manifest package name, which is also the
+// basename of a release executable. Reserve a disjoint directory on Unix
+// as well as Windows, where executables have a suffix.
+const DEV_DIR: &str = "dev-build";
 
 pub fn find_root(start: &Path) -> Result<PathBuf, String> {
     for dir in start.ancestors() {
@@ -342,6 +348,8 @@ pub struct Project {
     pub files: Arc<ProjectSources>,
     external_bridge: Option<PathBuf>,
     verified_lock: Option<String>,
+    syntax: Option<SyntaxCache>,
+    profile: BuildProfile,
 }
 
 impl Project {
@@ -404,6 +412,8 @@ impl Project {
             files: Arc::new(files),
             external_bridge,
             verified_lock,
+            syntax: None,
+            profile: BuildProfile::Release,
         })
     }
 
@@ -411,6 +421,11 @@ impl Project {
         Self::load(find_root(
             &std::env::current_dir().map_err(|e| e.to_string())?,
         )?)
+    }
+
+    pub fn profiled(mut self, profile: BuildProfile) -> Self {
+        self.profile = profile;
+        self
     }
 
     pub fn main(&self) -> Source {
@@ -423,6 +438,9 @@ impl Project {
     pub fn source(&self, path: &Path, text: String) -> Source {
         let mut src = Source::new(path.display().to_string(), text);
         src.project = Some(self.files.clone());
+        if let Some(cache) = &self.syntax {
+            src.reuse_syntax(cache);
+        }
         src
     }
     fn compile(&self, mut src: Source, cc: &CCompiler) -> Result<BuildArtifact, String> {
@@ -439,9 +457,10 @@ impl Project {
                 &self.files.header(),
                 uses("native").then_some(bridge.as_path()),
                 host_source(&src).as_deref(),
+                self.profile,
             )
         } else {
-            build_cached(&code, cc, "-O2")
+            self.profile.build(&code, cc)
         }
     }
 
@@ -541,16 +560,31 @@ impl Project {
                 .then_some(bridge.as_path()),
             &CCompiler::find()?,
             &output.probe,
+            self.profile,
         )?;
-        let dir = directory(self.root.join("target"))?;
+        let dir = self.target()?;
         let stem = dir.join(format!("{name}_v1"));
         // Reject a bad destination before publishing either file. Like other
         // builds, only a successful exit makes the outputs consumable.
         destination_permissions(&stem.with_extension("a"))?;
         replace(&stem.with_extension("h"), &output.header)?;
         replace_bytes(&stem.with_extension("a"), &archive)?;
-        println!("built target/{name}_v1.h and target/{name}_v1.a");
+        let folder = if self.profile == BuildProfile::Dev {
+            format!("target/{DEV_DIR}")
+        } else {
+            "target".into()
+        };
+        println!("built {folder}/{name}_v1.h and {folder}/{name}_v1.a");
         Ok(())
+    }
+
+    fn target(&self) -> Result<PathBuf, String> {
+        let target = directory(self.root.join("target"))?;
+        if self.profile == BuildProfile::Dev {
+            directory(target.join(DEV_DIR))
+        } else {
+            Ok(target)
+        }
     }
 
     pub fn build(&self) -> Result<(), String> {
@@ -564,7 +598,7 @@ impl Project {
             return Ok(());
         }
         let binary = self.compile(self.main(), &CCompiler::find()?)?;
-        let dir = directory(self.root.join("target"))?;
+        let dir = self.target()?;
         let dest = dir
             .join(&self.manifest.name)
             .with_extension(std::env::consts::EXE_EXTENSION);
@@ -623,6 +657,10 @@ impl Project {
     }
 
     pub fn test(&self) -> Result<(), String> {
+        self.test_with_input(true)
+    }
+
+    fn test_with_input(&self, inherit_stdin: bool) -> Result<(), String> {
         let tests = sources(&self.root.join("tests"), false)?;
         if tests.is_empty() {
             return Err("no tests in tests/*.th".into());
@@ -638,10 +676,12 @@ impl Project {
         for path in &tests {
             let test = self.source(path, read(path)?);
             let result = self.compile(test, &cc).and_then(|exe| {
-                Command::new(&exe)
-                    .current_dir(&self.root)
-                    .status()
-                    .map_err(|e| e.to_string())
+                let mut command = Command::new(&exe);
+                command.current_dir(&self.root);
+                if !inherit_stdin {
+                    command.stdin(std::process::Stdio::null());
+                }
+                command.status().map_err(|e| e.to_string())
             });
             let name = path.file_name().unwrap().to_string_lossy();
             match result {
