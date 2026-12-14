@@ -130,8 +130,8 @@ struct Loader<'s> {
 pub fn load(src: &mut Source, v1: bool) -> std::result::Result<Program, (DiagnosticCode, Diag)> {
     let mut next_id = 0;
     let text = src.main().text.clone();
-    let main =
-        parser::parse_file(&text, 0, &mut next_id, v1).map_err(|d| (DiagnosticCode::Parse, d))?;
+    let main = parser::parse_file_reusing(&text, 0, &mut next_id, v1, src.syntax.as_ref())
+        .map_err(|d| (DiagnosticCode::Parse, d))?;
     if main.uses.is_empty() {
         return Ok(main);
     }
@@ -266,8 +266,14 @@ impl Loader<'_> {
             (shown, disk_path, text)
         };
         let base = self.src.add_at(shown, disk_path, text.clone());
-        let mut prog = parser::parse_file(&text, base, &mut self.next_id, self.v1)
-            .map_err(|d| (DiagnosticCode::Parse, d))?;
+        let mut prog = parser::parse_file_reusing(
+            &text,
+            base,
+            &mut self.next_id,
+            self.v1,
+            self.src.syntax.as_ref(),
+        )
+        .map_err(|d| (DiagnosticCode::Parse, d))?;
         // Resolve a package's ordinary imports within its own src directory.
         // Keep the alias written in the source, and do this before recursion
         // so that both the cycle detector and the rewriter see canonical IDs.

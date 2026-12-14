@@ -7,10 +7,12 @@ use std::process::{Command, ExitCode};
 use std::sync::Arc;
 use thorn::diag::{ModuleFile, ProjectSources, Source};
 use thorn::driver::{build_cached, BuildArtifact, CCompiler};
+use thorn::parser::SyntaxCache;
 use thorn::Options;
 
 pub mod packages;
 pub mod semantic;
+pub mod session;
 
 /// Publish only a complete file in its own directory. Reject links rather
 /// than accidentally replacing a linked source, manifest or lock.
@@ -342,6 +344,7 @@ pub struct Project {
     pub files: Arc<ProjectSources>,
     external_bridge: Option<PathBuf>,
     verified_lock: Option<String>,
+    syntax: Option<SyntaxCache>,
 }
 
 impl Project {
@@ -404,6 +407,7 @@ impl Project {
             files: Arc::new(files),
             external_bridge,
             verified_lock,
+            syntax: None,
         })
     }
 
@@ -423,6 +427,9 @@ impl Project {
     pub fn source(&self, path: &Path, text: String) -> Source {
         let mut src = Source::new(path.display().to_string(), text);
         src.project = Some(self.files.clone());
+        if let Some(cache) = &self.syntax {
+            src.reuse_syntax(cache);
+        }
         src
     }
     fn compile(&self, mut src: Source, cc: &CCompiler) -> Result<BuildArtifact, String> {
@@ -623,6 +630,10 @@ impl Project {
     }
 
     pub fn test(&self) -> Result<(), String> {
+        self.test_with_input(true)
+    }
+
+    fn test_with_input(&self, inherit_stdin: bool) -> Result<(), String> {
         let tests = sources(&self.root.join("tests"), false)?;
         if tests.is_empty() {
             return Err("no tests in tests/*.th".into());
@@ -638,10 +649,12 @@ impl Project {
         for path in &tests {
             let test = self.source(path, read(path)?);
             let result = self.compile(test, &cc).and_then(|exe| {
-                Command::new(&exe)
-                    .current_dir(&self.root)
-                    .status()
-                    .map_err(|e| e.to_string())
+                let mut command = Command::new(&exe);
+                command.current_dir(&self.root);
+                if !inherit_stdin {
+                    command.stdin(std::process::Stdio::null());
+                }
+                command.status().map_err(|e| e.to_string())
             });
             let name = path.file_name().unwrap().to_string_lossy();
             match result {

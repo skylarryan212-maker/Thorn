@@ -19,6 +19,7 @@ usage:
   thorn new [--lib] NAME                   create a new v1 application or library
   thorn lsp [--v1]                         editor server on stdin/stdout
   thorn query [--help]                     inspect a v1 project without building
+  thorn session [--fresh]                 repeat check, build or test after edits
   thorn fmt [--v1] [--check] [FILE.th ...] compact sources or report pending edits
   thorn workspace publish DIR KEY          stage signed release files locally
   thorn workspace search NAME | update     find or resolve signed releases
@@ -55,12 +56,16 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(code) => code,
         Err(msg) => {
-            eprint!("{msg}");
-            if !msg.ends_with('\n') {
-                eprintln!();
-            }
+            print_error(&msg);
             ExitCode::from(1)
         }
+    }
+}
+
+fn print_error(msg: &str) {
+    eprint!("{msg}");
+    if !msg.ends_with('\n') {
+        eprintln!();
     }
 }
 
@@ -134,7 +139,11 @@ fn check_args<'a>(
     Ok((file, format.unwrap_or_default(), library))
 }
 
-fn run_check(args: &[String], mut opts: Options) -> Result<ExitCode, String> {
+fn run_check(
+    args: &[String],
+    mut opts: Options,
+    project: Option<Result<project::Project, String>>,
+) -> Result<ExitCode, String> {
     if matches!(args, [flag] if flag == "--help" || flag == "-h") {
         print!("{USAGE}");
         return Ok(ExitCode::SUCCESS);
@@ -145,7 +154,7 @@ fn run_check(args: &[String], mut opts: Options) -> Result<ExitCode, String> {
         Some(path) => read_source(path).map_err(|e| format!("cannot read source: {e}")),
         None => {
             opts.v1 = true;
-            project::Project::here().map(|p| {
+            project.unwrap_or_else(project::Project::here).map(|p| {
                 library |= p.library;
                 c_library = p.c_library();
                 p.main()
@@ -233,6 +242,10 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     };
     match cmd.as_str() {
         "query" => project::semantic::run(&args[1..]),
+        "session" => {
+            project::session::run(&args[1..])?;
+            Ok(ExitCode::SUCCESS)
+        }
         "version" | "--version" | "-V" => {
             println!(
                 "thorn {}",
@@ -305,7 +318,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             lsp::run(opts.v1)?;
             Ok(ExitCode::SUCCESS)
         }
-        "check" => run_check(&args[1..], opts),
+        "check" => run_check(&args[1..], opts, None),
         "emit-c" => {
             let (src, c, rest) = if args.get(1).is_some_and(|s| s == "--target") {
                 if args.get(2).is_none_or(|s| s != "rv64im") || args.len() < 4 {

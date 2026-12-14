@@ -3,6 +3,8 @@
 use crate::ast::*;
 use crate::diag::{Diag, Result, Span};
 use crate::lexer::{describe, lex_at, lex_fragment, starts_expr, StrPart, Tok, Token};
+mod syntax_cache;
+pub use syntax_cache::{SyntaxCache, SyntaxStats};
 
 pub fn parse(src: &str, v1: bool) -> Result<Program> {
     parse_file(src, 0, &mut 0, v1)
@@ -11,11 +13,33 @@ pub fn parse(src: &str, v1: bool) -> Result<Program> {
 /// Parse one file of a program whose spans start at `base`, numbering nodes from `next_id` so
 /// that node ids stay unique across the program's files.
 pub fn parse_file(src: &str, base: u32, next_id: &mut NodeId, v1: bool) -> Result<Program> {
-    let tokens = lex_at(src, base as usize)?;
+    parse_file_reusing(src, base, next_id, v1, None)
+}
+
+pub(crate) fn parse_file_reusing(
+    src: &str,
+    base: u32,
+    next_id: &mut NodeId,
+    v1: bool,
+    cache: Option<&SyntaxCache>,
+) -> Result<Program> {
+    let raw;
+    let cached;
+    let (toks, token_base) = if let Some(cache) = cache {
+        cached = cache.tokens(src).map_err(|mut error| {
+            error.span = shifted(error.span, base);
+            error
+        })?;
+        (cached.as_slice(), base)
+    } else {
+        raw = lex_at(src, base as usize)?;
+        (raw.as_slice(), 0)
+    };
     let mut p = Parser {
         src,
         base: base as usize,
-        toks: tokens,
+        toks,
+        token_base,
         pos: 0,
         next_id,
         v1,
@@ -27,11 +51,21 @@ struct Parser<'a, 'b> {
     src: &'a str,
     /// The offset of `src`'s first byte in the program's spans.
     base: usize,
-    toks: Vec<Token>,
+    toks: &'a [Token],
+    /// Cached whole-file tokens are relative to the file. Legacy tokens
+    /// and freshly lexed interpolation fragments already carry absolute spans.
+    token_base: u32,
     pos: usize,
     next_id: &'b mut NodeId,
     /// Accept the v1 syntax: `?`, `??`, `&` parameters and arguments, `T!E`, `use`, `+%`.
     v1: bool,
+}
+
+fn shifted(span: Span, base: u32) -> Span {
+    Span {
+        lo: span.lo.wrapping_add(base),
+        hi: span.hi.wrapping_add(base),
+    }
 }
 
 /// Binding power of binary operators (higher binds tighter).
@@ -92,15 +126,16 @@ impl<'a, 'b> Parser<'a, 'b> {
     }
 
     fn span(&self) -> Span {
-        self.toks[self.pos].span
+        shifted(self.toks[self.pos].span, self.token_base)
     }
 
     fn prev_span(&self) -> Span {
-        self.toks[self.pos.saturating_sub(1)].span
+        shifted(self.toks[self.pos.saturating_sub(1)].span, self.token_base)
     }
 
     fn bump(&mut self) -> Token {
-        let t = self.toks[self.pos].clone();
+        let mut t = self.toks[self.pos].clone();
+        t.span = shifted(t.span, self.token_base);
         if self.pos < self.toks.len() - 1 {
             self.pos += 1;
         }
@@ -1217,11 +1252,14 @@ impl<'a, 'b> Parser<'a, 'b> {
                     match part {
                         StrPart::Lit(s) => pieces.push(StrPiece::Lit(s)),
                         StrPart::Expr { lo, hi, spec } => {
+                            let offset = self.token_base as usize;
+                            let (lo, hi) = (lo + offset, hi + offset);
                             let toks = lex_fragment(&self.src[lo - self.base..hi - self.base], lo)?;
                             let mut sub = Parser {
                                 src: self.src,
                                 base: self.base,
-                                toks,
+                                toks: &toks,
+                                token_base: 0,
                                 pos: 0,
                                 next_id: self.next_id,
                                 v1: self.v1,

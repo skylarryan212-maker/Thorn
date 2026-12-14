@@ -171,6 +171,7 @@ pub struct ModuleFile {
 /// the one whose range holds it.
 pub struct Source {
     pub project: Option<std::sync::Arc<ProjectSources>>,
+    pub(crate) syntax: Option<crate::parser::SyntaxCache>,
     /// (importing module, imported module); the entry module has an empty name.
     pub imports: Vec<(String, String)>,
     files: Vec<SourceFile>,
@@ -227,11 +228,16 @@ impl Source {
         let mut src = Source {
             files: Vec::new(),
             project: None,
+            syntax: None,
             imports: Vec::new(),
             dir,
         };
         src.add(path, text.into());
         src
+    }
+
+    pub fn reuse_syntax(&mut self, cache: &crate::parser::SyntaxCache) {
+        self.syntax = Some(cache.clone());
     }
 
     /// Add a module's file; returns the offset its spans start at.
