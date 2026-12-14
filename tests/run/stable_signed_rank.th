@@ -1,0 +1,8 @@
+# Signed stable ties span both runs. Event IDs run backwards, not as a secondary key.
+floor=-9223372036854775807-1
+ceiling=9223372036854775807
+keys=[floor,ceiling,0,-4,1,ceiling,-4,floor,3,0,1,ceiling,3,1,0,0,0,0,ceiling,1,-4,floor,0,-4,3,1,1,-4,ceiling,0,floor,1,3,0,1]
+events=range(keys.len).map{keys.len-1-_}
+print(events.sort{keys[_]})
+print(events.sort{keys[_]}[:3])
+print(events[0],events[-1])

@@ -537,7 +537,7 @@ static $L from_strs_$K(RtStrs v) {
 
 /// Stable merge sort of indices by a key array (for `sort{key}`), per key type.
 pub const SORT_PERM: &str = "\
-static void sortperm_$EK(const $E *keys, int64_t *perm, int64_t *tmp, int64_t n) {
+static void $FN(const $E *keys, int64_t *perm, int64_t *tmp, int64_t n) {
     if (n <= 16) {
         for (int64_t i = 1; i < n; i++) {
             int64_t x = perm[i], j = i;
@@ -547,14 +547,41 @@ static void sortperm_$EK(const $E *keys, int64_t *perm, int64_t *tmp, int64_t n)
         return;
     }
     int64_t h = n / 2;
-    sortperm_$EK(keys, perm, tmp, h);
-    sortperm_$EK(keys, perm + h, tmp, n - h);
+    $FN(keys, perm, tmp, h);
+    $FN(keys, perm + h, tmp, n - h);
     if (cmp_$EK(keys[perm[h - 1]], keys[perm[h]]) <= 0) return;
     memcpy(tmp, perm, sizeof(int64_t) * (size_t)h);
     int64_t i = 0, j = h, k = 0;
-    while (i < h && j < n) perm[k++] = cmp_$EK(keys[perm[j]], keys[tmp[i]]) < 0 ? perm[j++] : tmp[i++];
+$MERGE}
+";
+
+pub const SORT_MERGE: &str = "    while (i < h && j < n) perm[k++] = cmp_$EK(keys[perm[j]], keys[tmp[i]]) < 0 ? perm[j++] : tmp[i++];
     while (i < h) perm[k++] = tmp[i++];
-}
+";
+
+/// Each run has a head because the insertion case returned and n > 16.
+/// A strict signed comparison takes left first on ties. While left is
+/// nonempty k < j, so writes cannot clobber the next right index. When
+/// left runs out, k == j and the remaining right suffix is in place.
+pub const SORT_MERGE_INT: &str = "    int64_t left = tmp[i], right = perm[j];
+    int64_t left_key = keys[left], right_key = keys[right];
+    for (;;) {
+        if (right_key < left_key) {
+            perm[k++] = right;
+            if (++j == n) break;
+            right = perm[j];
+            right_key = keys[right];
+        } else {
+            perm[k++] = left;
+            if (++i == h) return;
+            left = tmp[i];
+            left_key = keys[left];
+        }
+    }
+    memcpy(perm + k, tmp + i, (size_t)(h - i) * sizeof(int64_t));
+";
+
+pub const SORT_TOP: &str = "\
 /* `sort{key}[:k]`: the first min(k, n) indices of the stable order of keys[0..n) into perm, in
    order. A short buffer of the best so far replaces sorting everything: an index enters only if its
    key is smaller than the worst kept one, so equal keys keep their order. A large k sorts all. */

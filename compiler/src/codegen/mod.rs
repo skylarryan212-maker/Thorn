@@ -380,7 +380,7 @@ struct Gen<'a> {
     code: String,
     emitted: HashSet<Ty>,
     struct_done: HashSet<Ty>,
-    sortperm_done: HashSet<Ty>,
+    sortperm_done: HashSet<(Ty, bool)>,
     /// Helpers generated on first use, by name.
     lazy_done: HashSet<String>,
     lits: Vec<String>,
@@ -1550,16 +1550,36 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         }
     }
 
-    fn ensure_sortperm(&mut self, key: Ty) {
-        if self.sortperm_done.insert(key) {
-            let (c, k) = (self.cty(key), self.key(key));
-            writeln!(self.protos, "static void sortperm_{k}(const {c} *keys, int64_t *perm, int64_t *tmp, int64_t n);").unwrap();
-            writeln!(self.protos, "static int64_t sorttop_{k}(const {c} *keys, int64_t *perm, int64_t *tmp, int64_t n, int64_t k);").unwrap();
-            self.helpers += &fill(
-                templates::SORT_PERM,
-                &[("$E", c.as_str()), ("$EK", k.as_str())],
-            );
+    /// Full signed-integer rankings have a separate merge. A partial sort
+    /// still uses its original full-sort fallback, even in a program which
+    /// also ranks the whole list.
+    fn ensure_sortperm(&mut self, key: Ty, full: bool) -> String {
+        let whole_int = full && matches!(self.kind(key), TyKind::Int);
+        let (c, k) = (self.cty(key), self.key(key));
+        let (name, merge) = if whole_int {
+            ("sortfull_int".to_owned(), templates::SORT_MERGE_INT)
+        } else {
+            (format!("sortperm_{k}"), templates::SORT_MERGE)
+        };
+        if self.sortperm_done.insert((key, whole_int)) {
+            writeln!(
+                self.protos,
+                "static void {name}(const {c} *keys, int64_t *perm, int64_t *tmp, int64_t n);"
+            )
+            .unwrap();
+            let pairs = [
+                ("$FN", name.as_str()),
+                ("$MERGE", merge),
+                ("$E", c.as_str()),
+                ("$EK", k.as_str()),
+            ];
+            self.helpers += &fill(templates::SORT_PERM, &pairs);
+            if !whole_int {
+                writeln!(self.protos, "static int64_t sorttop_{k}(const {c} *keys, int64_t *perm, int64_t *tmp, int64_t n, int64_t k);").unwrap();
+                self.helpers += &fill(templates::SORT_TOP, &pairs);
+            }
         }
+        name
     }
 
     fn ensure_eq_rev(&mut self, list: Ty) {
@@ -7886,7 +7906,7 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                     _ => None,
                 };
                 let kty = self.fns[f as usize].ret;
-                self.ensure_sortperm(kty);
+                let sort = self.ensure_sortperm(kty, top.is_none());
                 let (kc, kk) = (self.cty(kty), self.key(kty));
                 let n = fx.tmp_plain("int64_t".into());
                 fx.line(&format!("{n} = {};", self.seq_len(&seq)));
@@ -7907,9 +7927,7 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                     ));
                     lim
                 } else {
-                    fx.line(&format!(
-                        "sortperm_{kk}({keys}, {perm}, {perm} + {n}, {n});"
-                    ));
+                    fx.line(&format!("{sort}({keys}, {perm}, {perm} + {n}, {n});"));
                     n.clone()
                 };
                 let res = self.new_owned(fx, ty, &format!("{lim} ? alloc_{rk}({lim}) : NULL"));
