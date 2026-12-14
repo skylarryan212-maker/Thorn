@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::Arc;
 use thorn::diag::{ModuleFile, ProjectSources, Source};
-use thorn::driver::{build_cached, BuildArtifact, CCompiler};
+use thorn::driver::{BuildArtifact, BuildProfile, CCompiler};
 use thorn::parser::SyntaxCache;
 use thorn::Options;
 
@@ -345,6 +345,7 @@ pub struct Project {
     external_bridge: Option<PathBuf>,
     verified_lock: Option<String>,
     syntax: Option<SyntaxCache>,
+    profile: BuildProfile,
 }
 
 impl Project {
@@ -408,6 +409,7 @@ impl Project {
             external_bridge,
             verified_lock,
             syntax: None,
+            profile: BuildProfile::Release,
         })
     }
 
@@ -415,6 +417,11 @@ impl Project {
         Self::load(find_root(
             &std::env::current_dir().map_err(|e| e.to_string())?,
         )?)
+    }
+
+    pub fn profiled(mut self, profile: BuildProfile) -> Self {
+        self.profile = profile;
+        self
     }
 
     pub fn main(&self) -> Source {
@@ -446,9 +453,10 @@ impl Project {
                 &self.files.header(),
                 uses("native").then_some(bridge.as_path()),
                 host_source(&src).as_deref(),
+                self.profile,
             )
         } else {
-            build_cached(&code, cc, "-O2")
+            self.profile.build(&code, cc)
         }
     }
 
@@ -548,16 +556,31 @@ impl Project {
                 .then_some(bridge.as_path()),
             &CCompiler::find()?,
             &output.probe,
+            self.profile,
         )?;
-        let dir = directory(self.root.join("target"))?;
+        let dir = self.target()?;
         let stem = dir.join(format!("{name}_v1"));
         // Reject a bad destination before publishing either file. Like other
         // builds, only a successful exit makes the outputs consumable.
         destination_permissions(&stem.with_extension("a"))?;
         replace(&stem.with_extension("h"), &output.header)?;
         replace_bytes(&stem.with_extension("a"), &archive)?;
-        println!("built target/{name}_v1.h and target/{name}_v1.a");
+        let folder = if self.profile == BuildProfile::Dev {
+            "target/dev"
+        } else {
+            "target"
+        };
+        println!("built {folder}/{name}_v1.h and {folder}/{name}_v1.a");
         Ok(())
+    }
+
+    fn target(&self) -> Result<PathBuf, String> {
+        let target = directory(self.root.join("target"))?;
+        if self.profile == BuildProfile::Dev {
+            directory(target.join("dev"))
+        } else {
+            Ok(target)
+        }
     }
 
     pub fn build(&self) -> Result<(), String> {
@@ -571,7 +594,7 @@ impl Project {
             return Ok(());
         }
         let binary = self.compile(self.main(), &CCompiler::find()?)?;
-        let dir = directory(self.root.join("target"))?;
+        let dir = self.target()?;
         let dest = dir
             .join(&self.manifest.name)
             .with_extension(std::env::consts::EXE_EXTENSION);

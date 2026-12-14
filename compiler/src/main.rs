@@ -9,7 +9,7 @@ use std::io;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 use thorn::diag::{render_check_read_error_json, Source, CHECK_JSON_SUCCESS};
-use thorn::driver::{build_cached, CCompiler};
+use thorn::driver::{BuildProfile, CCompiler};
 use thorn::Options;
 
 const USAGE: &str = "\
@@ -19,7 +19,7 @@ usage:
   thorn new [--lib] NAME                   create a new v1 application or library
   thorn lsp [--v1]                         editor server on stdin/stdout
   thorn query [--help]                     inspect a v1 project without building
-  thorn session [--fresh]                 repeat check, build or test after edits
+  thorn session [--fresh] [--dev]         repeat check, build or test after edits
   thorn fmt [--v1] [--check] [FILE.th ...] compact sources or report pending edits
   thorn workspace publish DIR KEY          stage signed release files locally
   thorn workspace search NAME | update     find or resolve signed releases
@@ -44,6 +44,8 @@ usage:
   thorn debug --break src/file.th:LINE [-- ARGS...]  step through a v1 project
   thorn version
 
+--dev, immediately after build/run/test, uses an opt-in fast native build.
+Project dev outputs go to target/dev; default builds are unchanged.
 --library also checks public functions with declared parameter types in the
 entry file and its imports. Generic functions still need callers.
 --v1 enables Thorn v1 (spec/thorn.md): errors as values (`T!E`, `?`, `??`),
@@ -231,6 +233,16 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         opts.v1 = true;
         args.remove(1);
     }
+    let profile = if matches!(
+        args.first().map(String::as_str),
+        Some("build" | "run" | "test")
+    ) && args.get(1).is_some_and(|a| a == "--dev")
+    {
+        args.remove(1);
+        BuildProfile::Dev
+    } else {
+        BuildProfile::Release
+    };
     let args = &args[..];
     let Some(cmd) = args.first() else {
         return Err(USAGE.into());
@@ -296,18 +308,21 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         "build" if matches!(args, [_, flag] if flag == "--web") => {
+            if profile == BuildProfile::Dev {
+                return Err("--dev only supports native build, run and test".into());
+            }
             project::Project::here()?.build_web()?;
             Ok(ExitCode::SUCCESS)
         }
         "build" if args.len() == 1 => {
-            project::Project::here()?.build()?;
+            project::Project::here()?.profiled(profile).build()?;
             Ok(ExitCode::SUCCESS)
         }
-        "run" if args.len() == 1 || args[1] == "--" => {
-            project::Project::here()?.run(args.get(2..).unwrap_or_default())
-        }
+        "run" if args.len() == 1 || args[1] == "--" => project::Project::here()?
+            .profiled(profile)
+            .run(args.get(2..).unwrap_or_default()),
         "test" if args.len() == 1 => {
-            project::Project::here()?.test()?;
+            project::Project::here()?.profiled(profile).test()?;
             Ok(ExitCode::SUCCESS)
         }
         "fmt" => {
@@ -343,7 +358,14 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             let mut src = load(&path)?;
             let c = thorn::compile_to_c(&mut src, opts)?;
             let out = output_flag(&args[2..])?.unwrap_or_else(|| {
-                PathBuf::from(&path).with_extension(std::env::consts::EXE_EXTENSION)
+                let ext = std::env::consts::EXE_EXTENSION;
+                match (profile, ext) {
+                    (BuildProfile::Dev, "") => PathBuf::from(&path).with_extension("dev"),
+                    (BuildProfile::Dev, ext) => {
+                        PathBuf::from(&path).with_extension(format!("dev.{ext}"))
+                    }
+                    (BuildProfile::Release, ext) => PathBuf::from(&path).with_extension(ext),
+                }
             });
             // Diagnose an obviously colliding default even when no C compiler is installed.
             if out == std::path::Path::new(&path) {
@@ -352,7 +374,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 ));
             }
             let cc = CCompiler::find()?;
-            let exe = build_cached(&c, &cc, "-O2")?;
+            let exe = profile.build(&c, &cc)?;
             output::copy_executable(&src, &out, &exe)?;
             Ok(ExitCode::SUCCESS)
         }
@@ -360,7 +382,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             let mut src = load(&file()?)?;
             let c = thorn::compile_to_c(&mut src, opts)?;
             let cc = CCompiler::find()?;
-            let exe = build_cached(&c, &cc, "-O2")?;
+            let exe = profile.build(&c, &cc)?;
             let status = Command::new(&exe)
                 .args(&args[2..])
                 .status()

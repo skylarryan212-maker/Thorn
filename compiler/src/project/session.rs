@@ -3,23 +3,28 @@
 use super::{find_root, Project};
 use std::io::{self, BufRead, Read, Write};
 use std::process::ExitCode;
+use thorn::driver::BuildProfile;
 use thorn::parser::SyntaxCache;
 use thorn::Options;
 
-const HELP: &str = "usage: thorn session [--fresh]\n\
+const HELP: &str = "usage: thorn session [--fresh] [--dev]\n\
     Save edits, then type check, build, test, or quit on its own line.\n\
-    --fresh repeats all lexing too, for comparison.\n";
+    --fresh repeats all lexing too, for comparison. --dev selects native dev builds.\n";
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    let fresh = match args {
-        [] => false,
-        [flag] if flag == "--fresh" => true,
-        [flag] if flag == "--help" || flag == "-h" => {
-            print!("{HELP}");
-            return Ok(());
+    if matches!(args, [flag] if flag == "--help" || flag == "-h") {
+        print!("{HELP}");
+        return Ok(());
+    }
+    let mut fresh = false;
+    let mut profile = BuildProfile::Release;
+    for flag in args {
+        match flag.as_str() {
+            "--fresh" if !fresh => fresh = true,
+            "--dev" if profile == BuildProfile::Release => profile = BuildProfile::Dev,
+            _ => return Err(HELP.into()),
         }
-        _ => return Err(HELP.into()),
-    };
+    }
     let root = find_root(&std::env::current_dir().map_err(|e| e.to_string())?)?;
     let cache = (!fresh).then(SyntaxCache::default);
     let mut input = io::stdin().lock();
@@ -46,7 +51,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         };
         let project = Project::load(root.clone()).map(|mut project| {
             project.syntax = cache.clone();
-            project
+            project.profiled(profile)
         });
         let result = match cmd {
             "check" => crate::run_check(&[], Options::default(), Some(project)),

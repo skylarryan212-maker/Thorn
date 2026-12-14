@@ -1,14 +1,17 @@
 """Check the installed CLI's resident edit loop against a fresh full check."""
 import argparse
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
 import queue
 import shutil
+import socket
 import subprocess
 import tempfile
 import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 MARK = "thorn-session "
@@ -72,6 +75,35 @@ def cli(thorn, folder, *args, env=None, ok=True):
 
 def put(path, text):
     path.write_bytes(text.encode("utf-8"))
+
+
+def loopback(exe, folder, method, target, body=None):
+    with socket.socket() as reserve:
+        reserve.bind(("127.0.0.1", 0))
+        port = reserve.getsockname()[1]
+    with subprocess.Popen([exe, str(port), "1"], cwd=folder, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
+        try:
+            for _ in range(120):
+                con = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+                try:
+                    con.request(method, target, body)
+                    res = con.getresponse()
+                    actual = (res.status, res.read().decode("utf-8"))
+                    break
+                except ConnectionRefusedError:
+                    if child.poll() is not None:
+                        raise RuntimeError(child.communicate())
+                    time.sleep(0.025)
+                finally:
+                    con.close()
+            else:
+                raise RuntimeError("Service did not accept loopback connection")
+            assert child.wait(timeout=5) == 0
+            return actual
+        finally:
+            if child.poll() is None:
+                child.kill()
 
 
 def verify_checks(thorn, work):
@@ -181,6 +213,116 @@ def verify_builds(thorn, work):
     print("Bridge compile/test parity; changed native header rebuilt and a failed edit published nothing")
 
 
+def verify_profiles(thorn, work):
+    suffix = ".exe" if os.name == "nt" else ""
+    bridge = work / "profiles"
+    shutil.copytree(ROOT / "examples/bridge", bridge, ignore=shutil.ignore_patterns("target"))
+    release = bridge / "target" / ("bridge" + suffix)
+    dev = bridge / "target/dev" / ("bridge" + suffix)
+    cli(thorn, bridge, "build")
+    prev = hashlib.sha256(release.read_bytes()).hexdigest()
+    with Session(thorn, bridge, "--dev") as session:
+        result, info = session.request("build", timeout=120)
+        assert result["ok"], info
+        assert cli(dev, bridge) == cli(release, bridge) == "car: Vega 71.425\n"
+        result, info = session.request("test", timeout=120)
+        assert result["ok"] and "1 passed" in info
+        assert hashlib.sha256(release.read_bytes()).hexdigest() == prev
+    cmd = os.environ.get("THORN_CC")
+    if cmd:
+        # The identical source and profile have to follow the new flags.
+        adapter = bridge / "native/bridge.c"
+        raw = adapter.read_text(encoding="utf-8")
+        put(adapter, '#ifdef PHASE20_TEST_FLAG\n#define NEW_LABEL "lap: "\n'
+            '#else\n#define NEW_LABEL "car: "\n#endif\n' + raw.replace('"car: "', "NEW_LABEL"))
+        cli(thorn, bridge, "build", "--dev", env={**os.environ, "THORN_CC": cmd + " -DPHASE20_TEST_FLAG"})
+        assert cli(dev, bridge) == "lap: Vega 71.425\n"
+        cli(thorn, bridge, "build", "--dev")
+        assert cli(dev, bridge) == "car: Vega 71.425\n"
+        assert hashlib.sha256(release.read_bytes()).hexdigest() == prev
+    assert "only supports native" in cli(thorn, bridge, "build", "--dev", "--web", ok=False)
+
+    put(work / "unit.th", 'print("phase twenty")\n')
+    cli(thorn, work, "build", "unit.th")
+    cli(thorn, work, "build", "--dev", "unit.th")
+    assert cli(work / ("unit.dev" + suffix), work) == cli(work / ("unit" + suffix), work)
+    assert cli(thorn, work, "run", "--dev", "unit.th") == "phase twenty\n"
+
+    lib = work / "telemetry"
+    shutil.copytree(ROOT / "examples/telemetry", lib, ignore=shutil.ignore_patterns("target"))
+    cli(thorn, lib, "build", "--dev")
+    assert (lib / "target/dev/telemetry_v1.h").is_file()
+    assert (lib / "target/dev/telemetry_v1.a").stat().st_size > 0
+    assert not (lib / "target/telemetry_v1.a").exists()
+    print("Standalone, bridge and native-library dev artifacts stay separate; flags recompile")
+
+
+def verify_service(thorn, work):
+    service = work / "edit_service"
+    (service / "src").mkdir(parents=True)
+    (service / "tests").mkdir()
+    shutil.copytree(ROOT / "examples/strategy/vendor", service / "vendor")
+    put(service / "thorn.toml", """[package]
+name = "edit_service"
+version = "0.1.0"
+edition = "v1"
+
+[dependencies]
+pitfuel = "vendor/pitfuel"
+""")
+    put(service / "src/main.th", """use std.http
+use app
+port=int(args[0]??"0")?
+print(http.listen(port)?)
+http.serve_one(app.route)?
+http.stop()
+""")
+    app = service / "src/app.th"
+    put(app, """use std.http
+use pkg.pitfuel as fuel
+route(r:http.Request):http.Response=
+ if r.method=="GET"&&r.target=="/reserve":
+  reserve=fuel.reserve(7)
+  return http.Response(200,"text/plain","reserve={reserve}")
+ http.Response(404,"text/plain","not found")
+""")
+    cli(thorn, service, "lock")
+    exe = service / "target" / ("edit_service.exe" if os.name == "nt" else "edit_service")
+    with Session(thorn, service) as warm, Session(thorn, service, "--fresh") as fresh:
+        def check(number):
+            for session in (warm, fresh):
+                build, output = session.request("build", timeout=120)
+                assert build["ok"], output
+                assert loopback(exe, service, "GET", "/reserve") == (200, f"reserve={number}")
+
+        check(7)
+        leaf = service / "vendor/trackscale/src/lib.th"
+        put(leaf, "nonnegative(n:int):int=max(n+2,0)\n")
+        assert not warm.request("check")[0]["ok"]
+        cli(thorn, service, "lock")
+        check(9)
+        api = service / "vendor/pitfuel/src/lib.th"
+        old = api.read_text(encoding="utf-8")
+        assert "reserve(r:int)" in old
+        put(api, old.replace("reserve(r:int):int=units.nonnegative(r)",
+                             "reserve(r:int,bonus:int):int=units.nonnegative(r+bonus)"))
+        cli(thorn, service, "lock")
+        before = hashlib.sha256(exe.read_bytes()).hexdigest()
+        rejected = [session.request("build") for session in (warm, fresh)]
+        assert all(not r["ok"] for r, _ in rejected) and rejected[0][1] == rejected[1][1]
+        assert hashlib.sha256(exe.read_bytes()).hexdigest() == before
+        put(app, app.read_text(encoding="utf-8").replace("fuel.reserve(7)", "fuel.reserve(7,3)"))
+        check(12)
+        put(service / "tests/service.th", """use app
+use std.http
+r=app.route(http.Request("GET","/reserve",{},""))
+if r.status!=200||r.body!="reserve=12":panic("wrong reserve")
+""")
+        result, info = warm.request("test", timeout=120)
+        assert result["ok"], info
+    print("Two pinned packages: leaf 7→9, invalid public API rejected, repaired service 12")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--thorn", type=Path, required=True)
@@ -192,6 +334,8 @@ def main():
         verify_checks(thorn, work)
         if not args.check_only:
             verify_builds(thorn, work)
+            verify_profiles(thorn, work)
+            verify_service(thorn, work)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 # Thorn roadmap proposal: Phases 13–24
-December 14, 2026 · Phase 13 outside trial pending; 14–16 merged; Phase 17 operator trial pending; 18 installed preview; 19 opt-in tooling; 20–24 planned
+December 14, 2026 · Phase 13 outside trial pending; 14–16 merged; Phase 17 operator trial pending; 18 installed preview; 19–20 opt-in tooling; 21–24 planned
 
 ## What the next twelve phases are for
 
@@ -72,6 +72,7 @@ These are comparisons to ecosystems, not claims that a compiler alone supplies t
 - **Depends on:** Published interfaces in 14–15 and independent Phase 6 baseline (#12/#56). Start with #57, then #58; preserve a language-only control, no automatic commits.
 
 ### 20. Fast edit, check, build and test at project scale
+- **Status:** [Opt-in edit session, native development profile and measured limits](decisions/phase-20.md) under [#124](https://github.com/skylarryan212-maker/Thorn/issues/124). Keep full checking, C emission and the default build. Compiler facts, native objects and source-linked profiler data do not share a cache.
 - **Unlock:** After a small edit, Thorn can reuse proven-valid work; developers can see where compilation and their application spend time. Add measured front-end/index reuse first and separately evaluate native reuse, debug builds and source-linked profiling. Keep a clean full build and suite as the reference.
 - **Flagship:** Modify a leaf function, then a public API in a multi-package service; rebuild the same application reliably without recompiling unaffected pieces on eligible edits.
 - **Done when:** Cold, no-op, leaf and API edits have paired time and peak-RAM results across three real projects and documented toolchains. Exact clean-vs-warm behavior after invalid edits, flag/target changes and dependency changes; record misses and regressions. Require a measurable warm-edit improvement where enabled and disable any path without safe invalidation.

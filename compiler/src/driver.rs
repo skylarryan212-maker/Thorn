@@ -18,6 +18,44 @@ pub struct CCompiler {
     pub argv: Vec<String>,
 }
 
+/// The faster development compile remains opt-in. Build its whole C program
+/// in scratch, never taking a release object/executable cache hit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BuildProfile {
+    #[default]
+    Release,
+    Dev,
+}
+
+impl BuildProfile {
+    fn opt(self) -> &'static str {
+        match self {
+            Self::Release => "-O2",
+            Self::Dev => "-O0",
+        }
+    }
+
+    fn compiler(self, compiler: &CCompiler) -> std::borrow::Cow<'_, CCompiler> {
+        match self {
+            Self::Release => std::borrow::Cow::Borrowed(compiler),
+            Self::Dev => {
+                let mut local = compiler.clone();
+                local
+                    .argv
+                    .extend(["-g".into(), "-fno-omit-frame-pointer".into()]);
+                std::borrow::Cow::Owned(local)
+            }
+        }
+    }
+
+    pub fn build(self, source: &str, compiler: &CCompiler) -> Result<BuildArtifact, String> {
+        if self == Self::Release {
+            return build_cached(source, compiler, self.opt());
+        }
+        build_native(source, compiler, "", None, None, self)
+    }
+}
+
 /// Flags every C build passes after the optimization level; part of the build cache key.
 /// `-ffp-contract=off` makes each float operation round on its own, as `float` (64-bit IEEE) and
 /// Rust and Python do: otherwise clang, the default C compiler on macOS, fuses `a*b+c` into one
@@ -790,7 +828,9 @@ pub fn build_c_library(
     bridge: Option<&Path>,
     cc: &CCompiler,
     probe: &str,
+    profile: BuildProfile,
 ) -> Result<Vec<u8>, String> {
+    let cc = profile.compiler(cc);
     let workspace = native_workspace()?;
     let dir = &workspace.0;
     #[cfg(windows)]
@@ -807,7 +847,7 @@ pub fn build_c_library(
     let mut objects = vec![];
     for path in std::iter::once(c.as_path()).chain(bridge) {
         let o = dir.join(format!("unit{}.o", objects.len()));
-        let mut cmd = cc.command("-O2");
+        let mut cmd = cc.command(profile.opt());
         cmd.arg("-include")
             .arg(&h)
             .arg("-I")
@@ -816,7 +856,7 @@ pub fn build_c_library(
             .arg(path)
             .arg("-o")
             .arg(&o);
-        run_cc(&mut cmd, cc)
+        run_cc(&mut cmd, &cc)
             .map_err(|e| format!("library-v1 compiling {}: {e}", path.display()))?;
         objects.push(o);
     }
@@ -846,7 +886,7 @@ pub fn build_c_library(
             String::from_utf8_lossy(&result.stderr)
         ));
     }
-    let mut link = cc.command("-O2");
+    let mut link = cc.command(profile.opt());
     // The probe includes thorn.h by name too. Zig cannot resolve a quoted
     // include relative to a Windows verbatim source path.
     link.arg("-I")
@@ -858,7 +898,7 @@ pub fn build_c_library(
     if !cfg!(windows) {
         link.arg("-lm");
     }
-    run_cc(&mut link, cc).map_err(|e| format!("library-v1 link check failed: {e}"))?;
+    run_cc(&mut link, &cc).map_err(|e| format!("library-v1 link check failed: {e}"))?;
     std::fs::read(a).map_err(|e| e.to_string())
 }
 
@@ -869,6 +909,7 @@ pub fn build_c_library(
     _: Option<&Path>,
     _: &CCompiler,
     _: &str,
+    _: BuildProfile,
 ) -> Result<Vec<u8>, String> {
     Err("native libraries are not supported on this platform".into())
 }
@@ -962,8 +1003,16 @@ pub fn build_native(
     header: &str,
     bridge: Option<&Path>,
     host: Option<&str>,
+    profile: BuildProfile,
 ) -> Result<BuildArtifact, String> {
-    native_program(c_source, cc, header, bridge, host, "-O2")
+    native_program(
+        c_source,
+        &profile.compiler(cc),
+        header,
+        bridge,
+        host,
+        profile.opt(),
+    )
 }
 
 /// Debug sessions always link a fresh, whole program, including the runtime
