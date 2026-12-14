@@ -170,3 +170,33 @@ positive_i32s(raw:str,limit:int,upper:int):[i32]!str=positive_i32_span(raw,0,raw
 
 # Same as parsing raw[a:b], without allocating the intermediate substring.
 positive_i32_span(raw:str,a:int,b:int,limit:int,upper:int):[i32]!str=_positive_i32s(raw,a,b,limit,upper)
+
+# Portable implementation for the standalone compiler. The hosted compiler
+# lowers calls to this bundled function to its byte-scanning equivalent.
+_positive_i32s(raw:str,a:int,b:int,limit:int,upper:int):[i32]!str=
+ bad="expected a bounded JSON array of positive i32 integers"
+ if limit<0||upper<1||upper>2147483647:return Err(bad)
+ s=raw[a:b].chars
+ i=_skip(s,0)
+ if i>=s.len||s[i]!="[":return Err(bad)
+ i=_skip(s,i+1)
+ out:[i32]=[]
+ if i<s.len&&s[i]=="]":
+  if _skip(s,i+1)!=s.len:return Err(bad)
+  return out
+ while i<s.len:
+  if out.len>=limit||s[i] !in "123456789":return Err(bad)
+  n=0
+  while i<s.len&&s[i] in "0123456789":
+   # The previous value is at most i32 max, so this int does not overflow.
+   n=10*n+ord(s[i])-48
+   if n>upper:return Err(bad)
+   i+=1
+  out.push(i32(n))
+  i=_skip(s,i)
+  if i<s.len&&s[i]=="]":
+   if _skip(s,i+1)!=s.len:return Err(bad)
+   return out
+  if i>=s.len||s[i]!=",":return Err(bad)
+  i=_skip(s,i+1)
+ Err(bad)

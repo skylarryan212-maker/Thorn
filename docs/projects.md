@@ -282,17 +282,19 @@ For typed events and asynchronous data, see [Relay’s browser adapters](../exam
 
 ## Standard modules
 
-`json.positive_i32s(text, limit, upper)` reads a JSON array of integers
-from 1 through `upper` directly into `[i32]!str`; it accepts an empty
-array, rejects other JSON values and enforces the caller's item limit.
+`json.positive_i32s(text, limit, upper)` reads a JSON array of positive
+integers into `[i32]!str`. It accepts an empty array, rejects other JSON
+values, and requires `limit >= 0` and `1 <= upper <= 2147483647`.
 `json.positive_i32_span(text, a, b, limit, upper)` accepts the same input
-as parsing `text[a:b]` but does not allocate that substring. Both follow
-ordinary JSON whitespace and decimal spelling rules. Use `json.fields`
-when values can have arbitrary JSON types.
+as parsing `text[a:b]`; the hosted compiler does not allocate that
+substring. Both follow ordinary JSON whitespace and decimal spelling
+rules. Use `json.fields` when values can have arbitrary JSON types.
 
 `collections.i32_bins(values, first, width)` returns one count for each
-integer from `first` through `first+width-1`. It reports an error for
-values outside that interval or a width outside 0–1,048,576.
+integer from `first` through `first+width-1`. It requires `first` to
+fit in i32, a width from 0 through 1,048,576, no more than 2,147,483,647
+input values, and every value to be in the interval. The standalone
+compiler uses portable Thorn implementations of both helpers.
 
 `http.serve_span(limit, workers, queue, timeout_ms, handler)` offers the
 same buffered worker scope as `http.serve`. Its handler receives

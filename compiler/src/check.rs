@@ -3721,6 +3721,20 @@ impl<'p> Checker<'p> {
             let callee = self.mk(fty, name_span, kind);
             return self.call_value(cx, callee, &format!("`{name}`"), args, span);
         }
+        // Hosted projects lower the two bundled reference definitions directly
+        // to their native implementations. The standalone stage instead
+        // checks and executes the portable definitions in the same modules.
+        if self.project_intrinsics
+            && matches!(
+                name,
+                "std.json._positive_i32s" | "std.collections._i32_bins"
+            )
+        {
+            let typed = self.args(cx, args)?;
+            return self
+                .builtin_typed(cx, name, typed, span)?
+                .ok_or_else(|| Diag::new(span, "unknown project primitive"));
+        }
         if self.fns.contains_key(name) {
             let targs = self.fn_args(cx, args)?;
             return self.call_fn(cx, name, targs, span);
@@ -3751,17 +3765,6 @@ impl<'p> Checker<'p> {
                     typed,
                 ),
             ));
-        }
-        if self.project_intrinsics
-            && matches!(
-                name,
-                "std.json._positive_i32s" | "std.collections._i32_bins"
-            )
-        {
-            let typed = self.args(cx, args)?;
-            return self
-                .builtin_typed(cx, name, typed, span)?
-                .ok_or_else(|| Diag::new(span, "unknown project primitive"));
         }
         // Only bundled project modules can name these intrinsics. A plain
         // --v1 file with a coincidentally named local module is not a project.
