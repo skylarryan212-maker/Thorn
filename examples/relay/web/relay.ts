@@ -163,16 +163,23 @@ async function start(): Promise<void> {
     if (selection) void enqueue(async () => update({type: "load", csv: await readFile(selection, 8192)}));
   });
   toggle.addEventListener("click", () => {
-    if (stream) {
-      stream.abort();
-      void enqueue(() => update({type: "offline"}));
-      return;
-    }
-    stream = new AbortController();
-    toggle.textContent = "Back to offline";
-    toggle.setAttribute("aria-pressed", "true");
-    get("signal").textContent = "Connecting";
-    void poll(stream.signal);
+    // Keep the visible intent even if a pending import turns the feed off
+    // first. Stop reading now; the ordered action will restore the recording.
+    const connect = !stream;
+    stream?.abort();
+    void enqueue(async () => {
+      if (!connect) {
+        if (stream) await update({type: "offline"});
+        return;
+      }
+      if (stream) return;
+      stream = new AbortController();
+      toggle.textContent = "Back to offline";
+      toggle.setAttribute("aria-pressed", "true");
+      get("signal").textContent = "Connecting";
+      // Poll results join the queue; never await the poll from inside it.
+      void poll(stream.signal);
+    });
   });
   for (const element of document.querySelectorAll<HTMLButtonElement>("button")) element.disabled = false;
   target.disabled = span.disabled = false;

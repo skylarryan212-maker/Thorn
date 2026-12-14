@@ -164,6 +164,59 @@ def check(browser, previous, current):
     print("Installed Chromium: worker, keyboard, 360/1080px, CSV, settings, save upgrade, outage and reconnect passed")
 
 
+def ordered_actions(browser, current):
+    page = browser.new_page()
+
+    def delayed_import(data):
+        page.locator("#file").set_input_files(
+            {"name": "delayed.csv", "mimeType": "text/csv", "buffer": data})
+        page.wait_for_function("typeof window.finishRecording === 'function'")
+
+    with running(ThreadingHTTPServer(("127.0.0.1", 0), Fixture)) as source:
+        source.wait, source.body = False, b'{"lap":9,"ms":73700}'
+        with running(runpy.run_path(str(current / "serve.py"))["serve"](0, source.server_port)) as server:
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            expect(page.locator("#best")).to_have_text("1:11.425")
+            # Only slow delivery of a real test file. The installed hosts,
+            # worker and state engine still handle the actual load and poll.
+            page.evaluate("""() => {
+                const read = File.prototype.arrayBuffer;
+                File.prototype.arrayBuffer = function () {
+                    if (this.name !== 'delayed.csv') return read.call(this);
+                    return new Promise(resolve => {
+                        window.finishRecording = () => {
+                            delete window.finishRecording;
+                            resolve(read.call(this));
+                        };
+                    });
+                };
+            }""")
+            toggle = page.locator("#toggle")
+            delayed_import(b"lap,ms\n7,71222\n8,71000\n")
+            expect(toggle).to_have_text("Connect live")
+            toggle.press("Enter")
+            page.evaluate("window.finishRecording()")
+            expect(page.locator("#signal")).to_have_text("Live")
+            expect(page.locator("#latest")).to_have_text("1:13.700")
+            saved = page.evaluate("localStorage.getItem('thorn.relay.recording')")
+            assert json.loads(saved)["csv"] == "lap,ms\n7,71222\n8,71000\n"
+
+            delayed_import(b"lap,ms\n19,71800\n")
+            expect(toggle).to_have_text("Back to offline")
+            toggle.press("Enter")
+            page.evaluate("window.finishRecording()")
+            page.locator("#target").fill("71133")
+            page.locator("#target").press("Enter")
+            # A later edit is a barrier: an incorrectly reinterpreted toggle
+            # would already have started a poll by the time the edit appears.
+            expect(page.locator("#goal")).to_have_text("71133")
+            expect(page.locator("#signal")).to_have_text("Offline")
+            expect(page.locator("#latest")).to_have_text("1:11.800")
+            expect(page.locator("#source")).to_have_text("Recording")
+            page.close()
+    print("Installed Chromium: a Connect or Stop during import keeps the requested action order")
+
+
 def paddock(browser, current, binary):
     # Existing Phase 17 lifecycle with disposable data, not an operator trial.
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "paddock/tools"))
@@ -204,6 +257,7 @@ if __name__ == "__main__":
         chrome = pw.chromium.launch()
         print("Chromium", chrome.version)
         check(chrome, args.previous.resolve(), args.current.resolve())
+        ordered_actions(chrome, args.current.resolve())
         if args.paddock:
             paddock(chrome, args.current.resolve(), args.paddock.resolve())
         chrome.close()
