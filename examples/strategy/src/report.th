@@ -1,0 +1,9 @@
+use burn as model
+use adjust as sensor
+summary(car:str,start:int,end:int,reserve:int):str=
+ stint=model.Stint(start,end)
+ forecast=stint.estimate(reserve)
+ fn=model.estimate
+ cross=fn(stint,reserve)
+ if forecast!=cross:panic("forecast differs")
+ "{car}: {sensor.pad(forecast)} mL"

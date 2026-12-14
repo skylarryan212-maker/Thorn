@@ -1,0 +1,1 @@
+nonnegative(n:int):int=max(n,0)

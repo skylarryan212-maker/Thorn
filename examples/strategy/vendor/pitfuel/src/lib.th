@@ -1,0 +1,3 @@
+use pkg.trackscale as units
+burned(start:int,finish:int):int=units.nonnegative(start-finish)
+reserve(r:int):int=units.nonnegative(r)

@@ -1,0 +1,3 @@
+use pkg.pitfuel as fuel
+type Stint(start:int,finish:int)
+estimate(s:Stint,reserve:int):int=fuel.burned(s.start,s.finish)+fuel.reserve(reserve)

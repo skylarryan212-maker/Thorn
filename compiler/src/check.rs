@@ -17,6 +17,8 @@ use crate::tir::*;
 use crate::types::{ClosureOrigin, Mismatch, Num, RecordDef, Ty, TyKind, TypeTable, VariantDef};
 use std::collections::{HashMap, HashSet};
 
+pub mod semantic;
+
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 enum InstKey {
     Fn(String, Vec<Ty>),
@@ -45,6 +47,7 @@ struct Slot {
     state: SlotState,
     tfn: Option<TFn>,
     hints: HashMap<NodeId, Ty>,
+    trace: Option<Box<semantic::Pass>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -70,6 +73,7 @@ pub(crate) struct Cx {
     /// Success and error types when this function returns a result (v1): it uses `?` or
     /// returns `Err(...)`, and its plain return values are successes.
     fallible: Option<(Ty, Ty)>,
+    trace: Option<Box<semantic::Pass>>,
 }
 
 impl Cx {
@@ -109,6 +113,8 @@ pub(crate) struct Checker<'p> {
     depth: u32,
     /// `--v1`: errors as values, `&` parameters, fixed-width numbers, modules.
     pub(crate) v1: bool,
+    index: bool,
+    type_sites: Vec<semantic::RawSite>,
 }
 
 pub const BUILTIN_VALUES: &[&str] = &["stdin", "args", "pi"];
@@ -153,6 +159,15 @@ pub struct LibraryReport {
 /// instances to code generation or change the roots of an application build.
 pub(crate) fn check_library(prog: &ast::Program) -> Result<LibraryReport> {
     let (mut c, main_id) = start(prog, crate::Options { v1: true })?;
+    let mut report = library_roots(&mut c, prog)?;
+    c.solve()?;
+    c.finish(main_id)?;
+    report.checked.sort();
+    report.generic.sort();
+    Ok(report)
+}
+
+fn library_roots<'p>(c: &mut Checker<'p>, prog: &'p ast::Program) -> Result<LibraryReport> {
     let mut report = LibraryReport::default();
     // Walk in source order, including dependency modules before their users.
     for f in &prog.fns {
@@ -175,10 +190,6 @@ pub(crate) fn check_library(prog: &ast::Program) -> Result<LibraryReport> {
         c.instantiate_fn(&f.name, &args, f.span)?;
         report.checked.push(f.name.clone());
     }
-    c.solve()?;
-    c.finish(main_id)?;
-    report.checked.sort();
-    report.generic.sort();
     Ok(report)
 }
 
@@ -294,6 +305,14 @@ pub(crate) fn check_c_library(prog: &ast::Program) -> Result<CLibrary> {
 }
 
 fn start(prog: &ast::Program, opts: crate::Options) -> Result<(Checker<'_>, FnId)> {
+    start_indexed(prog, opts, false)
+}
+
+fn start_indexed(
+    prog: &ast::Program,
+    opts: crate::Options,
+    index: bool,
+) -> Result<(Checker<'_>, FnId)> {
     let mut c = Checker {
         bindings: &prog.bindings,
         t: TypeTable::new(),
@@ -313,6 +332,8 @@ fn start(prog: &ast::Program, opts: crate::Options) -> Result<(Checker<'_>, FnId
         module_uses: &prog.module_uses,
         depth: 0,
         v1: opts.v1,
+        index,
+        type_sites: Vec::new(),
     };
     c.declare(prog)?;
     let main_id = c.new_slot(InstKey::Fn(MAIN.into(), vec![]), Ty::UNIT);
@@ -471,7 +492,8 @@ impl<'p> Checker<'p> {
 
     pub(crate) fn type_expr(&mut self, te: &TypeExpr) -> Result<Ty> {
         Ok(match te {
-            TypeExpr::Named(n, span) => match n.as_str() {
+            TypeExpr::Named(n, span) => {
+                let ty = match n.as_str() {
                 "int" => Ty::INT,
                 "float" => Ty::FLOAT,
                 "bool" => Ty::BOOL,
@@ -490,7 +512,23 @@ impl<'p> Checker<'p> {
                         "types are int, float, bool, str, [T], {K:V}, {T}, (A,B) or a defined type".to_string()
                     })
                 })?,
-            },
+              };
+                if self.index {
+                    let definition = match *self.t.kind(ty) {
+                        TyKind::Record(i) => Some(self.t.records[i as usize].span),
+                        TyKind::Enum(i) => Some(self.t.enums[i as usize].span),
+                        _ => None,
+                    };
+                    self.type_sites.push(semantic::RawSite {
+                        at: *span,
+                        word: short_name(n).into(),
+                        definition,
+                        role: "type",
+                        ty: Some(ty),
+                    });
+                }
+                ty
+            }
             TypeExpr::List(e) => {
                 let e = self.type_expr(e)?;
                 self.t.list(e)
@@ -538,6 +576,7 @@ impl<'p> Checker<'p> {
             state: SlotState::InProgress,
             tfn: None,
             hints: HashMap::new(),
+            trace: None,
         });
         id
     }
@@ -566,6 +605,7 @@ impl<'p> Checker<'p> {
             hints,
             new_hints: vec![],
             fallible: None,
+            trace: self.index.then(Box::default),
         };
         let promotions = self.t.promotions;
         let result = match &key {
@@ -604,9 +644,11 @@ impl<'p> Checker<'p> {
         if cx.incomplete {
             slot.state = SlotState::Incomplete;
             slot.tfn = None;
+            slot.trace = None;
         } else {
             slot.state = SlotState::Done;
             slot.tfn = Some(tfn);
+            slot.trace = cx.trace;
         }
         Ok(())
     }
@@ -678,7 +720,9 @@ impl<'p> Checker<'p> {
         let def = self.fns[name];
         let mut params = Vec::new();
         for (p, &ty) in def.params.iter().zip(args) {
-            params.push(self.declare_local(cx, &p.name, ty));
+            let id = self.declare_local(cx, &p.name, ty);
+            cx.binding(id, p.span, semantic::Form::Parameter);
+            params.push(id);
         }
         if self.v1 {
             self.set_fallible(cx, block_fallible(&def.body), def.span, name)?;
@@ -814,8 +858,10 @@ impl<'p> Checker<'p> {
         let mut ps = Vec::new();
         match params {
             Some(names) => {
-                for ((n, _), &ty) in names.iter().zip(args) {
-                    ps.push(self.declare_local(cx, n, ty));
+                for ((n, span), &ty) in names.iter().zip(args) {
+                    let id = self.declare_local(cx, n, ty);
+                    cx.binding(id, *span, semantic::Form::Parameter);
+                    ps.push(id);
                 }
             }
             None if !args.is_empty() => {
@@ -1879,6 +1925,7 @@ impl<'p> Checker<'p> {
         }
         if let Some(&id) = cx.scope.get(name) {
             let ty = cx.locals[id as usize].1;
+            cx.local_site(id, span, "write");
             let v = self.coerce_to(cx, ty, v, &format!("`{name}`"))?;
             out.push(TStmt::Assign(
                 TPlace {
@@ -1898,6 +1945,7 @@ impl<'p> Checker<'p> {
             ));
         }
         if cx.is_main && self.global_names.contains(name) {
+            cx.untracked(span, name, "global");
             if let Some(&g) = self.global_ids.get(name) {
                 let ty = self.globals[g as usize].1;
                 let v = self.coerce_to(cx, ty, v, &format!("`{name}`"))?;
@@ -1935,6 +1983,7 @@ impl<'p> Checker<'p> {
         }
         self.check_storable(v.ty, span)?;
         let id = self.declare_local(cx, name, v.ty);
+        cx.binding(id, span, semantic::Form::Local);
         let ty = v.ty;
         out.push(TStmt::Assign(
             TPlace {
@@ -2081,6 +2130,7 @@ impl<'p> Checker<'p> {
                     }
                 }
                 if let Some(&id) = cx.scope.get(n.as_str()) {
+                    cx.local_site(id, e.span, "place");
                     return Ok(TPlace {
                         ty: cx.locals[id as usize].1,
                         kind: TPlaceKind::Local(id),
@@ -2088,6 +2138,7 @@ impl<'p> Checker<'p> {
                 }
                 if cx.is_main {
                     if let Some(&g) = self.global_ids.get(n.as_str()) {
+                        cx.untracked(e.span, n, "global");
                         return Ok(TPlace {
                             ty: self.globals[g as usize].1,
                             kind: TPlaceKind::Global(g),
@@ -2368,6 +2419,7 @@ impl<'p> Checker<'p> {
         if let Some(&id) = cx.scope.get(name) {
             let lt = cx.locals[id as usize].1;
             self.unify_at(lt, ty, *span, &format!("loop variable `{name}`"))?;
+            cx.local_site(id, *span, "write");
             return Ok(id);
         }
         if cx.is_main && self.global_names.contains(name) {
@@ -2376,7 +2428,9 @@ impl<'p> Checker<'p> {
                 format!("loop variable `{name}` is also read by a function; rename one of them"),
             ));
         }
-        Ok(self.declare_local(cx, name, ty))
+        let id = self.declare_local(cx, name, ty);
+        cx.binding(id, *span, semantic::Form::Local);
+        Ok(id)
     }
 
     // ================================================================ if / match
@@ -2556,6 +2610,7 @@ impl<'p> Checker<'p> {
                 if let Some(&id) = cx.scope.get(n.as_str()) {
                     let lt = cx.locals[id as usize].1;
                     self.unify_at(lt, ty, *span, &format!("pattern variable `{n}`"))?;
+                    cx.local_site(id, *span, "write");
                     TPat::Bind(id)
                 } else if cx.is_main && self.global_names.contains(n) {
                     // as for a loop variable: a second, hidden `n` would take every later store,
@@ -2567,7 +2622,9 @@ impl<'p> Checker<'p> {
                         ),
                     ));
                 } else {
-                    TPat::Bind(self.declare_local(cx, n, ty))
+                    let id = self.declare_local(cx, n, ty);
+                    cx.binding(id, *span, semantic::Form::Local);
+                    TPat::Bind(id)
                 }
             }
             Pattern::Int(v, span) => {
@@ -3222,12 +3279,15 @@ impl<'p> Checker<'p> {
 
     fn name(&mut self, cx: &mut Cx, n: &str, span: Span) -> Result<TExpr> {
         if let Some(&id) = cx.scope.get(n) {
+            cx.local_site(id, span, "read");
             return Ok(self.mk(cx.locals[id as usize].1, span, TExprKind::Local(id)));
         }
         if let Some(i) = cx.captures.iter().position(|(c, _)| c == n) {
+            cx.untracked(span, n, "capture");
             return Ok(self.mk(cx.captures[i].1, span, TExprKind::Capture(i as u32)));
         }
         if let Some(&g) = self.global_ids.get(n) {
+            cx.untracked(span, n, "global");
             return Ok(self.mk(self.globals[g as usize].1, span, TExprKind::Global(g)));
         }
         if let Some(def) = self.fns.get(n) {
@@ -3242,9 +3302,11 @@ impl<'p> Checker<'p> {
             let ty = self
                 .t
                 .closure(ClosureOrigin::Func(n.to_string()), vec![], arity);
+            cx.named_site(span, def, "value", None);
             return Ok(self.mk(ty, span, TExprKind::MakeClosure(vec![])));
         }
         if let Some(&(ety, idx)) = self.variant_by_name.get(n) {
+            cx.untracked(span, n, "variant");
             let TyKind::Enum(eid) = *self.t.kind(ety) else {
                 unreachable!()
             };
@@ -3260,6 +3322,7 @@ impl<'p> Checker<'p> {
             return Ok(self.mk(ety, span, TExprKind::Variant(idx, vec![])));
         }
         if BUILTIN_VALUES.contains(&short_name(n)) {
+            cx.untracked(span, n, "builtin");
             return self
                 .builtin_call(cx, short_name(n), None, &[], span)
                 .map(|o| o.unwrap());
@@ -3716,12 +3779,16 @@ impl<'p> Checker<'p> {
                     .map(|i| (cx.captures[i].1, TExprKind::Capture(i as u32)))
             });
         if let Some((fty, kind)) = local {
+            match kind {
+                TExprKind::Local(id) => cx.local_site(id, name_span, "indirect"),
+                _ => cx.untracked(name_span, name, "indirect"),
+            }
             let callee = self.mk(fty, name_span, kind);
             return self.call_value(cx, callee, &format!("`{name}`"), args, span);
         }
         if self.fns.contains_key(name) {
             let targs = self.fn_args(cx, args)?;
-            return self.call_fn(cx, name, targs, span);
+            return self.named_call(cx, name, targs, name_span, span);
         }
         if let Some((index, b)) = self
             .bindings
@@ -3729,6 +3796,7 @@ impl<'p> Checker<'p> {
             .enumerate()
             .find(|(_, b)| b.primitive == name)
         {
+            cx.untracked(name_span, name, "native");
             if b.args.len() != args.len() {
                 return Err(Diag::new(span, "wrong native argument count"));
             }
@@ -3767,6 +3835,7 @@ impl<'p> Checker<'p> {
                     | "std.tasks._wait"
             )
         {
+            cx.untracked(name_span, name, "builtin");
             let typed = self.args(cx, args)?;
             return self
                 .builtin_typed(cx, name, typed, span)?
@@ -3776,6 +3845,7 @@ impl<'p> Checker<'p> {
         let full = name;
         let name = short_name(name);
         if self.v1 && (name == "Ok" || name == "Err") {
+            cx.untracked(name_span, name, "builtin");
             if args.len() != 1 {
                 return Err(Diag::new(
                     span,
@@ -3792,6 +3862,15 @@ impl<'p> Checker<'p> {
             return Ok(self.mk(ty, span, kind));
         }
         if let Some(&rty) = self.type_by_name.get(full) {
+            if let TyKind::Record(r) = *self.t.kind(rty) {
+                cx.site(
+                    name_span,
+                    short_name(full),
+                    Some(self.t.records[r as usize].span),
+                    "construct",
+                    Some(rty),
+                );
+            }
             let name = full;
             let TyKind::Record(rid) = *self.t.kind(rty) else {
                 return Err(Diag::new(
@@ -3818,6 +3897,7 @@ impl<'p> Checker<'p> {
             return Ok(self.mk(rty, span, TExprKind::Record(vals)));
         }
         if let Some(&(ety, idx)) = self.variant_by_name.get(full) {
+            cx.untracked(name_span, name, "variant");
             let name = full;
             let TyKind::Enum(eid) = *self.t.kind(ety) else {
                 unreachable!()
@@ -3843,6 +3923,7 @@ impl<'p> Checker<'p> {
             return Ok(self.mk(ety, span, TExprKind::Variant(idx, vals)));
         }
         if let Some(e) = self.builtin_call(cx, name, None, args, span)? {
+            cx.untracked(name_span, name, "builtin");
             return Ok(e);
         }
         let mut candidates = visible(self.fns.keys().copied(), module_of(full));
@@ -4084,6 +4165,21 @@ impl<'p> Checker<'p> {
         Ok(self.mk(ret, span, TExprKind::Call(fid, out)))
     }
 
+    fn named_call(
+        &mut self,
+        cx: &mut Cx,
+        name: &str,
+        args: Vec<TExpr>,
+        name_span: Span,
+        span: Span,
+    ) -> Result<TExpr> {
+        let value = self.call_fn(cx, name, args, span)?;
+        if cx.trace.is_some() {
+            cx.named_site(name_span, self.fns[name], "call", Some(value.ty));
+        }
+        Ok(value)
+    }
+
     fn method(
         &mut self,
         cx: &mut Cx,
@@ -4104,12 +4200,14 @@ impl<'p> Checker<'p> {
                 self.field_or_function(&user, t, short, a.len(), name_span)?;
                 let r = self.expr(cx, recv)?;
                 let fty = self.field_type(t, i);
+                cx.untracked(name_span, short, "indirect");
                 let callee = self.mk(fty, name_span, TExprKind::Field(Box::new(r), i));
                 return self.call_value(cx, callee, &format!("field `{short}`"), a, span);
             }
         }
         if crate::check_builtins::MUTATING.contains(&short) && user.is_none() {
             if let Some(e) = self.builtin_call(cx, short, Some(recv), args.unwrap_or(&[]), span)? {
+                cx.untracked(name_span, short, "builtin");
                 return Ok(e);
             }
         }
@@ -4127,7 +4225,7 @@ impl<'p> Checker<'p> {
             })?;
             let mut all = vec![r];
             all.extend(self.fn_args(cx, args.unwrap_or(&[]))?);
-            return self.call_fn(cx, name, all, span);
+            return self.named_call(cx, name, all, name_span, span);
         }
         let r = self.expr(cx, recv)?;
         if let (true, Some(a)) = (self.v1, args) {
@@ -4143,6 +4241,7 @@ impl<'p> Checker<'p> {
                     }
                     if matches!(self.t.kind(ft), TyKind::Closure(_) | TyKind::Fn(..)) {
                         self.field_or_function(&user, r.ty, short, a.len(), name_span)?;
+                        cx.untracked(name_span, short, "indirect");
                         let callee =
                             self.mk(fty, name_span, TExprKind::Field(Box::new(r), i as u32));
                         return self.call_value(cx, callee, &format!("field `{short}`"), a, span);
@@ -4164,6 +4263,7 @@ impl<'p> Checker<'p> {
         if args.is_none() {
             if let Some(rty) = self.need(cx, r.ty, recv.span)? {
                 if let Some((index, ty)) = self.record_field(rty, short) {
+                    cx.untracked(name_span, short, "field");
                     return Ok(self.mk(ty, span, TExprKind::Field(Box::new(r), index)));
                 }
             } else {
@@ -4414,17 +4514,18 @@ impl<'p> Checker<'p> {
         let mut all = vec![r];
         all.extend(targs.unwrap_or_default());
         if let Some(f) = self.method_fn(name, Some(recv_ty), name_span)? {
-            return self.call_fn(cx, &f, all, span);
+            return self.named_call(cx, &f, all, name_span, span);
         }
         let full = name;
         let name = short_name(name);
         if crate::check_builtins::BUILTIN_NAMES.contains(&name) || !self.fns.contains_key(full) {
             if let Some(e) = self.builtin_typed(cx, name, all, span)? {
+                cx.untracked(name_span, name, "builtin");
                 return Ok(e);
             }
         } else {
             // this file's `f` whose first parameter does not fit: its own error says why
-            return self.call_fn(cx, full, all, span);
+            return self.named_call(cx, full, all, name_span, span);
         }
         let mut d = Diag::new(name_span, format!("no field or function named `{name}`"));
         // a record's own fields are the likeliest intent
@@ -4464,7 +4565,11 @@ impl<'p> Checker<'p> {
 
     // ================================================================ finishing
 
-    fn finish(mut self, main_id: FnId) -> Result<TProgram> {
+    fn finish(self, main_id: FnId) -> Result<TProgram> {
+        self.finish_indexed(main_id).map(|(program, _)| program)
+    }
+
+    fn finish_indexed(mut self, main_id: FnId) -> Result<(TProgram, Option<semantic::Resolved>)> {
         // a lambda may capture a function value whose types its body decided (see `need_known`)
         for c in 0..self.t.closures.len() {
             for i in 0..self.t.closures[c].captures.len() {
@@ -4560,12 +4665,24 @@ impl<'p> Checker<'p> {
             crate::task_check::check(&self.t, &fns, self.bindings)?;
             crate::no_alloc::check(&self.t, &fns)?;
         }
-        Ok(TProgram {
-            types: self.t,
-            fns,
-            main: main_id,
-            globals,
-        })
+        let resolved = self.index.then(|| {
+            let mut index = semantic::resolved(&self.slots, &fns, &mut self.t);
+            index.sites.extend(
+                self.type_sites
+                    .iter()
+                    .map(|s| semantic::finish_site(s, &mut self.t)),
+            );
+            index
+        });
+        Ok((
+            TProgram {
+                types: self.t,
+                fns,
+                main: main_id,
+                globals,
+            },
+            resolved,
+        ))
     }
 
     fn contains_by_value(&self, ty: Ty, target: Ty, seen: &mut HashSet<Ty>, top: bool) -> bool {
