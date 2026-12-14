@@ -215,13 +215,20 @@ impl CLibrary {
 }
 
 pub(crate) fn check_c_library(prog: &ast::Program) -> Result<CLibrary> {
+    check_c_library_indexed(prog, false).map(|(library, _)| library)
+}
+
+fn check_c_library_indexed(
+    prog: &ast::Program,
+    index: bool,
+) -> Result<(CLibrary, Option<semantic::Resolved>)> {
     if let Some(s) = prog.main.stmts.first() {
         return Err(Diag::new(
             s.span,
             "library-v1 does not run module initializers",
         ));
     }
-    let (mut c, main_id) = start(prog, crate::Options { v1: true })?;
+    let (mut c, main_id) = start_indexed(prog, crate::Options { v1: true }, index)?;
     let mut entries = Vec::new();
     for f in &prog.fns {
         let Some(name) = f.name.strip_prefix("lib.") else {
@@ -271,7 +278,7 @@ pub(crate) fn check_c_library(prog: &ast::Program) -> Result<CLibrary> {
     }
     entries.sort();
     c.solve()?;
-    let program = c.finish(main_id)?;
+    let (program, facts) = c.finish_indexed(main_id)?;
     for f in &program.fns {
         if f.no_alloc {
             return Err(Diag::new(
@@ -302,7 +309,7 @@ pub(crate) fn check_c_library(prog: &ast::Program) -> Result<CLibrary> {
             .help("pass data in the input and return a value or Err(message)"));
         }
     }
-    Ok(CLibrary { program, entries })
+    Ok((CLibrary { program, entries }, facts))
 }
 
 fn start(prog: &ast::Program, opts: crate::Options) -> Result<(Checker<'_>, FnId)> {

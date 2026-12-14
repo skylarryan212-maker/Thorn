@@ -76,6 +76,7 @@ def planned_edits(exe, cwd):
     assert refs["complete"] and refs["total"] == 4 and not refs["truncated"], refs
     assert sorted(x["roles"][0] for x in refs["items"]) == ["call", "call", "call", "value"]
     assert all(x["definitions"] == [declaration_id] and x["exact"] for x in refs["items"])
+    assert all(x["definitionCount"] == 1 and not x["definitionsTruncated"] for x in refs["items"])
     at = refs["items"][1]["at"]
     read = query(exe, cwd, "inspect", at["file"], str(at["start"]))
     assert read["site"]["definitions"] == [declaration_id]
@@ -135,15 +136,20 @@ def ambiguities(exe, base):
     assert files(base) == after
     main.write_bytes(raw)
 
-    bad = base / "tests/broken.th"
-    bad.write_text("print(\n", encoding="utf-8")
+    broken = [base / "tests" / f"{name}.th" for name in ("broken", "also_broken")]
+    for path in broken:
+        path.write_text("print(\n", encoding="utf-8")
     parsed = query(exe, base, "snapshot")
-    assert parsed["coverage"]["checkedRoots"] == 2 and parsed["coverage"]["roots"] == 3
-    assert any(d["code"] == "THORN_PARSE" for x in parsed["problems"] for d in x["diagnostics"])
+    assert parsed["coverage"]["checkedRoots"] == 2 and parsed["coverage"]["roots"] == 4
+    diagnostics = [d for x in parsed["problems"] for d in x["diagnostics"]]
+    assert sorted((d["code"], d["path"]) for d in diagnostics) == [
+        ("THORN_PARSE", "tests/also_broken.th"), ("THORN_PARSE", "tests/broken.th")
+    ], diagnostics
     before = files(base)
     refusal = query(exe, base, "rename", parsed["snapshot"], target, "forecast_burn", ok=False)
     assert refusal["error"]["code"] == "QUERY_RENAME" and files(base) == before
-    bad.unlink()
+    for path in broken:
+        path.unlink()
 
     main.write_bytes(b"use dormant\n" + raw)
     dormant = base / "src/dormant.th"
@@ -151,7 +157,8 @@ def ambiguities(exe, base):
     h, sym = symbol(exe, base, "burn.estimate")
     report = query(exe, base, "refs", h, sym["id"])
     assert not report["complete"] and report["unresolved"] >= 1
-    assert report["coverage"]["uninstantiated"] == 1
+    _, unchecked = symbol(exe, base, "dormant.unseen")
+    assert report["coverage"]["uninstantiated"] >= 1 and unchecked["types"] == []
     refusal = query(exe, base, "rename", h, sym["id"], "forecast_burn", ok=False)
     assert "not checked" in refusal["error"]["message"]
     dormant.unlink()
@@ -199,6 +206,98 @@ def ambiguities(exe, base):
     dep = base / "vendor/trackscale/src/lib.th"
     dep.write_bytes(dep.read_bytes() + b"\n# edited locally\n")
     assert "stale thorn.lock" in query(exe, base, "deps", ok=False)["error"]["message"]
+
+
+def wide_definitions(exe, base):
+    # A single method token resolves to ten different module functions.
+    # The definition asked about sorts after the eight-item display cap.
+    modules = [f"m{i}" for i in range(10)]
+    for module in modules:
+        (base / f"src/{module}.th").write_text(
+            "type Rec(n:int)\nscore(x:Rec,k:int):int=x.n+k\n", encoding="utf-8"
+        )
+    main = ("".join(f"use {module}\n" for module in modules) + "work(x)=x.score(1)\n"
+            + "".join(f"print(work({module}.Rec({i})))\n" for i, module in enumerate(modules)))
+    (base / "src/main.th").write_bytes(main.encode())
+    before = files(base)
+    h, sym = symbol(exe, base, "m9.score")
+    assert sym["types"] == ["(m9.Rec,int)->int"], sym
+    refs = query(exe, base, "refs", h, sym["id"])
+    assert not refs["complete"] and not refs["truncated"] and refs["total"] == 1, refs
+    at, = refs["items"]
+    byte = main.index(".score") + 1
+    assert at["at"]["file"] == "src/main.th" and at["at"]["start"] == byte
+    inspection = query(exe, base, "inspect", "src/main.th", str(byte))["site"]
+    for site in (at, inspection):
+        assert not site["exact"] and site["definitionCount"] == 10
+        assert site["definitionsTruncated"] and len(site["definitions"]) == 8
+    assert sym["id"] not in inspection["definitions"]
+    assert at["definitions"] == inspection["definitions"][:7] + [sym["id"]], refs
+    refusal = query(exe, base, "rename", h, sym["id"], "mark_score", ok=False)
+    assert "ambiguous binding" in refusal["error"]["message"] and "edits" not in refusal
+    assert files(base) == before
+
+
+def root_modes(exe, work):
+    def new(name, native=False):
+        base = work / name
+        (base / "src").mkdir(parents=True)
+        manifest = f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "v1"\n'
+        if native:
+            manifest += 'native = "library-v1"\n'
+        (base / "thorn.toml").write_text(manifest, encoding="utf-8")
+        return base
+
+    def check_error(base, path, checked, roots, *args):
+        reference = json.loads(command(exe, base, "check", "--diagnostic-format", "json", *args,
+                                       query=True, ok=False))["diagnostics"]
+        result = query(exe, base, "snapshot")
+        assert result["coverage"]["checkedRoots"] == checked and result["coverage"]["roots"] == roots
+        assert len(reference) == 1 and reference[0]["code"] == "THORN_TYPE", reference
+        assert [d for x in result["problems"] for d in x["diagnostics"]] == [
+            {**reference[0], "path": path}
+        ], result
+        return result["snapshot"]
+
+    # Adding uncalled annotated functions as extra roots can infer record
+    # fields that neither the application nor a test program can infer.
+    app = new("root_app")
+    main = app / "src/main.th"
+    record = b"type Engine(reading)\nunused():Engine=Engine(4)\n"
+    healthy = b"calcvalue(x:int):int=x+2\nprint(calcvalue(7))\n"
+    main.write_bytes(record + healthy)
+    before = files(app)
+    h = check_error(app, "src/main.th", 0, 1)
+    fail = query(exe, app, "rename", h, f"src/main.th@{len(record)}", "processvalue", ok=False)
+    assert "edits" not in fail and files(app) == before
+
+    main.write_bytes(b"unused(x:int):int=x\n" + healthy)
+    _, uncalled = symbol(exe, app, "unused")
+    assert uncalled["types"] == [], uncalled
+    _, target = symbol(exe, app, "calcvalue")
+    (app / "tests").mkdir()
+    (app / "tests/root.th").write_bytes(record + b"print(0)\n")
+    before = files(app)
+    h = check_error(app, "tests/root.th", 1, 2, "--v1", "tests/root.th")
+    fail = query(exe, app, "rename", h, target["id"], "processvalue", ok=False)
+    assert fail["error"]["code"] == "QUERY_RENAME" and "edits" not in fail and files(app) == before
+
+    # Source libraries do need the extra typed public roots. C-exporting
+    # libraries must enforce the exact C signature and effects instead.
+    library = new("root_library")
+    (library / "src/lib.th").write_bytes(record)
+    assert query(exe, library, "snapshot")["coverage"]["checkedRoots"] == 1
+    _, public = symbol(exe, library, "lib.unused")
+    assert public["types"] == ["()->lib.Engine"], public
+
+    native = new("root_native", native=True)
+    lib = native / "src/lib.th"
+    lib.write_bytes(b"calcvalue(x:int):int=x+2\n")
+    check_error(native, "src/lib.th", 0, 1)
+    lib.write_bytes(b"calcvalue(s:str):int!str=Ok(1)\n")
+    assert query(exe, native, "snapshot")["coverage"]["checkedRoots"] == 1
+    _, exported = symbol(exe, native, "lib.calcvalue")
+    assert exported["types"] == ["(str)->int!str"], exported
 
 
 def apply_preview(path, plan):
@@ -293,6 +392,8 @@ def main():
         assert files(app) == before and not (app / "target").exists()
         print("Read-only preview: 5 edits, 2 pinned packages, 4 function references, 2 checked roots")
         ambiguities(thorn, fixture(root / "refusals"))
+        wide_definitions(thorn, fixture(root / "wide"))
+        root_modes(thorn, root)
         nested_package(thorn, fixture(root / "nested"))
         bridge = root / "native-query"
         shutil.copytree(EXAMPLE.parent / "bridge", bridge, ignore=shutil.ignore_patterns("target"))

@@ -1,6 +1,9 @@
 //! Opt-in, compiler-observed source bindings. This does not resolve names a
 //! second time. Keep only the last successful pass of each specialization.
-use super::{library_roots, short_name, start_indexed, Cx, FnDef, LocalId, Slot, Span, TFn, Ty};
+use super::{
+    check_c_library_indexed, library_roots, short_name, start_indexed, Cx, FnDef, LocalId, Slot,
+    Span, TFn, Ty,
+};
 use crate::ast::{Program, TypeDefKind};
 use crate::diag::{Diag, DiagnosticCode, Source};
 use crate::types::{TyKind, TypeTable};
@@ -115,13 +118,22 @@ impl Cx {
     }
 }
 
-/// The compiler's normal project resolver and library check are authoritative.
-/// Extra roots cover public functions with declared inputs, not every generic
-/// specialization an outside project could invent. A failed check yields no
-/// resolved bindings.
-pub fn analyze(src: &mut Source) -> std::result::Result<Resolved, (DiagnosticCode, Diag)> {
+/// Match the compiler roots of the corresponding project command.
+pub enum Roots {
+    Program,
+    SourceLibrary,
+    NativeLibrary,
+}
+
+/// A failed ordinary check yields no resolved bindings. In particular, do
+/// not add library roots to a program: they could infer a field type that the
+/// ordinary build cannot infer or introduce a failure in unused code.
+pub fn analyze(
+    src: &mut Source,
+    roots: Roots,
+) -> std::result::Result<Resolved, (DiagnosticCode, Diag)> {
     let prog = crate::modules::load(src, true)?;
-    analyze_program(&prog).map_err(|error| (DiagnosticCode::Type, error))
+    analyze_program(&prog, roots).map_err(|error| (DiagnosticCode::Type, error))
 }
 
 /// Reserve builtin, layout and contextual names for this conservative
@@ -136,11 +148,21 @@ pub fn rename_word(new: &str) -> bool {
             matches!(tokens.first().map(|t| &t.tok), Some(crate::lexer::Tok::Ident(s)) if s == new)
         })
 }
-fn analyze_program(prog: &Program) -> super::Result<Resolved> {
-    let (mut c, main) = start_indexed(prog, crate::Options { v1: true }, true)?;
-    library_roots(&mut c, prog)?;
-    c.solve()?;
-    let (program, facts) = c.finish_indexed(main)?;
+fn analyze_program(prog: &Program, roots: Roots) -> super::Result<Resolved> {
+    let (program, facts) = match roots {
+        Roots::NativeLibrary => {
+            let (library, facts) = check_c_library_indexed(prog, true)?;
+            (library.program, facts)
+        }
+        Roots::Program | Roots::SourceLibrary => {
+            let (mut c, main) = start_indexed(prog, crate::Options { v1: true }, true)?;
+            if matches!(roots, Roots::SourceLibrary) {
+                library_roots(&mut c, prog)?;
+            }
+            c.solve()?;
+            c.finish_indexed(main)?
+        }
+    };
     let mut facts = facts.expect("index requested");
     let mut signatures = BTreeMap::<u32, Vec<String>>::new();
     for f in &program.fns {

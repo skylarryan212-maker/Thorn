@@ -9,7 +9,7 @@ use std::io::Read;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
-use thorn::check::semantic::{self, Form};
+use thorn::check::semantic::{self, Form, Roots};
 use thorn::diag::{json_string, ProjectSources, Source, Span};
 use thorn::lexer::{self, StrPart, Tok};
 
@@ -20,6 +20,7 @@ const MAX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_FILE: usize = 256 * 1024;
 const MAX_EDITS: usize = 64;
 const MAX_DIAGNOSTICS: usize = 16;
+const DETAIL_LIMIT: usize = 8;
 const USAGE: &str = "\
 usage: thorn query snapshot | deps | symbols [PREFIX]
        thorn query inspect FILE BYTE
@@ -289,15 +290,22 @@ impl Snapshot {
             );
         }
         main.project = Some(files.clone());
+        let main_roots = if self.project.c_library() {
+            Roots::NativeLibrary
+        } else if self.project.library {
+            Roots::SourceLibrary
+        } else {
+            Roots::Program
+        };
         let tests = self.tests.iter().map(|path| {
             let mut src = self
                 .project
                 .source(&self.project.root.join(path), self.files[path].text.clone());
             src.project = Some(files.clone());
-            src
+            (src, Roots::Program)
         });
-        for mut src in std::iter::once(main).chain(tests) {
-            match semantic::analyze(&mut src) {
+        for (mut src, roots) in std::iter::once((main, main_roots)).chain(tests) {
+            match semantic::analyze(&mut src, roots) {
                 Ok(facts) => {
                     index.roots += 1;
                     index.indirect += facts.indirect;
@@ -340,7 +348,10 @@ impl Snapshot {
                     // Reuse normal diagnostic positions but never make the
                     // machine-readable query authoritative after a failed check.
                     if index.problems.len() < MAX_DIAGNOSTICS {
-                        index.problems.push(src.render_check_json(&diag, code));
+                        let file = src.file_of(diag.span.lo);
+                        let path = relative(&self.project.root, &file.disk_path)
+                            .unwrap_or_else(|_| "<unmapped>".into());
+                        index.add_problem(src.render_check_json_at_path(&diag, code, &path));
                     }
                 }
             }
@@ -349,9 +360,9 @@ impl Snapshot {
             if !path.starts_with('<') && index.problems.len() < MAX_DIAGNOSTICS {
                 if let Err(error) = thorn::parser::parse(&input.text, true) {
                     let src = Source::new(path, &input.text);
-                    index
-                        .problems
-                        .push(src.render_check_json(&error, thorn::diag::DiagnosticCode::Parse));
+                    index.add_problem(
+                        src.render_check_json(&error, thorn::diag::DiagnosticCode::Parse),
+                    );
                 }
             }
         }
@@ -440,6 +451,12 @@ struct Index {
 }
 
 impl Index {
+    fn add_problem(&mut self, problem: String) {
+        if !self.problems.contains(&problem) {
+            self.problems.push(problem);
+        }
+    }
+
     fn mentions(&self, p: &Pos, def: &Pos) -> bool {
         p == def
             || self
@@ -535,12 +552,12 @@ impl Snapshot {
             quote(&def.name),
             quote(def.form.as_str()),
             self.location(p),
-            strings(def.types.iter().take(8).map(String::as_str)),
+            strings(def.types.iter().take(DETAIL_LIMIT).map(String::as_str)),
             def.types.len(),
         )
     }
 
-    fn site(&self, p: &Pos, index: &Index) -> String {
+    fn site(&self, p: &Pos, index: &Index, target: Option<&Pos>) -> String {
         let hits = index.uses.get(p);
         let definitions: BTreeSet<&Pos> = hits
             .into_iter()
@@ -555,19 +572,24 @@ impl Snapshot {
         let roles: BTreeSet<&str> = hits.into_iter().flatten().map(|h| h.evidence).collect();
         let exact = definitions.len() == 1
             && hits.is_some_and(|hs| hs.iter().all(|h| h.definition.is_some()));
+        let definition_count = definitions.len();
+        let mut shown: Vec<_> = definitions.iter().copied().take(DETAIL_LIMIT).collect();
+        // A refs result must display the definition being asked about.
+        // If it sorts beyond the cap, reserve the final slot for it.
+        if let Some(target) = target.filter(|t| definitions.contains(t) && !shown.contains(t)) {
+            shown[DETAIL_LIMIT - 1] = target;
+        }
         let mut out = format!(
             r#"{{"at":{},"exact":{exact},"roles":{},"definitions":"#,
             self.location(p),
             strings(roles)
         );
-        write_array(
-            &mut out,
-            definitions.iter().take(8).map(|d| quote(&self.id(d))),
-        );
+        write_array(&mut out, shown.into_iter().map(|d| quote(&self.id(d))));
         write!(
             out,
-            r#","types":{},"typeCount":{}}}"#,
-            strings(types.iter().take(8).copied()),
+            r#","definitionCount":{definition_count},"definitionsTruncated":{},"types":{},"typeCount":{}}}"#,
+            definition_count > DETAIL_LIMIT,
+            strings(types.iter().take(DETAIL_LIMIT).copied()),
             types.len()
         )
         .unwrap();
@@ -818,7 +840,7 @@ pub(crate) fn run(args: &[String]) -> Result<ExitCode, String> {
                     if let Some(d) = i.defs.get(&p) {
                         write!(out, r#","symbol":{}"#, s.symbol(&p, d)).unwrap();
                     } else {
-                        write!(out, r#","site":{}"#, s.site(&p, &i)).unwrap();
+                        write!(out, r#","site":{}"#, s.site(&p, &i, None)).unwrap();
                     }
                 } else {
                     out.push_str(r#","site":null"#);
@@ -868,7 +890,10 @@ pub(crate) fn run(args: &[String]) -> Result<ExitCode, String> {
                         r#","complete":{complete},"unresolved":{unresolved},"total":{total},"truncated":{},"items":"#,
                         total > PAGE,
                     ).unwrap();
-                    write_array(&mut out, matches().take(PAGE).map(|x| s.site(x, &i)));
+                    write_array(
+                        &mut out,
+                        matches().take(PAGE).map(|x| s.site(x, &i, Some(&p))),
+                    );
                 }
             }
             _ => unreachable!(),

@@ -300,8 +300,13 @@ impl Source {
 
     /// Emit one check response with a half-open source span.
     pub fn render_check_json(&self, d: &Diag, code: DiagnosticCode) -> String {
+        self.render_check_json_at_path(d, code, &self.file_of(d.span.lo).path)
+    }
+
+    /// Render the same span with the caller's display path, leaving source identity intact.
+    pub fn render_check_json_at_path(&self, d: &Diag, code: DiagnosticCode, path: &str) -> String {
         check_json(
-            &self.file_of(d.span.lo).path,
+            path,
             code,
             &d.msg,
             d.help.as_deref(),
