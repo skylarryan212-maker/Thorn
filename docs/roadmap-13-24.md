@@ -1,5 +1,5 @@
 # Thorn roadmap proposal: Phases 13–24
-December 14, 2026 · Phase 13 outside trial pending; 14–16 merged; Phase 17 operator trial pending; 18 installed preview; 19–24 planned
+December 14, 2026 · Phase 13 outside trial pending; 14–16 merged; Phase 17 operator trial pending; 18 installed preview; 19 opt-in tooling; 20–24 planned
 
 ## What the next twelve phases are for
 
@@ -65,6 +65,7 @@ These are comparisons to ecosystems, not claims that a compiler alone supplies t
 - **Depends on:** 13, 15–17 and Phase 8. Desktop implementation can proceed while the service is being hardened.
 
 ### 19. Let agents understand and safely edit real projects
+- **Status:** [Compiler-backed read-only queries and checked rename previews](decisions/phase-19.md) have a matched offline replay in [Strategy](../examples/strategy). They are opt-in. The model comparison, any default recommendation and broader rename support remain open under #57/#58 and #93.
 - **Unlock:** Agents can query exact symbols, types, references, dependency versions and incomplete knowledge, then preview and validate a rename against the same source snapshot. Expose one CLI/query engine with editor adapters as needed; avoid inventing separate semantics per adapter.
 - **Flagship:** Maintain an existing multi-package Thorn app over many turns with and without the tools, and compare against a matched Rust or TypeScript workflow.
 - **Done when:** Versioned outputs, stale snapshots, cross-package aliases and parser errors all have fixtures. Measure correctness, native cumulative tokens, runtime and tool calls across pinned models and repeated tasks. Adopt a default only if tools help or improve reliability without unjustified extra cost; a negative result may narrow the phase, not turn the experiment alone into a shipped milestone.

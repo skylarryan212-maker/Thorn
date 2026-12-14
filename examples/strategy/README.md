@@ -17,7 +17,7 @@ The sample reports Vega at 7,300 mL, Aster at 470 mL and North at 350 mL. This i
 ```sh
 thorn query deps
 thorn query symbols burn.estimate
-thorn query inspect src/report.th 138
+thorn query inspect src/report.th BYTE
 thorn query refs SNAPSHOT SYMBOL
 thorn query rename SNAPSHOT SYMBOL forecast_burn
 ```
