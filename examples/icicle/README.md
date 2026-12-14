@@ -31,9 +31,11 @@ python examples/icicle/tools/catalogue.py --thorn target/debug/thorn \
 On Windows, pass `target/debug/thorn.exe`. Choose new output directory
 names for each run. The firmware builder uses Zig 0.14.1 via Python, or
 `--zig /path/to/zig`; this is separate from your native C compiler choice.
-It leaves `step.c`, `icicle.elf` and `layout.json`. The intermediate
-`icicle-debug.elf` has debug information and may contain local build paths;
-the repeatability check is for `icicle.elf` and `step.c`.
+It leaves `step.c`, the stripped boot file `icicle.elf`, and `layout.json`.
+Keep that layout next to the ELF for the instruction monitor: it contains
+the required symbol addresses and must match the ELF's SHA-256. The
+intermediate `icicle-debug.elf` has debug information and may contain
+local build paths; it is not the reproducible boot artifact.
 
 To test the actual [Icicle machine model](https://www.qemu.org/docs/master/system/riscv/microchip-icicle-kit.html)
 on Linux, supply `qemu-system-riscv64` from a trusted package. The tested

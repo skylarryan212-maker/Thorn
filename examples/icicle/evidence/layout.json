@@ -1,9 +1,10 @@
 {
   "abi": "rv64im+zicsr LP64 M-mode icicle emulator",
-  "elf_bytes": 32480,
-  "elf_sha256": "03204b4c405d17ae829492fa65178eb4871659bad04b417f3069cd7ee8bb9a3b",
+  "elf_bytes": 8792,
+  "elf_sha256": "162862ef4031f1f8942f32c82ea9a5fc036e78637591af98550283f4f7f213e3",
   "generated_c_sha256": "4983cb27103fc0313a0908cf2969c055dff79eb60cee2f7a0244cc1e188f6a6f",
   "image_window_bytes": 16384,
+  "rx_payload_sha256": "dd767abddee499e59b8469cb75036f66661b34075d49211ab7d76e6b62fcc9e9",
   "segments": [
     {
       "file_bytes": 2928,

@@ -10,7 +10,7 @@ from unicorn import (Uc, UC_ARCH_RISCV, UC_HOOK_CODE, UC_HOOK_MEM_WRITE, UC_MODE
                      UC_PROT_EXEC, UC_PROT_READ, UC_PROT_WRITE, __version__ as unicorn_version)
 from unicorn.riscv_const import UC_RISCV_REG_A0, UC_RISCV_REG_PC, UC_RISCV_REG_SP
 
-from image import IMAGE, STACK, STATE, digest, inspect, require
+from image import IMAGE, STACK, STATE, digest, monitor, require
 from import_capture import FIRST_MS, LAST_MS, MAX_SAMPLES, READY, decode, reference
 
 UART, CLINT = 0x20100000, 0x0200B000
@@ -44,8 +44,8 @@ def check_capture(data, samples):
 
 
 class Replay:
-    def __init__(self, image):
-        _, segments, self.symbols = inspect(image)
+    def __init__(self, image, layout):
+        _, segments, self.symbols = monitor(image, layout)
         self.m = Uc(UC_ARCH_RISCV, UC_MODE_RISCV64)
         self.m.mem_map(IMAGE[0], IMAGE[1]-IMAGE[0], UC_PROT_READ | UC_PROT_EXEC)
         self.m.mem_map(STATE[0], STATE[1]-STATE[0], UC_PROT_READ | UC_PROT_WRITE)
@@ -158,9 +158,9 @@ class Replay:
                 "timer_reads": self.timer_reads, "clock_wrapped": self.tick < self.start_tick}
 
 
-def run(image, out):
+def run(image, layout, out):
     out.mkdir()
-    replay = Replay(image)
+    replay = Replay(image, layout)
     cases = {}
 
     # Reuse the same VM for warm restart: an error dirties both words and
@@ -242,6 +242,7 @@ def run(image, out):
 if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--elf", required=True, type=Path)
+    args.add_argument("--layout", type=Path, help="matching layout.json, default beside the ELF")
     args.add_argument("--out", required=True, type=Path, help="new receipt directory")
     opts = args.parse_args()
-    run(opts.elf, opts.out)
+    run(opts.elf, opts.layout or opts.elf.with_name("layout.json"), opts.out)

@@ -28,7 +28,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def inspect(path):
+def inspect(path, *, symbols=None, debug=False):
     with path.open("rb") as f:
         elf = ELFFile(f)
         require(elf.elfclass == 64 and elf.little_endian and elf["e_machine"] == "EM_RISCV"
@@ -53,29 +53,50 @@ def inspect(path):
                 and parts[0]["file_bytes"] == parts[0]["memory_bytes"]
                 and parts[1]["start"] == STATE[0] and parts[1]["file_bytes"] == 0,
                 "expected one RX image and only zero-initialized state")
-        tab = elf.get_section_by_name(".symtab")
-        syms = {}
-        for name in SYMBOLS:
-            entries = tab.get_symbol_by_name(name) if tab else None
-            require(entries and len(entries) == 1, f"missing/ambiguous symbol {name}")
-            syms[name] = entries[0]["st_value"]
-        require((syms["__stack_bottom"], syms["__stack_top"]) == STACK,
-                "stack window moved")
-        require(syms["_start"] == IMAGE[0] and syms["thorn22_hart_entry"] == IMAGE[0]+4,
-                "entry/hart boundary moved")
-        bss_start, bss_end = syms["__bss_start"], syms["__bss_end"]
-        require(bss_start == STATE[0] and bss_end == bss_start+parts[1]["memory_bytes"]
-                and bss_start % 8 == bss_end % 8 == 0
-                and all(bss_start <= syms[s] <= bss_end-8 and syms[s] % 8 == 0
-                        for s in ("proof_status", "proof_detail"))
-                and syms["proof_status"] != syms["proof_detail"], "diagnostics not in zeroed state")
-        require(all(IMAGE[0] <= syms[s] < IMAGE[0]+parts[0]["file_bytes"] and syms[s] % 4 == 0
-                    for s in ("thorn22_halt", "board_main", "thorn_step")), "entry outside loaded code")
         section = elf.get_section_by_name(".stack")
         require(section and section["sh_type"] == "SHT_NOBITS" and
                 section["sh_addr"] == STACK[0] and section["sh_size"] == STACK[1]-STACK[0],
                 "stack must be reserved without file contents")
-    return parts, data, syms
+        tab = elf.get_section_by_name(".symtab")
+        if debug:
+            require(tab is not None and symbols is None, "expected the linker's debug symbol table")
+            symbols = {}
+            for name in SYMBOLS:
+                entries = tab.get_symbol_by_name(name)
+                require(entries and len(entries) == 1, f"missing/ambiguous symbol {name}")
+                symbols[name] = entries[0]["st_value"]
+        else:
+            require(tab is None and not any(s.name.startswith(".debug") for s in elf.iter_sections()),
+                    "replay ELF must be stripped; use the matching layout for symbols")
+        if symbols is not None:
+            check_symbols(symbols, parts)
+    return parts, data, symbols
+
+
+def check_symbols(syms, parts):
+    require(isinstance(syms, dict) and set(syms) == set(SYMBOLS)
+            and all(type(v) is int for v in syms.values()), "invalid monitor symbol map")
+    require((syms["__stack_bottom"], syms["__stack_top"]) == STACK,
+            "stack window moved")
+    require(syms["_start"] == IMAGE[0] and syms["thorn22_hart_entry"] == IMAGE[0]+4,
+            "entry/hart boundary moved")
+    bss_start, bss_end = syms["__bss_start"], syms["__bss_end"]
+    require(bss_start == STATE[0] and bss_end == bss_start+parts[1]["memory_bytes"]
+            and bss_start % 8 == bss_end % 8 == 0
+            and all(bss_start <= syms[s] <= bss_end-8 and syms[s] % 8 == 0
+                    for s in ("proof_status", "proof_detail"))
+            and syms["proof_status"] != syms["proof_detail"], "diagnostics not in zeroed state")
+    require(all(IMAGE[0] <= syms[s] < IMAGE[0]+parts[0]["file_bytes"] and syms[s] % 4 == 0
+                for s in ("thorn22_halt", "board_main", "thorn_step")), "entry outside loaded code")
+
+
+def monitor(image, layout):
+    with layout.open("rb") as f:
+        raw = f.read(4097)
+    require(0 < len(raw) <= 4096, "invalid monitor layout size")
+    report = json.loads(raw)
+    require(report["elf_sha256"] == digest(image), "monitor layout is not for this ELF")
+    return inspect(image, symbols=report["symbols"])
 
 
 def build(thorn, output, zig=None):
@@ -102,16 +123,20 @@ def build(thorn, output, zig=None):
          "-Wl,-T," + str(ROOT / "layout.ld"), str(ROOT / "start.S"), str(ROOT / "board.c"),
          str(step), "-o", str(debug_image)],
         cwd=output, env=env, timeout=120, check=True)
-    # Zig cc without -g strips all symbols. Keep the symbol table for the
-    # instruction monitor, but remove DWARF and its host-specific build paths.
-    subprocess.run([*cc, "objcopy", "--strip-debug", str(debug_image), str(target)],
+    # Extract just the monitor symbols. Even after removing DWARF, anonymous
+    # local assembler symbols can vary between clean links, so strip the
+    # whole table from the boot image and bind layout.json to the result.
+    debug_parts, debug_payload, syms = inspect(debug_image, debug=True)
+    subprocess.run([*cc, "objcopy", "--strip-all", str(debug_image), str(target)],
                    cwd=output, env=env, timeout=30, check=True)
-    parts, _, syms = inspect(target)
+    parts, payload, _ = inspect(target, symbols=syms)
+    require((parts, payload) == (debug_parts, debug_payload), "stripping changed loaded bytes")
     report = {
         "abi": "rv64im+zicsr LP64 M-mode icicle emulator",
         "zig": version,
         "elf_sha256": digest(target),
         "elf_bytes": target.stat().st_size,
+        "rx_payload_sha256": hashlib.sha256(payload[0][1]).hexdigest(),
         "generated_c_sha256": digest(step),
         "segments": parts,
         "image_window_bytes": IMAGE[1]-IMAGE[0],

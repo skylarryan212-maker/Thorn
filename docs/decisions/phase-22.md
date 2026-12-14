@@ -31,11 +31,15 @@ of the freestanding image.
 
 ## Reproduced evidence
 
-* **Build and layout.** Two fresh Windows output directories, Rust 1.92.0
-  for the Thorn CLI and Zig 0.14.1 for RV64, made identical generated C
-  and final ELF. ELF SHA-256:
-  `03204b4c405d17ae829492fa65178eb4871659bad04b417f3069cd7ee8bb9a3b`.
-  File size 32,480 bytes including ELF tables/alignment, **2,928** loaded
+* **Build and layout.** Four fresh Windows output directories, Rust 1.92.0
+  for the Thorn CLI and Zig 0.14.1 for RV64, made identical generated C,
+  stripped ELF and monitor layout. Keeping local assembler symbols had
+  produced different ELF metadata while loaded bytes were unchanged;
+  the final boot image is stripped of all symbols. The monitor uses a
+  separate digest-bound map and rejected an older map for another ELF.
+  Boot ELF SHA-256:
+  `162862ef4031f1f8942f32c82ea9a5fc036e78637591af98550283f4f7f213e3`.
+  File size 8,792 bytes including ELF tables/alignment, **2,928** loaded
   RX bytes, **16** zero-initialized static RAM bytes and **4,096** reserved
   stack bytes. This describes the image and link map, not physical flash
   consumption or the board's RAM layout under HSS.
@@ -47,7 +51,8 @@ of the freestanding image.
   `mhartid` read because its single hart ID is fixed. The guest stack
   pointer went 304 bytes deep on successful runs and 320 on error paths.
   The deepest writes were 296 and 320 bytes, respectively, excluding the
-  initial full-stack paint.
+  initial full-stack paint. Replaying this exact Windows-built ELF on
+  Debian produced an identical instruction receipt.
 * **SoC-model replay.** Debian 13 x86-64, QEMU 10.0.13, same Windows-built
   ELF. Six separate cold boots: 136 exact accepted interval rows, idle
   before first input, wrong count, out-of-range sample, sample timeout and
