@@ -1,0 +1,15 @@
+xs=[["A","a"],["b"],["C","c"]]
+ys=xs.map{_}.filter{_.len>1}.sort{_[1]}.map{_}
+ys[0][0]="changed"
+xs[2][1]="later"
+print(xs[0][0],ys[0][0],ys[-1][1])
+names=["eel","bee","rat","go","to","cat"]
+print(names.map{_+"!"}.filter{_.len>1}.sort{_.len}[:3].join(","))
+visit(x)=
+ print("map",x)
+ x+1
+check(x)=
+ print("test",x)
+ x%2==0
+out=range(3).map{visit(_)}.filter{check(_)}.map{visit(_)}
+print(out[0])

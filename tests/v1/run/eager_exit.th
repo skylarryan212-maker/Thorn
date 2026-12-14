@@ -1,0 +1,13 @@
+v=["initial"]
+for raw in ["6","no","5","4","oops"]:
+ v=([raw].map{_+_}.filter{true}+[str(int(raw)??continue)]).map{_+"!"}
+ print(v[0],v[1])
+print(v[0],v[1])
+for raw in ["12","7","stop","8"]:
+ v=[raw].map{_+_}.filter{true}+[str(int(raw)??break)]
+print(v[0],v[1])
+read_pair(raw):[str]!str=[raw].map{_+"!"}.filter{true}+[str(int(raw)?)]
+for raw in ["7","?","89"]:print((read_pair(raw)??["bad"]).join(","))
+make(name)={g->g+name}
+fs=["x","y","skip"].map{make(_)}.filter{_("v")!="vskip"}.map{_}
+print(fs[0]("one:"),fs[-1]("two:"))

@@ -180,6 +180,47 @@ fn stdin_once(fns: &[TFn], main: FnId) -> bool {
     uses == 1 && in_main == 1 && in_loops == 0
 }
 
+/// If A, B, C are consecutive eager list transforms, B owns a complete
+/// result before C begins. A's temporary can end there, before any C allocation.
+/// Keep statement cleanup for the last pair, which has no such next stage.
+/// Restrict this to direct bindings executed at most once. Moving releases
+/// inside repeated small pipelines can make them slower, and an ordinary
+/// function or a closure may be called repeatedly even without a local loop.
+fn eager_inputs(body: &TBlock) -> HashSet<*const TExpr> {
+    fn source(e: &TExpr) -> Option<&TExpr> {
+        match &e.kind {
+            TExprKind::Builtin(
+                Builtin::MapF(_) | Builtin::Filter(_) | Builtin::SortBy(_),
+                args,
+            ) => args.first(),
+            _ => None,
+        }
+    }
+
+    // Identity, not equal spans or source text. The function body is immutable
+    // throughout code generation. No pointer is dereferenced or emitted.
+    let mut inputs = HashSet::new();
+    for stmt in &body.stmts {
+        let TStmt::Assign(place, rhs) = stmt else {
+            continue;
+        };
+        if !matches!(place.kind, TPlaceKind::Local(_) | TPlaceKind::Global(_)) {
+            continue;
+        }
+        let Some(mut consumer) = source(rhs) else {
+            continue;
+        };
+        while let Some(input) = source(consumer) {
+            if source(input).is_none() {
+                break;
+            }
+            inputs.insert(std::ptr::from_ref(input));
+            consumer = input;
+        }
+    }
+    inputs
+}
+
 /// Top-level numbers that are constants: assigned a literal (`B=1000000000`) by a statement of the
 /// main program that runs before anything could read them, and assigned nowhere else, not even
 /// through `&`. Every read of one is then its literal, so the C compiler sees the value (a
@@ -749,6 +790,8 @@ struct Fx<'f> {
     /// a held copy: nothing evaluated before the place is used can change a variable.
     borrow_keys: bool,
     stencil_fallback: bool,
+    /// Proven one-shot direct input nodes, keyed only by expression identity.
+    eager_inputs: HashSet<*const TExpr>,
     direct_range: Option<&'f TFor>,
     stencil_attempts: u8,
     first_stencil: Option<StencilVerdict<'f>>,
@@ -1909,6 +1952,16 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             line_prefixes: HashMap::new(),
             borrow_keys: false,
             stencil_fallback: false,
+            eager_inputs: if is_main
+                && self.hosted
+                && !self.c_library
+                && !self.has_no_alloc
+                && self.breakpoint.is_none()
+            {
+                eager_inputs(&f.body)
+            } else {
+                HashSet::new()
+            },
             direct_range: None,
             stencil_attempts: 8,
             first_stencil: None,
@@ -7435,6 +7488,34 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         Val::b(result)
     }
 
+    /// Only a completed, independent result makes the direct input dead.
+    /// Map hands over a +1 for each result; filter and key-sort retain each
+    /// element they keep. Never clear an alias, a view or a borrowed value.
+    fn finish_eager_list(&self, fx: &mut Fx<'a>, arg: &TExpr, input: &Val, result: Val) -> Val {
+        if !input.owned
+            || !result.owned
+            || input.c == result.c
+            || !fx.eager_inputs.contains(&std::ptr::from_ref(arg))
+        {
+            return result;
+        }
+        let frame = fx.frames.last_mut().expect("inside a statement");
+        if !frame.iter().any(|(n, _)| *n == result.c) {
+            return result;
+        }
+        if let Some(i) = frame
+            .iter()
+            .position(|(n, t)| *n == input.c && *t == arg.ty)
+        {
+            let (n, ty) = frame.remove(i);
+            fx.line(&format!(
+                "/* eager input consumed */ release_{}({n}); memset(&{n}, 0, sizeof {n});",
+                self.key(ty)
+            ));
+        }
+        result
+    }
+
     fn builtin(
         &mut self,
         fx: &mut Fx<'a>,
@@ -7839,7 +7920,7 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                     a[0],
                     res.c
                 ));
-                res
+                self.finish_eager_list(fx, &args[0], &vals[0], res)
             }
             B::Rev => match self.kind(at(0)) {
                 TyKind::Str => owned!(format!("str_rev({})", a[0])),
@@ -7946,7 +8027,7 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                     fx.line(&format!("push_{rk}(&{}, {rv});", res.c));
                 }
                 self.close_loop(fx);
-                res
+                self.finish_eager_list(fx, &args[0], &vals[0], res)
             }
             B::Filter(f) => {
                 let res = self.new_owned(fx, ty, &format!("(({})NULL)", self.cty(ty)));
@@ -7961,7 +8042,7 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                     self.key(self.elem(ty))
                 ));
                 self.close_loop(fx);
-                res
+                self.finish_eager_list(fx, &args[0], &vals[0], res)
             }
             B::Fold(f) => {
                 let acc = fx.tmp(self.cty(ty), ty, self.managed(ty));
