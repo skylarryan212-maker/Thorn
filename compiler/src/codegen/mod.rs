@@ -6,6 +6,7 @@
 //! into a slot). Temporaries are declared at the top of the function, zeroed after release, and
 //! released on every exit path, so no path leaks or double-frees.
 
+mod adjacent_maps;
 mod ascii_scan;
 mod bounded;
 mod contraction;
@@ -792,6 +793,8 @@ struct Fx<'f> {
     stencil_fallback: bool,
     /// Proven one-shot direct input nodes, keyed only by expression identity.
     eager_inputs: HashSet<*const TExpr>,
+    /// Sole direct read of an immediately preceding private map; identity only.
+    transferred_input: Option<*const TExpr>,
     direct_range: Option<&'f TFor>,
     stencil_attempts: u8,
     first_stencil: Option<StencilVerdict<'f>>,
@@ -1972,6 +1975,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             line_prefixes: HashMap::new(),
             borrow_keys: false,
             stencil_fallback: false,
+            transferred_input: None,
             eager_inputs: if is_main
                 && self.hosted
                 && !self.c_library
@@ -2255,6 +2259,12 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
 
     fn stmts(&mut self, fx: &mut Fx<'a>, ss: &'a [TStmt]) {
         let main_scope = fx.is_main && std::ptr::eq(ss, fx.f.body.stmts.as_slice());
+        let transfers = if main_scope {
+            adjacent_maps::plan(self, fx, ss)
+        } else {
+            Vec::new()
+        };
+        let mut next = 0;
         let mut i = 0;
         while i < ss.len() {
             if self.breakpoint.is_some() {
@@ -2299,6 +2309,9 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 continue;
             }
             if main_scope {
+                if i == next {
+                    fx.transferred_input = transfers.get(i).copied().flatten();
+                }
                 fx.direct_range = match &ss[i] {
                     TStmt::For(header, _) => Some(header),
                     _ => None,
@@ -2306,6 +2319,8 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             }
             self.stmt(fx, &ss[i]);
             if main_scope {
+                next = i + 1;
+                fx.transferred_input = None;
                 fx.direct_range = None;
             }
             i += 1;
@@ -8028,7 +8043,13 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             }
             B::MapF(f) => {
                 let sized = !matches!(seq, Seq::Pieces { .. });
-                let res = if sized {
+                let transfer = fx.transferred_input == Some(std::ptr::from_ref(&args[0]))
+                    && matches!(seq, Seq::List(..))
+                    && !vals[0].owned
+                    && matches!(args[0].kind, TExprKind::Local(l) if a[0] == fx.lv(l));
+                let res = if transfer {
+                    Val::b(a[0].clone())
+                } else if sized {
                     let n = fx.tmp_plain("int64_t".into());
                     fx.line(&format!("{n} = {};", self.seq_len(&seq)));
                     self.new_owned(fx, ty, &format!("{n} ? alloc_{rk}({n}) : NULL"))
@@ -8036,16 +8057,26 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                     self.new_owned(fx, ty, &format!("(({})NULL)", self.cty(ty)))
                 };
                 let clo = self.addressable(fx, vals[1].clone(), at(1));
-                let (_, el) = self.open_seq(fx, &seq);
+                let (i, el) = self.open_seq(fx, &seq);
                 let r = self.lambda_call(fx, f, &clo, &[el]);
                 let rv = self.take(fx, r, self.elem(ty));
-                if sized {
+                if transfer {
+                    fx.line(&format!("{}->data[{i}] = {rv};", res.c));
+                } else if sized {
                     fx.line(&format!("{}->data[{}->len++] = {rv};", res.c, res.c));
                 } else {
                     fx.line(&format!("push_{rk}(&{}, {rv});", res.c));
                 }
                 self.close_loop(fx);
-                self.finish_eager_list(fx, &args[0], &vals[0], res)
+                if transfer {
+                    // The checked callback has completed for every element.
+                    // Hand over exactly one owner, including the empty/null case.
+                    let moved = self.new_owned(fx, ty, &res.c);
+                    fx.line(&format!("/* transferred map */ {} = NULL;", res.c));
+                    moved
+                } else {
+                    self.finish_eager_list(fx, &args[0], &vals[0], res)
+                }
             }
             B::Filter(f) => {
                 let res = self.new_owned(fx, ty, &format!("(({})NULL)", self.cty(ty)));

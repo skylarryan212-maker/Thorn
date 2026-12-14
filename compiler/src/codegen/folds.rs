@@ -164,7 +164,7 @@ fn definition(b: &TBlock, l: LocalId) -> Option<(&TBlock, usize)> {
 }
 
 /// The locals a loop header binds.
-fn for_bound(h: &TFor) -> Vec<LocalId> {
+pub(super) fn for_bound(h: &TFor) -> Vec<LocalId> {
     let vars = |v: &ForVars| match v {
         ForVars::One(l) => vec![*l],
         ForVars::Tuple(ls) => ls.clone(),
