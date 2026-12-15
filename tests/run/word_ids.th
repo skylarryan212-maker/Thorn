@@ -1,0 +1,15 @@
+ids={}
+names=[]
+out=[]
+for line in [":red blue red π\té","abc:def ghi jkl mno pqr stu vwx yz","red: ","red:\0x \0x red","abc:red red red π"]:
+ a,text=line.split(":")
+ for w in [a]+text.split:
+  if w !in ids:
+   ids[w]=names.len
+   names.push(w)
+ p=ids[a]
+ for w in text.split:
+  out.push(ids[w]+p)
+ print(w)
+print(out)
+print(names.len,ids[""],ids["é"],ids["abc"])

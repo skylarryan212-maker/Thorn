@@ -345,6 +345,8 @@ Hold the **review checkpoint** before spec v1 is merged.
 
 **Status:** ongoing, no longer the priority. Since 2026-12-11 Phase 5 comes first, and this phase continues as improvements listed in [#38](https://github.com/skylarryan212-maker/Thorn/issues/38), each measured against main as below.
 
+[Checked word ID replay and string heap prefixes](docs/research/phase-4-word-ids.md) cut Install order from 79.210 to 52.693 ms on Linux/GCC, versus Rust at 60.453 ms. Peak RSS fell from 16,570 to 14,924 KiB and primed builds from 331 to 281 ms. The other 37 GCC and Clang images were unchanged. Rust with hand-cached prefixes and IDs still won.
+
 [Bounded carries for integer sequences](docs/research/phase-4-checked-carries.md) cut Big numbers from 96.033 to 55.824 ms on Linux/GCC, versus Rust at 68.876 ms. Peak program RSS stayed at 640 KiB; primed builds cost about 26 ms more here. The other 37 GCC benchmark images were unchanged. Hand-specialized Rust controls remained faster.
 
 [Borrowed line scans and compact rows](docs/research/phase-4-compact-rows.md) cut Trie from 13.103 to 7.980 ms on Linux/GCC, versus Rust at 9.038 ms. Peak RSS fell from 9,728 to 4,480 KiB, but primed builds took about 49 ms longer. The other 37 GCC images were unchanged. Rust still led on three alternate input distributions.

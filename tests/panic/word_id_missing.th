@@ -1,0 +1,9 @@
+# panic: key not found
+ids={}
+text="a b"
+for w in text.split:
+ if w !in ids:
+  ids[w]=1
+for w in text.split:
+ print(ids[w])
+print(ids["missing"])

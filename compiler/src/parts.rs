@@ -26,6 +26,11 @@ pub struct Parts {
 const MOVED: [&str; 5] = ["slot_T", "set_T", "msort_T", "sortperm_T", "sorttop_T"];
 
 fn is_moved(name: &str) -> bool {
+    // The large closed-index helpers are emitted on demand, not part
+    // of the precompiled runtime. Give them the same split as map slots.
+    if matches!(name, "rt_symbols_next" | "rt_symbols_get") {
+        return true;
+    }
     MOVED.iter().any(|p| {
         name.strip_prefix(p)
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
