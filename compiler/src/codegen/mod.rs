@@ -11,6 +11,7 @@ mod argmin;
 mod ascii_scan;
 mod bounded;
 mod carry;
+mod checked_text;
 mod contraction;
 mod debug;
 mod decimal;
@@ -765,6 +766,7 @@ struct StencilVerdict<'f> {
 
 struct Fx<'f> {
     unicode_walk: Option<UnicodeWalk<'f>>,
+    ascii_slices: Option<(LocalId, String)>,
     /// Suppress nested versions in both arms; the fallback is the original loop.
     unicode_version: bool,
     score_map: Option<score_fold::Plan<'f>>,
@@ -1992,6 +1994,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         // the base frame holds temporaries of the function's final value expression
         let mut fx = Fx {
             unicode_walk: None,
+            ascii_slices: None,
             unicode_version: false,
             score_map,
             score_param,
@@ -3261,6 +3264,8 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         fx.line(&format!("if (rt_unicode_view(&{v}, {s})) {{"));
         fx.indent += 1;
         fx.unicode_version = true;
+        let slices = self.private_strings && plan.slices;
+        let root = plan.root;
         fx.unicode_walk = Some(UnicodeWalk {
             view: v.clone(),
             plan,
@@ -3271,7 +3276,18 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         fx.indent -= 1;
         fx.line("} else {");
         fx.indent += 1;
+        // The same closed-region proof applies on the ordinary arm. For
+        // sliced scans, check ASCII once and keep the invariant length.
+        // Non-ASCII or malformed input still uses the ordinary accessors.
+        if slices {
+            fx.line(&format!("const bool {v}_ascii = {s} && str_is_ascii({s});"));
+            fx.line(&format!(
+                "const int64_t {v}_len = {v}_ascii ? {s}->len : rt_str_len({s});"
+            ));
+            fx.ascii_slices = Some((root, v));
+        }
         self.plain_while(fx, cond, body);
+        fx.ascii_slices = None;
         fx.unicode_version = false;
         fx.indent -= 1;
         fx.line("}");
@@ -5938,6 +5954,11 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                         &format!("rt_unicode_at(&{view}, {site}, {}, {line})", i.c),
                     );
                 }
+                if let Some(v) = fx.ascii_source(base) {
+                    let (src, idx) = (b.c, i.c);
+                    let read = format!("{v}_ascii ? str_char((unsigned char){src}->data[rt_index({idx}, {v}_len, {line})]) : str_at({src}, {idx}, {line})");
+                    return self.new_owned(fx, e.ty, &read);
+                }
                 match self.kind(base.ty) {
                     TyKind::List(_) => Val::b(format!(
                         "get_{}({}, {}, {line})",
@@ -5997,6 +6018,12 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                     );
                 }
                 let f = if self.kind(base.ty) == TyKind::Str {
+                    if let (Some(v), true, true) = (fx.ascii_source(base), hl, hh) {
+                        self.ensure_ascii_slice();
+                        let src = b.c;
+                        let read = format!("{v}_ascii ? rt_ascii_piece({src}, {l}, {h}) : str_slice({src}, true, {l}, true, {h})");
+                        return self.new_owned(fx, e.ty, &read);
+                    }
                     "str_slice".to_string()
                 } else {
                     format!("slice_{}", self.key(base.ty))
@@ -6153,6 +6180,17 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                     total = format!("rt_len_add({total}, str_bytes({}))", x.c);
                 }
             }
+        }
+        // Two or more unformatted strings amortize the extra inline copies.
+        if self.private_strings
+            && held.len() >= 2
+            && parts.iter().all(|p| match p {
+                TInterp::Lit(_) => true,
+                TInterp::Val(v, spec) => is_text(self, v, spec),
+            })
+        {
+            Self::fill_text(fx, sb, parts, &total, held);
+            return true;
         }
         fx.line(&format!("str_reserve({sb}, {total});"));
         let mut it = held.into_iter();
@@ -6515,6 +6553,9 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         let t = fx.tmp_plain("RtCh".into());
         let read = if let Some((view, site)) = fx.unicode_slot(base, idx) {
             format!("rt_unicode_ch(&{view}, {site}, {}, {line})", i.c)
+        } else if let Some(v) = fx.ascii_source(base) {
+            let (src, idx) = (b.c, i.c);
+            format!("{v}_ascii ? (RtCh){{(unsigned char){src}->data[rt_index({idx}, {v}_len, {line})], NULL}} : rt_ch_at({src}, {idx}, {line})")
         } else {
             format!("rt_ch_at({}, {}, {line})", b.c, i.c)
         };
@@ -6697,6 +6738,9 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             }
         }
         if self.kind(a.ty) == TyKind::Str {
+            if let Some(v) = self.text_predicate(fx, op, a, b) {
+                return v;
+            }
             if let Some(v) = self.char_binary(fx, op, a, b) {
                 return v;
             }
@@ -7904,6 +7948,9 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             if let Some(c) = fx.unicode_source(s) {
                 return Val::b(format!("{}.chars", c.view));
             }
+            if let Some(v) = fx.ascii_source(s) {
+                return Val::b(format!("{v}_len"));
+            }
         }
         // `len(l)` and `l.sum` of a list that was folded instead of built (see `folds.rs`).
         if let (
@@ -8950,6 +8997,11 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
 }
 
 impl Fx<'_> {
+    fn ascii_source(&self, e: &TExpr) -> Option<&str> {
+        let (root, view) = self.ascii_slices.as_ref()?;
+        matches!(e.kind, TExprKind::Local(l) if l == *root).then_some(view)
+    }
+
     fn unicode_source(&self, e: &TExpr) -> Option<&UnicodeWalk<'_>> {
         let c = self.unicode_walk.as_ref()?;
         matches!(e.kind, TExprKind::Local(l) if l == c.plan.root).then_some(c)

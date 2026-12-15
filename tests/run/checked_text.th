@@ -1,0 +1,41 @@
+# Compare to normal slicing outside the closed scan. Some pieces survive
+# past the loop and get appended to; the input and snapshots must not change.
+slices(s,lo,hi)=
+ i=0;parts=[];last=-1
+ while i<s.len:
+  if s[i]==s[last]:parts.push(s[lo:hi])
+  parts.push(s[i])
+  i+=1
+ out=[]
+ for j in range(s.len):
+  if s[j]==s[-1]:out.push(s[lo:hi])
+  out.push(s[j])
+ if parts!=out:panic("pieces")
+ if parts.len:
+  snapshot=parts
+  parts[0]+="!"
+  if snapshot!=out:panic("alias")
+assemble(x,y)=
+ a="{x}{y}"
+ b="<é{x}\0{y}{x}>"
+ a+="."
+ if a!=x+y+".":panic("empty")
+ if b!="<é"+x+"\0"+y+x+">":panic("bytes")
+for source in ["","a","abca","x\0z\0","π😃α","é"*130]:
+ for k in [-9223372036854775808,-2,-1,0,1,2,9223372036854775807]:
+  slices(source,k,-1)
+  slices(source,-1,k)
+  slices(source,0,k)
+  slices(source,k,source.len)
+ assemble(source,source)
+ assemble("",source)
+ assemble(source,"")
+xs=["ab","x","é","\0",""]
+get(i)=i<xs.len?xs[i]:"?"
+if get(0) !in "zabz"||get(1)!="x"||get(2) in "e"||get(3)!="\0":panic("match")
+if get(4) !in "abc"||get(-4)!="x"||get(10)!="?":panic("default")
+# The argument changes the global before its length and contents are read.
+if get(xs.pop.len)!="ab"||xs.len!=4:panic("argument")
+if get(xs.pop.len)!="x"||xs.len!=3:panic("argument order")
+if get(-1) in ""||get(1)=="":panic("ordinary fallback")
+print("ok")
