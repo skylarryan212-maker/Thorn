@@ -1,0 +1,9 @@
+# panic: integer overflow in *
+mul(a,f)=
+ c=0
+ for i in range(a.len):
+  v=a[i]*f+c
+  a[i]=v%10
+  c=v//10
+ a
+print(mul([9,9223372036854775807],2))

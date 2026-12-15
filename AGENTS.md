@@ -345,6 +345,8 @@ Hold the **review checkpoint** before spec v1 is merged.
 
 **Status:** ongoing, no longer the priority. Since 2026-12-11 Phase 5 comes first, and this phase continues as improvements listed in [#38](https://github.com/skylarryan212-maker/Thorn/issues/38), each measured against main as below.
 
+[Bounded carries for integer sequences](docs/research/phase-4-checked-carries.md) cut Big numbers from 96.033 to 55.824 ms on Linux/GCC, versus Rust at 68.876 ms. Peak program RSS stayed at 640 KiB; primed builds cost about 26 ms more here. The other 37 GCC benchmark images were unchanged. Hand-specialized Rust controls remained faster.
+
 [Borrowed line scans and compact rows](docs/research/phase-4-compact-rows.md) cut Trie from 13.103 to 7.980 ms on Linux/GCC, versus Rust at 9.038 ms. Peak RSS fell from 9,728 to 4,480 KiB, but primed builds took about 49 ms longer. The other 37 GCC images were unchanged. Rust still led on three alternate input distributions.
 
 [Checked pairwise reductions](docs/research/phase-4-pairwise.md) cut N-body from 12.962 to 8.100 ms on Linux x86-64 with GCC and AVX, versus Rust at 8.733 ms. Peak memory stayed flat; primed builds cost about 50 ms more on this program. The other 37 GCC benchmark images and the Clang N-body image were unchanged.

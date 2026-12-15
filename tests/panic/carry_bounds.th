@@ -1,0 +1,10 @@
+# panic: out of range
+add(a,b)=
+ c=0
+ r=[]
+ for i in range(a.len):
+  v=a[i]+b[i]+c
+  r.push(v%10)
+  c=v//10
+ r
+print(add([9,1],[1]))

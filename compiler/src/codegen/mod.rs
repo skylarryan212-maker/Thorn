@@ -9,6 +9,7 @@
 mod adjacent_maps;
 mod ascii_scan;
 mod bounded;
+mod carry;
 mod contraction;
 mod debug;
 mod decimal;
@@ -4667,6 +4668,7 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                     None => fx.line(&format!("{st} = 1;")),
                 }
                 let v = lname(fx, *var);
+                self.carry_prefix(fx, header, body, &i, &hi);
                 let unroll = unroll_count(start, end, step.as_ref(), body);
                 let emit_loop = |this: &mut Self, fx: &mut Fx<'a>| {
                     if let Some(n) = unroll {

@@ -1,0 +1,9 @@
+# panic: modulo by zero
+mul(a,f,m)=
+ c=0
+ for i in range(a.len):
+  v=a[i]*f+c
+  a[i]=v%m
+  c=v//m
+ a
+print(mul([3],2,0))
