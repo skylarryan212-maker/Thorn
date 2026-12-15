@@ -28,6 +28,7 @@ mod stencil;
 mod tasks;
 mod templates;
 mod unicode_view;
+mod word_lists;
 
 use crate::ast::{BinOp, UnOp};
 use crate::check::block_diverges;
@@ -75,6 +76,13 @@ fn emit(
         })
         .collect();
     let consts = constant_globals(&p.fns, p.main, &p.globals, &p.types);
+    let once = stdin_once(&p.fns, p.main);
+    let word_lists = once
+        && exports.is_none()
+        && rv64im.is_none()
+        && breakpoint.is_none()
+        && src.project.is_none()
+        && word_lists::prove(&p);
     let mut g = Gen {
         t: p.types,
         c_library: exports.is_some(),
@@ -106,7 +114,9 @@ fn emit(
         has_no_alloc: p.fns.iter().any(|f| f.no_alloc),
         score_types: None,
         stream: streamed_stdin(&p.fns, p.main),
-        stdin_once: stdin_once(&p.fns, p.main),
+        // Word references borrow the standard input cache until program exit.
+        stdin_once: once && !word_lists,
+        word_lists,
         consts,
     };
     if let Some(id) = rv64im {
@@ -402,6 +412,7 @@ struct Gen<'a> {
     stream: Option<&'a TExpr>,
     /// The program reads `stdin` once (see `stdin_once`).
     stdin_once: bool,
+    word_lists: bool,
     /// Top-level numbers that never change, with the literal each holds (see `constant_globals`).
     consts: HashMap<GlobalId, &'a TExpr>,
 }
@@ -841,6 +852,14 @@ impl<'a> Gen<'a> {
         }
     }
 
+    fn stored_element(&self, ty: Ty) -> Ty {
+        if self.word_lists && self.t.shallow(ty) == Ty::STR {
+            Ty::INT
+        } else {
+            ty
+        }
+    }
+
     fn key(&self, t: Ty) -> String {
         match self.kind(t) {
             TyKind::Int => "int".into(),
@@ -922,7 +941,8 @@ impl<'a> Gen<'a> {
         match kind {
             TyKind::List(e) => {
                 writeln!(self.fwd, "typedef struct {c}_ *{c};").unwrap();
-                let (ec, ek) = (self.cty(e), self.key(e));
+                let stored = self.stored_element(e);
+                let (ec, ek) = (self.cty(stored), self.key(stored));
                 let pairs = [
                     ("$L", c.as_str()),
                     ("$K", k.as_str()),
@@ -945,7 +965,9 @@ impl<'a> Gen<'a> {
                     self.helpers += &fill(templates::LIST_ORD_BODY, &pairs);
                     self.helpers += &templates::heap_pop(&pairs, false);
                 }
-                if e == Ty::STR {
+                if e == Ty::STR && self.word_lists {
+                    self.helpers += &fill(word_lists::SPLIT, &pairs);
+                } else if e == Ty::STR {
                     writeln!(self.protos, "static {c} from_strs_{k}(RtStrs v);").unwrap();
                     self.helpers += &fill(templates::LIST_FROM_STRS, &pairs);
                     self.protos += &fill(templates::LIST_PIECES_PROTOS, &pairs);
@@ -1604,7 +1626,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         }
         let inner = self.elem(outer);
         let (l, ic, ik) = (self.cty(outer), self.cty(inner), self.key(inner));
-        let ek = self.key(self.elem(inner));
+        let ek = self.key(self.stored_element(self.elem(inner)));
         writeln!(self.protos, "static {l} transpose_{k}({l} g);").unwrap();
         write!(
             self.helpers,
@@ -1741,6 +1763,9 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
         out += &self.structs;
         out += &self.bodies;
         out += "\n/* ---- helpers ---- */\n";
+        if self.word_lists {
+            out += word_lists::HELPERS;
+        }
         out += &self.protos;
         out += &self.helpers;
         out += "\n/* ---- program ---- */\n";
@@ -3306,7 +3331,7 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         let o = fx.lv(result);
         let gk = self.key(matrix.ty);
         let rk = self.key(row);
-        let ek = self.key(elem);
+        let ek = self.key(self.stored_element(elem));
         let row_c = self.cty(row);
         fx.line("{");
         fx.indent += 1;
@@ -5358,6 +5383,12 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             return v;
         }
         let line = self.line(e.span);
+        if self.word_lists {
+            if let Some(x) = word_lists::parsed(e) {
+                let word = self.expr(fx, x);
+                return self.call_result(fx, e.ty, format!("rt_input_int({}, {line})", word.c));
+            }
+        }
         if let Some(v) = self.stream_word_read(fx, e, line) {
             return v;
         }
@@ -8306,8 +8337,13 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                 let ek = self.key(self.elem(at(0)));
                 let (i, el) = self.open_seq(fx, &seq);
                 if args.len() == 2 {
-                    fx.line(&format!("if ({i}) print_str({});", a[1]));
+                    if let Some(byte) = byte_literal(&args[1]).filter(|_| self.word_lists) {
+                        fx.line(&format!("if ({i}) rt_putc({byte});"));
+                    } else {
+                        fx.line(&format!("if ({i}) print_str({});", a[1]));
+                    }
                 }
+                let ek = if self.word_lists { "input_word" } else { &ek };
                 fx.line(&format!("print_{ek}({el});"));
                 self.close_loop(fx);
                 Val::b("")
@@ -8526,6 +8562,13 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             }
         }
         if let TPlaceKind::Local(l) = place.kind {
+            if self.word_lists && b == B::Push {
+                let word = self.expr(fx, &args[0]);
+                let k = self.key(place.ty);
+                let dst = fx.lv(l);
+                fx.line(&format!("push_{k}(&{dst}, {});", word.c));
+                return Val::b("");
+            }
             if fx.stacks.contains(&l) {
                 let dst = fx.lv(l);
                 return match b {

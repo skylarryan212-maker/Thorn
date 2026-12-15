@@ -1,0 +1,7 @@
+items=stdin.split
+rows=range(3).map{items[2*_:2*_+2]}
+cols=rows.transpose
+for i in range(cols.len):
+ column=cols[i]
+ print(column.join(","))
+print(items.join("|"))

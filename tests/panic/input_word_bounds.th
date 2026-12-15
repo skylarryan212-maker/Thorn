@@ -1,0 +1,5 @@
+# panic: index -1 out of range (length 0)
+words=stdin.split
+out=[]
+out.push(words[-1])
+print(out.join(","))
