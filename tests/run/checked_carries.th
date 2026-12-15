@@ -1,0 +1,43 @@
+plus(a,b,c,m,n,seed)=
+ r=[]
+ if seed:r=[55]
+ prior=r
+ i=-1
+ v=-1
+ for i in range(n):
+  v=(i<a.len?a[i]:0)+(i<b.len?b[i]:0)+c
+  r.push(v%m)
+  c=v//m
+ print(r,i,v,c,prior)
+times(a,f,c,m,n)=
+ i=-1
+ v=-1
+ for i in range(n):
+  v=a[i]*f+c
+  a[i]=v%m
+  c=v//m
+ print(a,i,v,c)
+# Chained carries, a short operand, and range endpoints.
+plus([9,9,9],[1,0,0],0,10,3,false)
+plus([7,9],[3,0,8,9],0,10,5,false)
+plus([6,6,6],[6,6,6],1,7,2,false)
+plus([2],[3],0,7,0,false)
+plus([4,9],[6,0],0,10,2,true)
+# Unnormalized digits and a carry outside 0..1 require signed floor division.
+plus([9,9,-4,8,47],[7,0,1,7,5],1,10,5,false)
+plus([2,0],[1,1],-7,2,2,false)
+plus([7],[4],0,-3,1,false)
+plus([4611686018427387903],[4611686018427387903],1,4611686018427387904,1,false)
+plus([1],[4],1,9223372036854775807,1,false)
+times([8,9,7,6],9,8,10,4)
+times([8,9,7,6],9,8,10,2)
+times([1],1,0,2,0)
+times([8,9,-7,66],8,7,10,4)
+times([1,2,3],0,5,10,3)
+times([1,2,3],-9,0,10,3)
+times([1,2,3],11,100,10,3)
+times([9223372036854775806],1,0,9223372036854775807,1)
+times([1],2,0,9223372036854775807,1)
+held=[8,9,7,6]
+times(held,9,8,10,4)
+print(held)
