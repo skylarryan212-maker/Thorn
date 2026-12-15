@@ -134,3 +134,45 @@ pub(super) fn scan<'a>(tys: &TypeTable, f: &'a TFn, ss: &'a [TStmt]) -> Option<P
         count: last + 1,
     })
 }
+
+/// A single ordinal-only character loop must be the sole reader of the
+/// entire line binder. Otherwise retain the existing materialized row.
+pub(super) fn ordinal_row(f: &TFn, stmt: &TStmt, ordinals: &HashSet<LocalId>) -> bool {
+    let TStmt::For(
+        header @ TFor::List {
+            vars: ForVars::One(row),
+            ..
+        },
+        body,
+    ) = stmt
+    else {
+        return false;
+    };
+    if ordinals.is_empty() || f.params.contains(row) {
+        return false;
+    }
+    let Some(source) = body.stmts.iter().find_map(|s| match s {
+        TStmt::For(TFor::Str { var, s }, _) if local_is(s, *row) && ordinals.contains(var) => {
+            Some(s)
+        }
+        _ => None,
+    }) else {
+        return false;
+    };
+    let mut bad = false;
+    let mut bound = HashSet::new();
+    visit_block(&f.body, &mut |node| match node {
+        Node::Expr(e) if local_is(e, *row) => bad |= !std::ptr::eq(e, source),
+        Node::Place(p) if matches!(p.kind,TPlaceKind::Local(l) if l==*row) => bad = true,
+        Node::Stmt(TStmt::For(h, _)) => {
+            bad |= !std::ptr::eq(header, h) && split_prefix::for_assigns(h, *row)
+        }
+        Node::Stmt(TStmt::Match(_, arms))
+        | Node::Expr(TExpr {
+            kind: TExprKind::Match(_, arms),
+            ..
+        }) => arms.iter().for_each(|a| pat_binds(&a.pat, &mut bound)),
+        _ => {}
+    });
+    !bad && !bound.contains(row)
+}

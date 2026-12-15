@@ -1,0 +1,5 @@
+# panic: index 38 out of range (length 38)
+a=[0]*19
+a+=[0]*19
+r=2
+print(a[r*19])

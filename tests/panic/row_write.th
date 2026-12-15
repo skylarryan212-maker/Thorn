@@ -1,0 +1,6 @@
+# panic: index -39 out of range (length 38)
+a=[0]*19
+a+=[0]*19
+r=1
+print(a[r*19])
+a[-39]=77

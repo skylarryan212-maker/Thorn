@@ -13,7 +13,7 @@
 use super::contains_mutation;
 use crate::ast::BinOp;
 use crate::tir::*;
-use crate::types::{TyKind, TypeTable};
+use crate::types::{Ty, TyKind, TypeTable};
 use std::collections::{HashMap, HashSet};
 
 /// `[c]*n` or `n*[c]`: the element, the count, and whether the element comes first in the
@@ -252,4 +252,103 @@ pub(super) fn bound_by(p: &TPat, out: &mut HashSet<LocalId>) {
         TPat::Ok(p) | TPat::Err(p) => bound_by(p, out),
         TPat::Wild | TPat::Int(_) | TPat::Str(_) | TPat::Bool(_) => {}
     }
+}
+
+/// Hints are only a way to avoid division on an affine access. They do not
+/// change evaluation of the index, or authorize a single unchecked read.
+#[derive(Default)]
+pub(super) struct Rows {
+    pub(super) widths: HashMap<LocalId, i128>,
+    assigned: HashMap<LocalId, (LocalId, i128)>,
+}
+fn row_term(e: &TExpr) -> Option<(LocalId, i128)> {
+    match &e.kind {
+        TExprKind::Binary(BinOp::Add | BinOp::Sub, a, _) => row_term(a),
+        TExprKind::Binary(BinOp::Mul, a, b) => match (&a.kind, &b.kind) {
+            (TExprKind::Local(l), TExprKind::Int(n)) => Some((*l, *n)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+impl Rows {
+    pub(super) fn hint(&self, index: &TExpr, stride: i128) -> Option<LocalId> {
+        let (row, w) = match index.kind {
+            TExprKind::Local(i) => self.assigned.get(&i).copied(),
+            _ => row_term(index),
+        }?;
+        (w == stride).then_some(row)
+    }
+}
+
+/// Refine only existing private narrow tables. Require the same literal
+/// zero row at every initializer and append, plus a strided read. Indexed
+/// compound updates remain on the ordinary checked representation.
+pub(super) fn row_tables(f: &TFn, narrow: &HashSet<LocalId>, t: &TypeTable) -> Rows {
+    let mut chosen = Rows::default();
+    if narrow.is_empty() {
+        return chosen;
+    }
+    let mut widths = HashMap::new();
+    let mut reads = Vec::new();
+    let mut appended = HashSet::new();
+    let mut bad = HashSet::new();
+    visit_block(&f.body, &mut |n| match n {
+        Node::Stmt(st @ (TStmt::Assign(p, v) | TStmt::Compound(p, _, v))) => {
+            if let TPlaceKind::Local(l) = p.kind {
+                // A row used when computing a temporary subscript may be
+                // stale by the time of the read. Only ordinary integer locals
+                // are safe to inspect; the C helper validates every guess.
+                if matches!(st, TStmt::Assign(..)) && t.shallow(v.ty) == Ty::INT {
+                    if let Some((row, w)) = row_term(v) {
+                        if !f.params.contains(&row)
+                            && t.shallow(f.locals[row as usize].1) == Ty::INT
+                        {
+                            chosen.assigned.insert(l, (row, w));
+                        }
+                    }
+                }
+                if narrow.contains(&l) {
+                    if let Some(w @ 16..=1024) = zero_block(v) {
+                        if widths.insert(l, w).is_some_and(|old| old != w) {
+                            bad.insert(l);
+                        }
+                        if matches!(st, TStmt::Compound(..)) {
+                            appended.insert(l);
+                        }
+                    } else {
+                        bad.insert(l);
+                    }
+                }
+            } else if let TPlaceKind::Index(b, _) = &p.kind {
+                if let TPlaceKind::Local(l) = b.kind {
+                    if matches!(st, TStmt::Compound(..)) {
+                        bad.insert(l);
+                    }
+                }
+            }
+        }
+        Node::Expr(TExpr {
+            kind: TExprKind::Index(b, i),
+            ..
+        }) => {
+            if let TExprKind::Local(l) = b.kind {
+                if narrow.contains(&l) {
+                    reads.push((l, i));
+                }
+            }
+        }
+        _ => {}
+    });
+    for (l, i) in reads {
+        if let Some(&w) = widths.get(&l) {
+            if appended.contains(&l)
+                && !bad.contains(&l)
+                && row_term(i).is_some_and(|(_, stride)| stride == w)
+            {
+                chosen.widths.insert(l, w);
+            }
+        }
+    }
+    chosen
 }

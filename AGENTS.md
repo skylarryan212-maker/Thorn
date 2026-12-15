@@ -345,6 +345,8 @@ Hold the **review checkpoint** before spec v1 is merged.
 
 **Status:** ongoing, no longer the priority. Since 2026-12-11 Phase 5 comes first, and this phase continues as improvements listed in [#38](https://github.com/skylarryan212-maker/Thorn/issues/38), each measured against main as below.
 
+[Borrowed line scans and compact rows](docs/research/phase-4-compact-rows.md) cut Trie from 13.103 to 7.980 ms on Linux/GCC, versus Rust at 9.038 ms. Peak RSS fell from 9,728 to 4,480 KiB, but primed builds took about 49 ms longer. The other 37 GCC images were unchanged. Rust still led on three alternate input distributions.
+
 [Checked pairwise reductions](docs/research/phase-4-pairwise.md) cut N-body from 12.962 to 8.100 ms on Linux x86-64 with GCC and AVX, versus Rust at 8.733 ms. Peak memory stayed flat; primed builds cost about 50 ms more on this program. The other 37 GCC benchmark images and the Clang N-body image were unchanged.
 
 [Private input word lists](docs/research/phase-4-input-word-lists.md) cut Spiral from 5.640 to 2.299 ms on Linux/GCC (Rust 3.310 ms); a separate same-traversal control took 2.378 ms vs Rust 3.342 ms. The primed build took about 6 ms longer on the official program. The other 37 generated programs were unchanged.
