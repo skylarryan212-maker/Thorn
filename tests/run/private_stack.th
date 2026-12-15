@@ -17,3 +17,10 @@ s.pop
 s=[]
 s.push(-4294967296)
 print(s.pop,s.len)
+
+# Cross both ends of a grown private stack with dynamic, signed indexes.
+s=[]
+for i in range(40):s.push(100+i)
+for i in range(-40,40):s[i]+=i
+print(s[-40],s[0],s[-1],s[39])
+print(s.pop)

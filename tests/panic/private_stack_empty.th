@@ -1,0 +1,5 @@
+# panic: index -1 out of range (length 0)
+s=[]
+s.push(42)
+s.pop
+print(s[-1])
