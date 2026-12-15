@@ -1,0 +1,28 @@
+# A constant-cost scan with an exact block boundary, tail and empty range.
+cost(n,seed,special,value)=
+ x=range(n+1)
+ for k in range(n+1):x[k]=1000
+ x[special]=value
+ y=[seed]*(n+1)
+ j=-1
+ for j in range(n):y[j+1]=min(x[j]+9,min(y[j]+2,x[j+1]+7))
+ print(j,y)
+cost(24,10,8,0)
+cost(25,10,13,7)
+cost(0,31,0,5)
+# Signed and extreme sources fall back at the first unproved block.
+cost(34,9,17,-50)
+cost(31,9223372036854775805,10,4)
+# Weighted character cost, reversed comparison, aliasing, and Unicode.
+weighted(a,b,share)=
+ n=b.len
+ i=1
+ src=range(n+1)
+ dst=[70]*(n+1)
+ if share:dst=src
+ j=-1
+ for j in range(n):dst[j+1]=min(min(dst[j],src[j+1])+3,src[j]+(b[j]!=a[i]?600:1))
+ print(j,dst,src[-1])
+weighted("ba","abbaaaaaaaabbaabbaaaabbbaaa",false)
+weighted("ba","abbaaaaaaaabbaabbaaaabbbaaa",true)
+weighted("bα","αββααααααααββααββααααβββααα",false)
