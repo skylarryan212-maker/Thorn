@@ -503,11 +503,11 @@ python eval/phase6/regrade.py                      # grade every published Phase
 
 Thorn needs a C compiler: `clang` or `gcc` on PATH, or `python -m ziglang cc` from the benchmark requirements. `THORN_CC` picks one explicitly, and on Unix `THORN_CACHE` selects the parent of the private build cache. Windows builds use private temporary workspaces.
 
-### Replaying the arithmetic, map and Unicode slice property tests
+### Replaying the property tests
 
-[Issue #59](https://github.com/skylarryan212-maker/Thorn/issues/59) adds three
+[Issue #59](https://github.com/skylarryan212-maker/Thorn/issues/59) adds four
 hosted families alongside `bench/guardfuzz`. Run them with
-`cargo test --locked -p thorn --test signed_divmod --test map_order --test unicode_slice -- --nocapture`
+`cargo test --locked -p thorn --test signed_divmod --test map_order --test unicode_slice --test nested_snapshot -- --nocapture`
 or the usual workspace suite. All use the normal Thorn CLI and C toolchain
 with seeds 23, 59 and 20261213.
 
@@ -525,6 +525,10 @@ with seeds 23, 59 and 20261213.
   reversed slices empty. Two integers encode the selected scalars exactly,
   three per column at most. Each seed replays all 225 bound pairs in −7…7
   plus 64 cases with a wider bound (up to ±4096).
+- [Nested snapshot](compiler/tests/nested_snapshot.rs) stores one list under
+  two keys, copies the map, then replaces a single list element. A flat array
+  checks all four cells of both maps. Each seed reorders the 1,012 valid
+  combinations of index (0–3) and replacement byte (3–255).
 
 The [shared reducer](compiler/tests/pair_cases/mod.rs) tries a single row
 and smaller valid inputs. A wrong answer must reproduce with the same
@@ -532,4 +536,5 @@ error direction in each output column. If removing other rows loses
 the failure, it keeps the original batch. Review the temporary `.th`,
 `.in` and model-generated `.out` files before copying them to `tests/run/`.
 Build, process and I/O failures fail separately and are not reduced.
-The truncation, key-position and dropped-mark controls inject mock responses only.
+The truncation, key-position, dropped-mark and shared-write controls inject
+mock responses only.
