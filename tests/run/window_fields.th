@@ -1,0 +1,12 @@
+s="lines\r\nskip\r\n  é\t+14  -4 junk\nstop\nlater\nlast  -9223372036854775808\r"
+l=s.lines
+s="changed"
+print(l[0])
+for row in l[1:]:
+ words=row.split
+ if words[0]=="skip":continue
+ if words[0]=="stop":break
+ if words[0]=="é":print(int(words[1])+int(words[2]))
+for alt in l[-1:]:
+ pair=alt.split
+ if pair[0]=="last":print(int(pair[1]))

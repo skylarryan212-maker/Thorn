@@ -135,9 +135,15 @@ pub(super) fn scan<'a>(tys: &TypeTable, f: &'a TFn, ss: &'a [TStmt]) -> Option<P
     })
 }
 
-/// A single ordinal-only character loop must be the sole reader of the
-/// entire line binder. Otherwise retain the existing materialized row.
-pub(super) fn ordinal_row(f: &TFn, stmt: &TStmt, ordinals: &HashSet<LocalId>) -> bool {
+/// The sole reader of this binder must be an ordinal-only character
+/// loop or a closed whitespace split at the start of the body. In both
+/// cases every observer consumes a span while the source is held.
+pub(super) fn borrowed_row(
+    tys: &TypeTable,
+    f: &TFn,
+    stmt: &TStmt,
+    ordinals: &HashSet<LocalId>,
+) -> bool {
     let TStmt::For(
         header @ TFor::List {
             vars: ForVars::One(row),
@@ -148,14 +154,19 @@ pub(super) fn ordinal_row(f: &TFn, stmt: &TStmt, ordinals: &HashSet<LocalId>) ->
     else {
         return false;
     };
-    if ordinals.is_empty() || f.params.contains(row) {
+    if f.params.contains(row) {
         return false;
     }
-    let Some(source) = body.stmts.iter().find_map(|s| match s {
+    let ordinal = body.stmts.iter().find_map(|s| match s {
         TStmt::For(TFor::Str { var, s }, _) if local_is(s, *row) && ordinals.contains(var) => {
             Some(s)
         }
         _ => None,
+    });
+    let Some(source) = ordinal.or_else(|| {
+        split_prefix::words(tys, f, &body.stmts)
+            .map(|plan| plan.src)
+            .filter(|src| local_is(src, *row))
     }) else {
         return false;
     };

@@ -1,0 +1,5 @@
+# panic: index 1 out of range (length 1)
+rows="ignore\nskip\nread\r\nnext 17".lines
+for row in rows[1:]:
+ p=row.split
+ if p[0]=="read":print(int(p[1]))

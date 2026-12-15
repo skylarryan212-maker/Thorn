@@ -1,9 +1,8 @@
-//! A private integer accumulator map never exposes its insertion order.
-//! Recognize all occurrences, not just a hot loop. Only empty construction,
-//! reads, insertion, updates, membership and length are supported. No calls with the
-//! map, copies, captures, recovery, iteration, order queries or inout access.
-//! Keep maps with removal on the ordinary path: back-shifting an evicted
-//! cluster regressed several sliding-window workloads, even at modest load.
+//! Private point maps never expose insertion order. Check every occurrence;
+//! reject calls with the map, copies, captures, recovery, iteration, order
+//! queries and inout access. Accumulators still reject removal (mixed
+//! update/erase workloads previously regressed). For lookup tables allow
+//! only a standalone pop; the value cannot escape or affect another operand.
 use super::{pat_binds, plain_operand, reads_roots, split_prefix};
 use crate::ast::BinOp;
 use crate::tir::*;
@@ -16,6 +15,9 @@ struct Uses {
     allowed: usize,
     empty: bool,
     accumulates: bool,
+    removes: bool,
+    lookup: bool,
+    membership: bool,
 }
 
 /// Key and value expressions here may trap, but cannot change anything,
@@ -25,7 +27,7 @@ fn plain(e: &TExpr, l: LocalId) -> bool {
     plain_operand(e) && !reads_roots(e, &[Root::Local(l)])
 }
 
-pub(super) fn locals(f: &TFn, t: &TypeTable) -> HashSet<LocalId> {
+pub(super) fn locals(f: &TFn, t: &TypeTable, allow_erase: bool) -> HashSet<LocalId> {
     let mut uses = HashMap::<LocalId, Uses>::new();
     for (i, (_, ty)) in f.locals.iter().enumerate() {
         let id = i as LocalId;
@@ -96,6 +98,19 @@ pub(super) fn locals(f: &TFn, t: &TypeTable) -> HashSet<LocalId> {
                 }
             }
         }
+        Node::Stmt(TStmt::Expr(TExpr {
+            kind: TExprKind::BuiltinMut(Builtin::MapPop, place, args),
+            ..
+        })) if allow_erase => {
+            if let (TPlaceKind::Local(l), [key]) = (&place.kind, args.as_slice()) {
+                if let Some(u) = uses.get_mut(l) {
+                    if plain(key, *l) {
+                        u.removes = true;
+                        u.allowed += 1;
+                    }
+                }
+            }
+        }
         Node::Expr(e) => match &e.kind {
             TExprKind::Local(l) => {
                 if let Some(u) = uses.get_mut(l) {
@@ -113,6 +128,8 @@ pub(super) fn locals(f: &TFn, t: &TypeTable) -> HashSet<LocalId> {
                 if let TExprKind::Local(l) = map.kind {
                     if let Some(u) = uses.get_mut(&l) {
                         if plain(key, l) {
+                            u.lookup |= matches!(e.kind, TExprKind::Index(..));
+                            u.membership |= matches!(e.kind, TExprKind::Binary(..));
                             u.allowed += 1;
                         }
                     }
@@ -125,7 +142,12 @@ pub(super) fn locals(f: &TFn, t: &TypeTable) -> HashSet<LocalId> {
     });
     uses.into_iter()
         .filter_map(|(l, u)| {
-            (!recovery && !bad.contains(&l) && u.empty && u.accumulates && u.all == u.allowed)
+            let selected = if u.removes {
+                !u.accumulates && u.lookup && u.membership
+            } else {
+                u.accumulates
+            };
+            (!recovery && !bad.contains(&l) && u.empty && selected && u.all == u.allowed)
                 .then_some(l)
         })
         .collect()

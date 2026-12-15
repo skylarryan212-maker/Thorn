@@ -1,0 +1,6 @@
+# panic: key not found
+m={}
+m[-17]=6
+if -17 in m:print(m[-17])
+m.pop(-17)
+m.pop(-17)
