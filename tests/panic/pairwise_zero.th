@@ -1,0 +1,12 @@
+# panic: division by zero
+# The first zero is in the final pair of the short vector.
+type Cell(w,q)
+a=[Cell(2.0,0.0),Cell(3.0,0.0),Cell(1.0,0.0),Cell(1.0,0.0)]
+n=2
+for s in range(n):
+ for i in range(4):
+  for j in range(i+1,4):
+   t=1.0/(a[i].w-a[j].w)
+   a[i].q+=t
+   a[j].q-=t
+print(a)

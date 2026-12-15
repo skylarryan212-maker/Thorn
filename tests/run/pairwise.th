@@ -1,0 +1,31 @@
+# Odd tail, observable locals, non-associative updates, untouched suffix and shared fallback.
+type Cell(t,q)
+steps=int(stdin)
+cells=[Cell(1.0,1e16),Cell(2.0,-1e16),Cell(4.0,1.0),Cell(7.0,99.0)]
+cycle=90;left=91;right=92;diff=93.0;flux=94.0
+for cycle in range(steps):
+ for left in range(3):
+  for right in range(left+1,3):
+   diff=cells[right].t-cells[left].t
+   flux=3.0/sqrt(diff*diff)
+   cells[left].q+=flux
+   cells[right].q-=flux
+print(cycle,left,right,diff,flux)
+for t in cells:print(t.t,t.q)
+original=cells
+for cycle in range(steps):
+ for left in range(4):
+  for right in range(left+1,4):
+   flux=cells[left].t/cells[right].t
+   cells[left].q+=flux
+   cells[right].q-=flux
+ for k in range(4):cells[k].t+=0.5*cells[k].q
+print(cycle,left,right,k,flux)
+print(cells[2].t,cells[2].q,original[2].t,original[2].q)
+for cycle in range(steps-2):
+ for left in range(3):
+  for right in range(left+1,3):
+   flux=1.0/cells[right].t
+   cells[left].q+=flux
+   cells[right].q-=flux
+print(cycle,left,right,flux)
