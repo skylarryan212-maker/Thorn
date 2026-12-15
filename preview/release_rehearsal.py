@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import platform
 import re
-import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -44,6 +43,14 @@ def run(argv, cwd, env, *, error=None):
         result.returncode != 0 and error in result.stderr + result.stdout)
     need(expected, f"{argv}: exit {result.returncode}\n{result.stdout}\n{result.stderr}")
     return result.stdout
+
+
+def c_version(root, env):
+    # Match the compiler's whitespace-split THORN_CC contract. Shell
+    # parsing would treat backslashes in a Windows executable path as escapes.
+    output = run([*env["THORN_CC"].split(), "--version"], root, env).splitlines()
+    need(output, "the configured C toolchain did not report a version")
+    return output[0]
 
 
 def artifact(archive, candidate):
@@ -196,6 +203,7 @@ def exercise(root):
     (root / "cache").mkdir(mode=0o700)
     launcher = root / "thornup.py"
     shutil.copyfile(ROOT / "preview/thornup.py", launcher)
+    cc = c_version(root, env)
 
     def cli(cwd, *args, error=None):
         return run([sys.executable, "-I", launcher, *args], cwd, env, error=error)
@@ -244,7 +252,7 @@ def exercise(root):
         "kind": "private-automated-rehearsal-not-release",
         "host": platform.platform(), "target": triple, "python": platform.python_version(),
         "rust": run(["rustc", "+1.92.0", "-V"], root, env).strip(),
-        "cc": run([*shlex.split(env["THORN_CC"]), "--version"], root, env).splitlines()[0],
+        "cc": cc,
         "repeated_rc2_archive_bytes_equal": True, "candidates": files,
         "strategy": {"compiler_upgrades": 2, "compiler_rollback": True,
                      "stale_pin_unchanged": True, "local_edit_unchanged": True,

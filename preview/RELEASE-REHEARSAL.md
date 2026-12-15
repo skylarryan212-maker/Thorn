@@ -10,6 +10,7 @@ Track [Phase 24 #132](https://github.com/skylarryan212-maker/Thorn/issues/132).
 Use a trusted clean checkout with the history of the three pinned revisions.
 This is the maintainer path. Install Python 3.12+, Rust/Cargo 1.92.0 and the
 usual native linker and C tools for your host. Set `THORN_CC` if needed.
+Use a short output path on Linux, where Unix socket path lengths are limited.
 
 ~~~sh
 python -u preview/release_rehearsal.py
