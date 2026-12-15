@@ -865,7 +865,13 @@ pub fn fill(template: &str, pairs: &[(&str, &str)]) -> String {
 
 /// Heap storage which is used only by a proven private local, not by ordinary lists.
 pub const PACKED_HEAP_STRUCT: &str = r#"
-typedef struct { uint64_t *a; int64_t len, cap; $L wide; } Hp_$K;
+typedef struct {
+    uint64_t *a;
+    int64_t len, cap;
+    $L wide;
+    struct HpBins_$K *bins;
+    uint16_t large_pops;
+} Hp_$K;
 "#;
 pub const PACKED_HEAP_PROTOS: &str = r#"
 static inline int64_t hp_len_$K(const Hp_$K *h);
@@ -873,7 +879,9 @@ static void hp_free_$K(Hp_$K *h);
 static void hp_push_$K(Hp_$K *h, $E v);
 static $E hp_pop_$K(Hp_$K *h, int line);
 "#;
-pub const PACKED_HEAP_BODY: &str = r#"
+pub const PACKED_HEAP_BODY: &str = concat!(
+    include_str!("pair_bins.c"),
+    r#"
 static inline $E hp_decode_$K(uint64_t x) {
     return ($E){(int64_t)(x >> 32) - INT64_C(2147483648),
                 (int64_t)(x & UINT32_MAX) - INT64_C(2147483648)};
@@ -882,6 +890,7 @@ static inline int64_t hp_len_$K(const Hp_$K *h) {
     return h->wide ? len_$K(h->wide) : h->len;
 }
 static void hp_free_$K(Hp_$K *h) {
+    if (h->bins) hp_bins_free_$K(h->bins);
     if (h->wide) release_$K(h->wide);
     if (h->a) rt_free(h->a);
     *h = (Hp_$K){0};
@@ -901,8 +910,19 @@ static void hp_push_$K(Hp_$K *h, $E v) {
     if (RT_UNLIKELY(h->wide)) { heappush_$K(&h->wide, v); return; }
     uint64_t a = (uint64_t)v.f0 + UINT64_C(2147483648);
     uint64_t b = (uint64_t)v.f1 + UINT64_C(2147483648);
-    if (RT_UNLIKELY((a | b) > UINT32_MAX)) { hp_widen_$K(h, v); return; }
     uint64_t item = (a << 32) | b;
+    if (h->bins) {
+        HpBins_$K *q = h->bins;
+        if ((a | b) <= UINT32_MAX && hp_prefix_$K(item) == q->prefix &&
+            h->len >= 128 && h->len < INT32_MAX &&
+            (!q->ties || (a & 4095) >= q->active)) {
+            hp_bin_push_$K(q, item);
+            ++h->len;
+            return;
+        }
+        hp_restore_$K(h);
+    }
+    if (RT_UNLIKELY((a | b) > UINT32_MAX)) { hp_widen_$K(h, v); return; }
     if (RT_UNLIKELY(h->len == h->cap)) {
         int64_t need = rt_len_add(h->len, 1);
         int64_t cap = h->cap ? rt_grow(h->cap, need) : 1;
@@ -923,6 +943,12 @@ static void hp_push_$K(Hp_$K *h, $E v) {
 static $E hp_pop_$K(Hp_$K *h, int line) {
     if (RT_UNLIKELY(h->wide)) return heappop_$K(&h->wide, line);
     if (RT_UNLIKELY(!h->len)) rt_panic(line, "pop from an empty heap");
+    if (h->len >= 16384 && h->large_pops < 512 && ++h->large_pops == 512)
+        hp_try_bins_$K(h);
+    if (h->bins) {
+        --h->len;
+        return hp_decode_$K(hp_bin_pop_$K(h->bins));
+    }
     int64_t n = --h->len, i = 0;
     uint64_t *a = h->a, top = a[0], last = a[n];
     if (!n) return hp_decode_$K(top);
@@ -937,7 +963,8 @@ static $E hp_pop_$K(Hp_$K *h, int line) {
     a[i] = last;
     return hp_decode_$K(top);
 }
-"#;
+"#
+);
 
 pub const MAP_STR_SPAN_SLOT: &str = r#"
 static inline $VT *slot_span_$K($M *p, Str src, int64_t off, int64_t n) {
