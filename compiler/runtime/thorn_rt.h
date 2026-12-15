@@ -695,26 +695,40 @@ static inline void rt_stack_clear(RtIntStack *s) {
     *s = (RtIntStack){0};
 }
 
-static inline void rt_stack_push(RtIntStack *s, int64_t v) {
+/* Only called when len == cap. Keep the checked capacity arithmetic
+   out of the hot path even when a function has many push sites. */
+static RT_COLD int64_t rt_stack_next_cap(int64_t cap) {
+    return rt_grow(cap, rt_len_add(cap, 1));
+}
+
+/* A loop with many stack operations can exceed the C compiler's inlining
+   budget. Keep the checked fast paths together with the local stack so its
+   fields can stay in registers; allocation itself remains out of line. */
+static inline __attribute__((always_inline)) void rt_stack_push(RtIntStack *s, int64_t v) {
     if (RT_UNLIKELY(s->len == s->cap)) {
-        int64_t cap = rt_grow(s->cap, rt_len_add(s->len, 1));
+        int64_t cap = rt_stack_next_cap(s->cap);
         s->data = rt_stack_more(s->data, cap);
         s->cap = cap;
     }
     s->data[s->len++] = v;
 }
 
-static inline int64_t rt_stack_pop(RtIntStack *s, int line) {
+static inline __attribute__((always_inline)) int64_t rt_stack_pop(RtIntStack *s, int line) {
     if (RT_UNLIKELY(!s->len)) rt_panic(line, "pop from an empty list");
     return s->data[--s->len];
 }
 
-static inline int64_t *rt_stack_at(RtIntStack *s, int64_t i, int line) {
-    int64_t j = rt_index(i, s->len, line);
+static inline __attribute__((always_inline)) int64_t *rt_stack_at(RtIntStack *s, int64_t i, int line) {
+    /* With nonnegative len, a negative index plus len cannot overflow and
+       is already below len. Check just the missing bound for either sign,
+       so a constant index from the end needs only a depth check. */
+    int64_t j = i < 0 ? i + s->len : i;
+    if (RT_UNLIKELY(i < 0 ? j < 0 : i >= s->len))
+        rt_panic(line, "index %lld out of range (length %lld)", (long long)i, (long long)s->len);
     return &s->data[j];
 }
 
-static inline int64_t rt_stack_get(RtIntStack *s, int64_t i, int line) {
+static inline __attribute__((always_inline)) int64_t rt_stack_get(RtIntStack *s, int64_t i, int line) {
     return *rt_stack_at(s, i, line);
 }
 

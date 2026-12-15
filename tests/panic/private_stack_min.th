@@ -1,0 +1,5 @@
+# panic: index -9223372036854775808 out of range (length 1)
+s=[]
+s.push(10)
+s[-9223372036854775808]+=1
+print(s.pop)
