@@ -108,3 +108,35 @@ fn fallback_tables_require_a_stable_checked_transition() {
         }
     }
 }
+
+#[test]
+fn membership_requires_a_stable_binder_and_plain_table() {
+    for v1 in [false, true] {
+        let selected = |body: &str| {
+            let code = format!(
+                "m={{\"a\":1}}\ns=set([\"a\"])\nn=0\nfor ch in stdin:\n {body}\nprint(n)\n"
+            );
+            compile_to_c(&mut Source::new("key.th", &code), Options { v1 })
+                .unwrap()
+                .contains("/* character membership */")
+        };
+        assert!(selected("if ch in m:n+=1"));
+        assert!(selected("if ch !in s&&ch in \"az\":n+=1"));
+        for body in [
+            "if ch in \"abc\":n+=1",
+            "if ch in [\"a\"]:n+=1",
+            "if ch in {\"a\":1}:n+=1",
+            "ch=\"b\"\n if ch in m:n+=1",
+            "if n>0:ch+=\"a\"\n if ch in m:n+=1",
+            "for x in \"b\":\n  if ch in m:n+=1",
+        ] {
+            assert!(!selected(body), "{body}");
+        }
+    }
+    let code = "change(&v)=v=\"a\"\nm={\"a\":1}\nfor c in stdin:\n change(&c)\n print(c in m)\n";
+    assert!(
+        !compile_to_c(&mut Source::new("ref.th", code), Options { v1: true })
+            .unwrap()
+            .contains("/* character membership */")
+    );
+}

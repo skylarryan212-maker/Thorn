@@ -1,0 +1,28 @@
+# The ASCII tables warm up, then change during the walk. The string binder
+# still escapes whole, and a longer key requires ordinary string lookup.
+walk(text)=
+ m={"a":1,"\0":2,"\x7f":3}
+ s=set(["b","\0","\x7f"])
+ a=0;b=0;both=0;mask=0;kept=[]
+ for c in text:
+  if c in m:a+=1
+  if c !in s:b+=1
+  if c in "a\0\x7f":mask+=1
+  if c=="!":
+   old=m
+   m.pop("a")
+   s.remove("b")
+   m["é"]=4
+   s.add("🚗")
+   print("a" in old,"a" in m)
+   continue
+  if c in m&&c !in s:both+=1
+  if c !in "ab\0\x7f":kept.push(c)
+ print(a,b,both,mask,kept.join("")+"|")
+walk("")
+walk("ab\0\x7f"*16+"é🚗!abé🚗\0\x7f")
+# Rebinding a loop variable invalidates the byte shortcut.
+m={"ab":1}
+for c in "qx":
+ c="ab"
+ print(c in m,c in "abc")

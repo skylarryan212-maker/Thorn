@@ -5,7 +5,30 @@ use crate::ast::BinOp;
 use crate::tir::{
     visit_block, Builtin, LocalId, Node, TBlock, TExpr, TExprKind as E, TPlaceKind, TStmt,
 };
-use crate::types::{Ty, TypeTable};
+use crate::types::{Ty, TyKind, TypeTable};
+
+/// A read-only character used as a key in a plain map/set membership test.
+/// Any place (including an inout argument) may write the binder. Further
+/// loops and pattern matches can bind locals without going through a place.
+pub(super) fn table_lookup(t: &TypeTable, var: LocalId, body: &TBlock) -> bool {
+    let mut stable = true;
+    let mut found = false;
+    visit_block(body, &mut |node| match node {
+        Node::Place(p) if matches!(p.kind, TPlaceKind::Local(l) if l == var) => stable = false,
+        Node::Stmt(TStmt::For(..) | TStmt::Match(..)) => stable = false,
+        Node::Expr(e) => match &e.kind {
+            E::Match(..) => stable = false,
+            E::Binary(BinOp::In | BinOp::NotIn, key, map) => {
+                found |= matches!(key.kind, E::Local(l) if l == var)
+                    && matches!(map.kind, E::Local(_) | E::Global(_))
+                    && matches!(t.kind(t.shallow(map.ty)), TyKind::Map(..) | TyKind::Set(_));
+            }
+            _ => {}
+        },
+        _ => {}
+    });
+    stable && found
+}
 
 /// A comparison between the loop variable and an indexed local string.
 /// The other operand is a plain integer variable or literal: no calls, early

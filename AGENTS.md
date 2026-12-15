@@ -345,6 +345,8 @@ Hold the **review checkpoint** before spec v1 is merged.
 
 **Status:** ongoing, no longer the priority. Since 2026-12-11 Phase 5 comes first, and this phase continues as improvements listed in [#38](https://github.com/skylarryan212-maker/Thorn/issues/38), each measured against main as below.
 
+[Character membership](docs/research/phase-4-character-membership.md) cut Brackets from 6.311 to 4.966 ms on Linux/GCC versus 6.209 ms for repository Rust. Peak RSS stayed flat, primed builds were slightly quicker and the other 37 GCC and Clang loaded images were unchanged. Hand-tuned Rust using a byte table still won.
+
 [Outlining recursive loops](docs/research/phase-4-recursive-loop.md) cut N-Queens from 73.397 to 68.241 ms on Linux/GCC versus 72.169 ms for repository Rust, with identical search traces. Peak RSS stayed flat, primed builds may cost a few milliseconds, and the other 37 GCC and Clang loaded images were unchanged. CPU-native builds tied Rust.
 
 [Bounded decimal fills](docs/research/phase-4-decimal-prefix.md) cut minimum spanning forest from 43.898 to 34.425 ms on Linux/GCC versus 38.982 ms for repository Rust. Peak RSS stayed flat and higher than Rust. Primed builds improved on both affected tasks. Shortest path still trails Rust; the other 36 GCC and Clang loaded images were unchanged. Hand-tuned Rust still leads on the forest.

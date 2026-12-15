@@ -819,6 +819,8 @@ struct Fx<'f> {
     ordinal: Option<(LocalId, String, String, Option<String>)>,
     /// ASCII-only version of a string scan: binder, indexed pattern, current byte.
     ascii_cmp: Option<(LocalId, LocalId, String)>,
+    /// Leading byte of a read-only character binder, valid only within its loop body.
+    membership_byte: Option<(LocalId, String)>,
     /// `xs.sort{key}[:k]` with a literal k: the arguments of that `sort` call, and k. The sort
     /// keeps only its first k elements, found without sorting the rest.
     top_k: Option<(usize, i64)>,
@@ -2036,6 +2038,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             ordinals: ordinal_locals(f),
             ordinal: None,
             ascii_cmp: None,
+            membership_byte: None,
             top_k: None,
             print_join: None,
             finite_map: None,
@@ -5179,7 +5182,24 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                 fx.line(&format!("{w} = utf8_width((unsigned char){src}->data[{i}]); if ({i} + {w} > {src}->len) {w} = {src}->len - {i};"));
                 let v = lname(fx, *var);
                 fx.line(&format!("release_str({v}); {v} = {w} == 1 ? str_char((unsigned char){src}->data[{i}]) : str_new({src}->data + {i}, {w});"));
+                if pair.is_none()
+                    && self.private_strings
+                    && fx.score_map.is_none()
+                    && fx.symbols.is_none()
+                    && !fx.inout.contains(var)
+                    && ascii_scan::table_lookup(&self.t, *var, body)
+                {
+                    // The held source supplies exactly this character. Keep its real
+                    // string for all other uses (including escapes and non-ASCII keys).
+                    let byte = fx.tmp_plain("unsigned char".into());
+                    fx.line(&format!(
+                        "/* character membership */ {byte} = (unsigned char){src}->data[{i}];"
+                    ));
+                    debug_assert!(fx.membership_byte.is_none());
+                    fx.membership_byte = Some((*var, byte));
+                }
                 self.loop_body(fx, body);
+                fx.membership_byte = None;
                 if pair.is_some() {
                     fx.indent -= 1;
                     fx.line("}");
@@ -6749,17 +6769,35 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         let ak = self.key(a.ty);
         match op {
             In | NotIn => {
+                let byte = fx.membership_byte.as_ref().and_then(|(var, byte)| {
+                    matches!(a.kind, TExprKind::Local(l) if l == *var).then_some(byte)
+                });
                 let test = match (self.kind(b.ty), &b.kind) {
                     (TyKind::Str, TExprKind::Str(lit)) if lit.len() <= 32 => match ascii_masks(lit)
                     {
-                        Some((lo, hi)) => format!("rt_in_mask({x}, {y}, {lo}, {hi})"),
+                        // A multi-byte character starts above 127 and cannot
+                        // occur in an ASCII literal. The mask rejects it.
+                        Some((lo, hi)) => match byte {
+                            Some(c) => format!("rt_byte_in_mask({c}, {lo}, {hi})"),
+                            None => format!("rt_in_mask({x}, {y}, {lo}, {hi})"),
+                        },
                         None => {
                             format!("rt_in_lit({x}, {y}, \"{}\", {})", c_escape(lit), lit.len())
                         }
                     },
                     (TyKind::Str, _) => format!("str_contains({y}, {x})"),
                     (TyKind::List(_), _) => format!("contains_{}({y}, {x})", self.key(b.ty)),
-                    _ if self.char_key(fx, a) => format!("has1_{}({y}, {x})", self.key(b.ty)),
+                    _ if self.char_key(fx, a) => {
+                        let lookup = format!("has1_{}({y}, {x})", self.key(b.ty));
+                        // Only repeat plain reads. Check the current table on each
+                        // use: writes may rebuild it, remove it, or replace the map.
+                        match (byte, &b.kind) {
+                            (Some(c), TExprKind::Local(_) | TExprKind::Global(_)) => format!(
+                                "(({y}) && ({y})->ctab && {c} < 128 ? ({y})->ctab[{c}] != 0 : {lookup})"
+                            ),
+                            _ => lookup,
+                        }
+                    }
                     _ => format!("has_{}({y}, {x})", self.key(b.ty)),
                 };
                 Val::b(if op == In { test } else { format!("(!{test})") })

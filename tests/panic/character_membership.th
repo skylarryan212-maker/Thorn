@@ -1,0 +1,5 @@
+# panic: key not found
+m={"x":1}
+for ch in "x"*40+"y":
+ if ch in m:continue
+ print(m[ch])
