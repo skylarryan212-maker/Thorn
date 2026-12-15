@@ -1,0 +1,5 @@
+# panic: pop from an empty heap
+h=[]
+h.heappush("x")
+h=[]
+print(h.heappop)

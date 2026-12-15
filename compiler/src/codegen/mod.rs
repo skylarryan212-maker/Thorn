@@ -27,6 +27,7 @@ mod pairwise;
 mod score_fold;
 mod split_prefix;
 mod stencil;
+mod symbols;
 mod tasks;
 mod templates;
 mod unicode_view;
@@ -85,6 +86,28 @@ fn emit(
         && breakpoint.is_none()
         && src.project.is_none()
         && word_lists::prove(&p);
+    // Gen.tasks is a lazy output marker. It is still false before
+    // emitting the first worker call, possibly in a later function.
+    // Gate the two private string layouts before emitting any function.
+    let has_no_alloc = p.fns.iter().any(|f| f.no_alloc);
+    let private_strings = rv64im.is_none()
+        && exports.is_none()
+        && !word_lists
+        && !has_no_alloc
+        && breakpoint.is_none()
+        && !p.fns.iter().any(|f| {
+            let mut tasks = false;
+            visit_block(&f.body, &mut |n| {
+                tasks |= matches!(
+                    n,
+                    Node::Expr(TExpr {
+                        kind: TExprKind::Builtin(Builtin::Task(_), _),
+                        ..
+                    })
+                );
+            });
+            tasks
+        });
     let mut g = Gen {
         t: p.types,
         c_library: exports.is_some(),
@@ -113,7 +136,8 @@ fn emit(
         fnvals: String::new(),
         tasks: false,
         hosted: rv64im.is_none(),
-        has_no_alloc: p.fns.iter().any(|f| f.no_alloc),
+        private_strings,
+        has_no_alloc,
         score_types: None,
         stream: streamed_stdin(&p.fns, p.main),
         // Word references borrow the standard input cache until program exit.
@@ -407,6 +431,7 @@ struct Gen<'a> {
     /// instances' prototypes.
     fnvals: String,
     tasks: bool,
+    private_strings: bool,
     hosted: bool,
     has_no_alloc: bool,
     score_types: Option<ScoreTypes>,
@@ -772,6 +797,8 @@ struct Fx<'f> {
     /// Nonescaping, full-width push/pop storage, not an ordinary list.
     stacks: HashSet<LocalId>,
     int_indices: HashSet<LocalId>,
+    symbols: Option<symbols::Plan<'f>>,
+    symbol_read: Option<(LocalId, String)>,
     packed_heaps: HashSet<LocalId>,
     /// Lists that are only measured, so never built (see `folds.rs`): the measures each needs,
     /// the C variables holding them once its assignment has run, and the assignment being
@@ -1996,7 +2023,9 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             narrow: private.narrow,
             stacks: private.stacks,
             int_indices: int_index::locals(f, &self.t),
-            packed_heaps: packed_heap::locals(f, &self.t),
+            symbols: symbols::prove(self, f),
+            symbol_read: None,
+            packed_heaps: packed_heap::locals(f, &self.t, self.private_strings),
             folds: folds::fold_locals(f, &self.t),
             fold_vars: HashMap::new(),
             fold_sink: None,
@@ -2044,6 +2073,11 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             if param.is_none() {
                 let cty = if fx.score_map.is_some_and(|p| p.local == i) {
                     self.cty(self.score_types.expect("private score map").map)
+                } else if fx.symbols.is_some_and(|q| q.map == i) {
+                    if self.lazy_done.insert("rt_symbols".into()) {
+                        self.bodies += include_str!("symbols.c");
+                    }
+                    "RtSymbols".to_string()
                 } else if fx.int_indices.contains(&i) {
                     if self.lazy_done.insert("private_int_index".to_string()) {
                         self.bodies += include_str!("int_index.c");
@@ -2239,6 +2273,10 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             return;
         }
         self.ensure(ty);
+        if self.t.shallow(self.elem(ty)) == Ty::STR {
+            self.bodies += &include_str!("prefix_heap.c").replace("$K", &k);
+            return;
+        }
         let e = packed_heap::pair_element(&self.t, ty).expect("private heap type");
         let c = self.cty(ty);
         let ec = self.cty(e);
@@ -2267,6 +2305,10 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                     self.key(ty),
                     local_name(fx.f, l)
                 ));
+                continue;
+            }
+            if fx.symbols.is_some_and(|q| q.map == l) {
+                fx.line(&format!("rt_symbols_clear(&{});", fx.lv(l)));
                 continue;
             }
             if fx.int_indices.contains(&l) {
@@ -3062,6 +3104,9 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
     }
 
     fn stmt(&mut self, fx: &mut Fx<'a>, s: &'a TStmt) {
+        if self.symbol_loop(fx, s) {
+            return;
+        }
         fx.frames.push(vec![]);
         match s {
             TStmt::Expr(e) => {
@@ -3557,6 +3602,11 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             return;
         }
         if let TPlaceKind::Local(l) = place.kind {
+            if fx.symbols.is_some_and(|q| q.map == l) {
+                debug_assert!(matches!(&value.kind,TExprKind::Map(items) if items.is_empty()));
+                fx.line(&format!("rt_symbols_clear(&{});", fx.lv(l)));
+                return;
+            }
             if fx.int_indices.contains(&l) {
                 debug_assert!(matches!(&value.kind,TExprKind::Map(items) if items.is_empty()));
                 fx.line(&format!("rt_index_clear(&{});", fx.lv(l)));
@@ -5735,6 +5785,17 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             TExprKind::Builtin(b, args) => self.builtin(fx, *b, args, e.ty, line),
             TExprKind::BuiltinMut(b, place, args) => {
                 self.builtin_mut(fx, *b, place, args, e.ty, line)
+            }
+            TExprKind::Index(base, idx) if matches!(base.kind, TExprKind::Local(l) if fx.symbols.is_some_and(|q|q.map==l)) =>
+            {
+                if let Some((w, id)) = &fx.symbol_read {
+                    if matches!(idx.kind,TExprKind::Local(l) if l==*w) {
+                        return Val::b(id.clone());
+                    }
+                }
+                let m = fx.lv(fx.symbols.unwrap().map);
+                let k = self.expr(fx, idx);
+                Val::b(format!("rt_symbols_get(&{m}, {}, {line})", k.c))
             }
             TExprKind::Index(base, idx) if matches!(base.kind, TExprKind::Local(l) if fx.int_indices.contains(&l)) =>
             {

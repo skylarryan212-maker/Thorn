@@ -1,0 +1,10 @@
+# panic: integer overflow in +
+ids={}
+text="ab a"
+n=9223372036854775807
+for w in text.split:
+ if w !in ids:
+  ids[w]=n
+  n+=1
+for w in text.split:
+ print(ids[w])

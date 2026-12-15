@@ -697,7 +697,7 @@ static B b_enqueue(B *slot,B x) {
     return (B){0};
 }
 static B b_dequeue(B *slot,int line) {
-    if (!b_len(*slot)) rt_panic(line,"heappop from an empty list");
+    if (!b_len(*slot)) rt_panic(line,"pop from an empty heap");
     b_reserve(slot,0);
     B *a=slot->box->items;
     int64_t n=--slot->box->len;

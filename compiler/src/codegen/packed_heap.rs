@@ -1,4 +1,5 @@
-//! Private integer-pair heaps use ordered packed keys until a key needs the wide representation.
+//! Private integer-pair heaps pack ordered keys while in range; private
+//! string heaps cache ordered prefixes. Neither exposes its storage.
 use super::narrow::bound_by;
 use crate::tir::*;
 use crate::types::{Ty, TyKind, TypeTable};
@@ -45,14 +46,17 @@ struct Uses {
     heap_op: bool,
 }
 
-pub(super) fn locals(f: &TFn, t: &TypeTable) -> HashSet<LocalId> {
+pub(super) fn locals(f: &TFn, t: &TypeTable, strings: bool) -> HashSet<LocalId> {
     let mut uses: HashMap<_, Uses> = f
         .locals
         .iter()
         .enumerate()
         .filter_map(|(i, (_, ty))| {
             let id = i as LocalId;
-            (!f.params.contains(&id) && pair_element(t, *ty).is_some())
+            let text = strings
+                && matches!(t.kind(t.shallow(*ty)),
+                TyKind::List(e) if t.shallow(*e)==Ty::STR);
+            (!f.params.contains(&id) && (text || pair_element(t, *ty).is_some()))
                 .then_some((id, Uses::default()))
         })
         .collect();
