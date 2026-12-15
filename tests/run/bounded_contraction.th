@@ -22,3 +22,16 @@ prefix=product([[1,1,1]]*16,[[-hi]*16,[hi]*16,[hi]*16],16,3,16)
 print(prefix[15][15])
 print(product([[2,3]],[[5,7,1],[11,13,0]],1,2,3))
 print(product([[0]],[[0]],0,1,1),product([[0]],[[0]],1,0,2))
+# Products and sums exceed i32. Check the entire first and last rows,
+# including 1, 2 and 3 columns beyond a complete four-column group.
+m=2147483647
+for width in [17,18,19,20]:
+ a=[[m,-m]]*16
+ b=[range(width).map{_-9},range(width).map{9-_}]
+ z=product(a,b,16,2,width)
+ print(z[0]==z[15],z[0])
+# Wide positive and negative factors must not be truncated.
+print(product([[m+1]]*16,[[-2]*17],16,1,17)[15][16])
+print(product([[3]]*16,[[-m-2]*17],16,1,17)[15][0])
+# Two i32 factors alone do not prove accumulation safe, even for i64.
+print(product([[m,m,m]]*16,[[m]*16,[-m]*16,[m]*16],16,3,16)[15][3])

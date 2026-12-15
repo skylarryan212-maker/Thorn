@@ -5,6 +5,10 @@ use crate::ast::BinOp;
 use crate::tir::*;
 use crate::types::{Ty, TyKind, TypeTable};
 
+// This is an optional implementation of an already-proved contraction, not
+// a different proof. Other platforms and debug builds keep the i64 loop.
+pub(super) const ENABLE: &str = "#if defined(__linux__) && defined(__x86_64__) && (__GNUC__ >= 12 || __clang_major__ >= 16) && defined(__OPTIMIZE__) && !defined(THORN_NO_CONTRACTION_AVX2)";
+
 pub(super) struct Proof<'t> {
     pub left: &'t TExpr,
     pub right: &'t TExpr,
