@@ -1,0 +1,8 @@
+# panic: integer overflow in +
+n=9223372036854775806;w="";inside=true
+for c in "éxy,z":
+ if inside:
+  if c==",":inside=false
+  else:w+=c;n+=1
+  continue
+print(w,n)
