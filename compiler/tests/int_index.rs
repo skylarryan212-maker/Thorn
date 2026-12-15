@@ -42,3 +42,34 @@ fn integer_accumulators_are_point_only() {
         true
     ));
 }
+
+#[test]
+fn closed_point_maps_with_discarded_removals() {
+    for v1 in [false, true] {
+        let yes = "m={}\nm[2]=3\nif 2 in m:print(m[2])\nm.pop(2)\n";
+        assert!(selected(yes, v1));
+        assert!(selected(include_str!("../../tests/run/point_erase.th"), v1));
+        assert!(selected(
+            include_str!("../../tests/panic/point_erase.th"),
+            v1
+        ));
+        for no in [
+            yes.replace("m.pop(2)", "print(m.pop(2))"),
+            yes.replace("m[2]=3", "m[2]+=3"),
+            yes.replace("m.pop(2)", "m.pop(m.len)"),
+            yes.replace("m.pop(2)", "ks=[2]\nm.pop(ks.pop())"),
+            format!("{yes}print(m.items)\n"),
+            format!("{yes}z=m\nprint(z.len)\n"),
+            format!("{yes}print([2].map{{m[_]}})\n"),
+            format!("{yes}for k in m:print(k)\n"),
+            format!("{yes}print(m.get(2,0))\n"),
+            format!("f(t)=t.len\n{yes}print(f(m))\n"),
+        ] {
+            assert!(!selected(&no, v1), "{no}");
+        }
+        if v1 {
+            assert!(!selected(&format!("{yes}print(m[2]??0)\n"), true));
+            assert!(!selected(&format!("f(&t)=\n t[7]=9\n{yes}f(&m)\n"), true));
+        }
+    }
+}

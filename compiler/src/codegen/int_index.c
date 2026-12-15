@@ -5,7 +5,7 @@ typedef struct {
     RtIntCell *a;
     uint64_t mask;
     int64_t len, zero;
-    bool has_zero;
+    bool has_zero, removed;
     unsigned shift; /* 64 - log2(capacity) while allocated */
 } RtIntIndex;
 
@@ -98,13 +98,39 @@ static inline int64_t *rt_index_slot(RtIntIndex *m, int64_t key) {
     uint64_t i = rt_index_pos(m, key);
     if (m->a[i].key != 0) return &m->a[i].value;
     uint64_t cap = m->mask + 1;
-    /* Keep at least one cell free at this load (13/16). */
+    /* Leave slack for moving clusters after a deletion. Grow only on
+       insertion, not on erase or replacement. Accumulators keep 13/16. */
     uint64_t occupied = (uint64_t)(m->len - m->has_zero);
-    if (occupied >= cap / 2 + cap / 4 + cap / 16) {
+    uint64_t limit = m->removed ? cap / 2 : cap / 2 + cap / 4 + cap / 16;
+    if (occupied >= limit) {
         rt_index_grow(m);
         i = rt_index_pos(m, key);
     }
     m->a[i] = (RtIntCell){key, 0};
     m->len++;
     return &m->a[i].value;
+}
+
+/* Statement-only pop: no retained value or slot pointer. Shift a cell
+   into the hole iff its linear probe passed that hole. Unsigned masked
+   distances include wraparound; an empty cell always ends the cluster. */
+static inline void rt_index_erase(RtIntIndex *m, int64_t key, int line) {
+    if (key == 0) {
+        if (!m->has_zero) rt_panic(line, "key not found: 0");
+        m->has_zero = false;
+    } else {
+        uint64_t hole = m->a ? rt_index_pos(m, key) : 0;
+        if (!m->a || !m->a[hole].key)
+            rt_panic(line, "key not found: %lld", (long long)key);
+        for (uint64_t i = (hole + 1) & m->mask; m->a[i].key; i = (i + 1) & m->mask) {
+            uint64_t home = rt_index_home(m, m->a[i].key);
+            if (((hole - home) & m->mask) < ((i - home) & m->mask)) {
+                m->a[hole] = m->a[i];
+                hole = i;
+            }
+        }
+        m->a[hole].key = 0;
+    }
+    m->removed = true;
+    m->len--;
 }

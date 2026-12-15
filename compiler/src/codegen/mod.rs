@@ -796,7 +796,7 @@ struct Fx<'f> {
     /// Locals kept as narrow tables (see `narrow.rs`).
     narrow: HashSet<LocalId>,
     rows: narrow::Rows,
-    ordinal_row: Option<(LocalId, String, String, String)>,
+    borrowed_row: Option<(LocalId, String, String, String)>,
     /// Nonescaping, full-width push/pop storage, not an ordinary list.
     stacks: HashSet<LocalId>,
     int_indices: HashSet<LocalId>,
@@ -1984,6 +1984,8 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
     ) -> String {
         let f = &self.fns[fid];
         let private = narrow::private_lists(f, &self.t);
+        let hosted_private =
+            self.hosted && !self.c_library && !self.has_no_alloc && self.breakpoint.is_none();
         // the base frame holds temporaries of the function's final value expression
         let mut fx = Fx {
             unicode_walk: None,
@@ -2013,19 +2015,15 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 .map(|(&l, _)| l)
                 .collect(),
             moving: None,
-            rows: if self.hosted
-                && !self.c_library
-                && !self.has_no_alloc
-                && self.breakpoint.is_none()
-            {
+            rows: if hosted_private {
                 narrow::row_tables(f, &private.narrow, &self.t)
             } else {
                 narrow::Rows::default()
             },
-            ordinal_row: None,
+            borrowed_row: None,
             narrow: private.narrow,
             stacks: private.stacks,
-            int_indices: int_index::locals(f, &self.t),
+            int_indices: int_index::locals(f, &self.t, hosted_private),
             symbols: symbols::prove(self, f),
             symbol_read: None,
             packed_heaps: packed_heap::locals(f, &self.t, self.private_strings),
@@ -2678,7 +2676,7 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                 && !self.c_library
                 && !self.has_no_alloc
                 && self.breakpoint.is_none()
-                && line_window::ordinal_row(fx.f, &ss[index], &fx.ordinals)
+                && line_window::borrowed_row(&self.t, fx.f, &ss[index], &fx.ordinals)
             {
                 if self.lazy_done.insert("rt_ordinal_lines".into()) {
                     self.bodies += include_str!("ordinal_lines.c");
@@ -2693,7 +2691,7 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                 fx.indent += 1;
                 fx.line(&format!("{start} = {pos};"));
                 fx.line(&format!("{end} = rt_ordinal_span({src}, {start}, &{pos});"));
-                fx.ordinal_row = Some((*var, src.clone(), start, end));
+                fx.borrowed_row = Some((*var, src.clone(), start, end));
             } else {
                 let v = fx.lv(*var);
                 fx.line(&format!("rt_line_window({bounds});"));
@@ -2703,7 +2701,7 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                 fx.indent += 1;
             }
             self.loop_body(fx, body);
-            if fx.ordinal_row.take().is_some() {
+            if fx.borrowed_row.take().is_some() {
                 // A break, an early EOF or an empty slice cannot certify the
                 // next byte. Only re-use a completely consumed window.
                 let hint = cursor.as_ref().unwrap();
@@ -2764,10 +2762,21 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
     fn emit_word_fields(&mut self, fx: &mut Fx<'a>, ss: &'a [TStmt]) -> Option<usize> {
         let plan = split_prefix::words(&self.t, fx.f, ss)?;
         fx.frames.push(vec![]);
-        let src = self.held_expr(fx, plan.src).c;
+        let span = fx
+            .borrowed_row
+            .as_ref()
+            .filter(|(row, ..)| matches!(plan.src.kind, TExprKind::Local(l) if l == *row))
+            .cloned();
+        let (src, start, end) = if let Some((_, src, start, end)) = span {
+            (src, start, end)
+        } else {
+            let src = self.held_expr(fx, plan.src).c;
+            let end = format!("str_bytes({src})");
+            (src, "0".to_string(), end)
+        };
         let fields = fx.tmp_plain("RtWordFields".into());
         fx.line(&format!(
-            "rt_word_fields({src}, &{fields}, {});",
+            "rt_word_fields({src}, {start}, {end}, &{fields}, {});",
             plan.limit
         ));
         let old = fx.word_fields.insert(plan.local, (src, fields));
@@ -5069,7 +5078,7 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             }
             TFor::Str { var, s } => {
                 let borrowed = fx
-                    .ordinal_row
+                    .borrowed_row
                     .as_ref()
                     .filter(|(row, ..)| matches!(s.kind,TExprKind::Local(l) if l==*row))
                     .cloned();
@@ -8763,6 +8772,12 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             }
         }
         if let TPlaceKind::Local(l) = place.kind {
+            if fx.int_indices.contains(&l) {
+                debug_assert!(matches!(b, B::MapPop));
+                let key = self.owned_tmp(fx, &args[0]);
+                fx.line(&format!("rt_index_erase(&{}, {key}, {line});", fx.lv(l)));
+                return Val::b("");
+            }
             if self.word_lists && b == B::Push {
                 let word = self.expr(fx, &args[0]);
                 let k = self.key(place.ty);

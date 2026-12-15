@@ -41,3 +41,41 @@ fn rejects_other_observers() {
         true
     ));
 }
+
+#[test]
+fn split_only_row_binders() {
+    fn borrows(text: &str, v1: bool) -> bool {
+        compile_to_c(&mut Source::new("row.th", text), Options { v1 })
+            .unwrap()
+            .contains("rt_ordinal_span(t")
+    }
+    let base = "l=stdin.lines\nfor r in l[1:]:\n p=r.split\n if p[0]==\"key\":print(int(p[1]))\n";
+    for v1 in [false, true] {
+        assert!(borrows(base, v1));
+        assert!(borrows(
+            include_str!("../../tests/run/window_fields.th"),
+            v1
+        ));
+        assert!(borrows(
+            include_str!("../../tests/panic/window_fields.th"),
+            v1
+        ));
+        for no in [
+            format!("{base}print(r)\n"),
+            format!("{base} print(r)\n"),
+            format!("{base} r=\"other\"\n"),
+            format!("{base} print([0].map{{r}})\n"),
+            format!("{base} for r in [\"x\"]:print(1)\n"),
+            format!("{base} print(p)\n"),
+            format!("{base} p[0]=\"key\"\n"),
+            base.replace("p[1]", "p[-1]"),
+            base.replace("p[1]", "p[4]"),
+            base.replace("p=r.split", "p=r.split(\" \")"),
+        ] {
+            assert!(!borrows(&no, v1), "{no}");
+        }
+        if v1 {
+            assert!(!borrows(&base.replace("int(p[1])", "int(p[1])??0"), true));
+        }
+    }
+}

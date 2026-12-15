@@ -2575,9 +2575,8 @@ RT_COLD RT_FN int64_t rt_parse_int_piece(Str s, const char *p, int64_t n, int li
 typedef struct { const char *p; int64_t n; } RtWord;
 typedef struct { int64_t count; RtWord words[4]; } RtWordFields;
 
-static inline void rt_word_fields(Str src, RtWordFields *out, int64_t limit) {
-    const char *p = str_ptr(src);
-    int64_t n = str_bytes(src), i = 0;
+static inline void rt_word_fields(Str src, int64_t i, int64_t n, RtWordFields *out, int64_t limit) {
+    const char *p = str_ptr(src); /* [i, n) is the entire string or a held row */
     out->count = 0;
     while (out->count < limit) {
         while (i < n && rt_isspace((unsigned char)p[i])) i++;
