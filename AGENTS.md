@@ -345,6 +345,8 @@ Hold the **review checkpoint** before spec v1 is merged.
 
 **Status:** ongoing, no longer the priority. Since 2026-12-11 Phase 5 comes first, and this phase continues as improvements listed in [#38](https://github.com/skylarryan212-maker/Thorn/issues/38), each measured against main as below.
 
+[Checked forward minimum scans](docs/research/phase-4-minimum-scans.md) cut Edit distance from 57.923 to 29.331 ms on Linux/GCC with AVX2, versus 46.314 ms for repository Rust. Peak RSS stayed flat, primed builds cost about 18 ms more and the other 37 GCC and Clang images were unchanged. Hand-vectorized Rust won; short scalar rows slowed down slightly with Clang.
+
 [Ordered minimum searches](docs/research/phase-4-ordered-argmin.md) cut K-means from 40.915 to 24.398 ms on Linux/GCC with AVX2, versus 32.557 ms for repository Rust. Peak RSS stayed flat. Primed builds cost about 47 ms more; the other 37 GCC and Clang images were unchanged. Hand-vectorized Rust beat GCC and tied Clang.
 
 [Checked first-visit batches](docs/research/phase-4-filtered-scatter.md) cut Maze from 61.033 to 30.890 ms on Linux/GCC, versus 46.413 ms for repository Rust. Peak RSS stayed flat, primed builds cost about 17 ms more and the other 37 GCC and Clang images were unchanged. Hand-tuned Rust and stock Rust on open grids still won.

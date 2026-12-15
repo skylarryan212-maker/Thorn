@@ -21,6 +21,7 @@ mod guarded;
 mod int_index;
 mod library;
 mod line_window;
+mod min_scan;
 mod narrow;
 mod numeric_columns;
 mod packed_heap;
@@ -4798,6 +4799,7 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                     fx.versioned = true;
                     fx.guarded = p.targets.iter().map(|t| t.local).collect();
                     self.pairwise(fx, &p, header, body, &hi);
+                    self.minimum_prefix(fx, header, body, &i, &hi);
                     for c in &p.carried {
                         let ety = match self.kind(fx.f.locals[c.local as usize].1) {
                             TyKind::List(e) => e,

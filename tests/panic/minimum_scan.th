@@ -1,0 +1,6 @@
+# panic: integer overflow in +
+# The dominated addition must still trap after a successful prefix.
+x=[0]*41;x[23]=9223372036854775807
+y=[0]*41
+for i in range(40):y[i+1]=min(min(x[i+1],y[i])+1,x[i]+1)
+print(y)
