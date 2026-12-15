@@ -345,6 +345,8 @@ Hold the **review checkpoint** before spec v1 is merged.
 
 **Status:** ongoing, no longer the priority. Since 2026-12-11 Phase 5 comes first, and this phase continues as improvements listed in [#38](https://github.com/skylarryan212-maker/Thorn/issues/38), each measured against main as below.
 
+[Private input word lists](docs/research/phase-4-input-word-lists.md) cut Spiral from 5.640 to 2.299 ms on Linux/GCC (Rust 3.310 ms); a separate same-traversal control took 2.378 ms vs Rust 3.342 ms. The primed build took about 6 ms longer on the official program. The other 37 generated programs were unchanged.
+
 [Checked private integer stacks](docs/research/phase-4-private-stacks.md) cut Stack Machine runtime from 138.0 to 62.5 ms on Linux/GCC, versus Rust at 66.5 ms. The same program took about 12 ms longer to build with a primed runtime; Linux/Clang still trailed Rust. The other 37 GCC benchmark images were unchanged.
 
 **Goal.** Match the speed of C++ and Rust on the benchmark set when the algorithms are the same, with competitive memory use and no loss of safety. The proposed target is a geometric mean of at least 0.9× the faster of the two. The owner's working milestone, at or below C++ in both time and peak memory on 12 of the 22 tasks, is [reached](bench/report/phase4-cpp-parity.md). The next, the same against Rust, stands at 11 of 22 ([report](bench/report/phase4-rust-parity.md)). Against the target above, the Phase 1 tasks run at 0.75× (main before that work 0.64×), and all 28 tasks at 0.70×.
