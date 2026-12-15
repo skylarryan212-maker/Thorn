@@ -5097,6 +5097,7 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                 }) = pair
                 {
                     let (v, p) = (fx.lv(*var), fx.lv(pattern));
+                    let mut prefix = None;
                     let byte = if final_only {
                         fx.line(&format!("/* delayed final byte */ if ({src} && {p} && str_is_ascii({src}) && str_is_ascii({p})) {{"));
                         fx.indent += 1;
@@ -5109,13 +5110,25 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                         fx.indent += 1;
                         // All one-byte characters are immortal.
                         fx.line(&format!("release_str({v});"));
-                        fx.line(&format!("for ({i} = 0; {i} < str_bytes({src}); ++{i}) {{"));
+                        if self.hosted && self.breakpoint.is_none() {
+                            prefix = ascii_scan::prefix(&self.t, fx, *var, pattern, body);
+                        }
+                        let start = if let Some(q) = &prefix {
+                            q.prepare(fx, &src, &p);
+                            "first"
+                        } else {
+                            "0"
+                        };
+                        fx.line(&format!(
+                            "for ({i} = {start}; {i} < str_bytes({src}); ++{i}) {{"
+                        ));
                         fx.indent += 1;
                         fx.line(&format!("{byte} = (unsigned char){src}->data[{i}]; {v} = str_char((unsigned char){byte});"));
                         byte
                     };
-                    fx.ascii_cmp = Some((*var, pattern, byte));
-                    self.loop_body(fx, body);
+                    fx.ascii_cmp = Some((*var, pattern, byte.clone()));
+                    let fast_body = prefix.map_or(body, |q| q.step(self, fx, &byte));
+                    self.loop_body(fx, fast_body);
                     fx.ascii_cmp = None;
                     if final_only {
                         // The owned source is stable throughout; no branch can

@@ -1,0 +1,11 @@
+# panic: index 0 out of range (length 0)
+n=0
+back=[0]*n
+p="ab"
+stop=p.len
+j=0
+for ch in "a"*1024:
+ while j>0&&ch!=p[j]:j=back[j-1]
+ if ch==p[j]:
+  j+=1
+  if j==stop:j=0

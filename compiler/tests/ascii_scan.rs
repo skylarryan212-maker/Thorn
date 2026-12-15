@@ -69,3 +69,42 @@ fn scalar_use_requires_a_closed_local_scan() {
         );
     }
 }
+
+#[test]
+fn fallback_tables_require_a_stable_checked_transition() {
+    let src = "p=\"abc\"\nm=p.len\nf=[0]*m\nj=0\nx=0\nfor c in stdin:
+ while j>0&&c!=p[j]:j=f[j-1]
+ if c==p[j]:
+  j+=1
+  if j==m:x+=1
+";
+    for v1 in [false, true] {
+        let used = |s: &str| {
+            compile_to_c(&mut Source::new("prefix.th", s), Options { v1 })
+                .unwrap()
+                .contains("/* packed ASCII fallback transitions */")
+        };
+        assert!(used(src));
+        assert!(used(include_str!("../../tests/run/fallback_scan.th")));
+        assert!(used(include_str!("../../tests/panic/fallback_scan.th")));
+        for other in [
+            src.replace("j>0", "j>=0"),
+            src.replace("c!=p[j]", "c!=p[0]"),
+            src.replace("j=f", "x=f"),
+            src.replace("j-1", "x-1"),
+            src.replace("j-1", "j-2"),
+            src.replace("c==p[j]", "p[x]==c"),
+            src.replace("j+=1", "j+=2"),
+            src.replace("j==m", "j==j"),
+            src.replace("j==m", "j>=m"),
+            src.replace("x+=1", "m-=1"),
+            src.replace("x+=1", "f[0]=1"),
+            src.replace("x+=1", "x+=1\n  else:x-=1"),
+            src.replace("x+=1", "x+=1\n else:x-=1"),
+            src.replace("j=f[j-1]", "\n  x+=1\n  j=f[j-1]"),
+            format!("{src} x=j\n"),
+        ] {
+            assert!(!used(&other), "{other}");
+        }
+    }
+}
