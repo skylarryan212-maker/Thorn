@@ -1,5 +1,5 @@
 # Thorn roadmap proposal: Phases 13–24
-December 14, 2026 · Phase 13 outside trial pending; 14–16 merged; Phase 17 operator trial pending; 18 installed preview; 19–20 opt-in tooling; 21 measured; 22 emulator candidate with hardware pending; 23 desktop candidate; 24 planned
+December 15, 2026 · Phase 13 outside trial pending; 14–16 merged; Phase 17 operator trial pending; 18 installed preview; 19–20 opt-in tooling; 21 measured; 22 emulator candidate with hardware pending; 23 desktop candidate; 24 private rehearsal with release gates open
 
 ## What the next twelve phases are for
 
@@ -100,6 +100,7 @@ These are comparisons to ecosystems, not claims that a compiler alone supplies t
 - **Depends on:** 16–17, phases 7 and 9, plus actual firmware evidence from 22 where relevant. Earlier phases still need normal robustness checks. See [Go's replayable test corpus model](https://go.dev/doc/security/fuzz/).
 
 ### 24. A stable Thorn 1.0 and a maintainable ecosystem
+- **Status:** [Private release rehearsal and candidate boundaries](decisions/phase-24.md) under [#132](https://github.com/skylarryan212-maker/Thorn/issues/132). No stable release or support expansion. Independent maintainers' upgrade trials, release approval and applicable platform/operator qualifications remain open.
 - **Unlock:** Users can choose Thorn for the supported types of project without betting on breaking upgrades. Publish the stable language edition, standard-library/API compatibility policy, deprecation and migration path, support tiers, artifact verification, and release process. Keep experimental targets and the opt-in self-hosted compiler outside the guarantee unless they earn it.
 - **Flagship:** Independent maintainers upgrade two real projects, one service and one native or end-user app, through two successive release candidates using only the documented workflow.
 - **Done when:** Declared platform matrix, backwards-compatibility corpus, reproducible releases, dependency rollback, documentation, security reporting/patch ownership and an independent release review all pass. Track outside adopters' experience across releases. A 1.0 label does not imply Rust's breadth, speed everywhere, or a universal hardware target.
