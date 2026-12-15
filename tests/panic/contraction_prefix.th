@@ -1,0 +1,15 @@
+# panic: integer overflow in +
+# Every operand fits signed i32 and every product fits i64. The third
+# accumulation overflows; the fourth would bring the result back in range.
+m=2147483647
+a=[[m]*4]*16
+b=[[m]*17,[m]*17,[m]*17,[-m]*17]
+c=[]
+for i in range(16):
+ r=[0]*17
+ for k in range(4):
+  x=a[i][k]
+  y=b[k]
+  for j in range(17):r[j]+=x*y[j]
+ c.push(r)
+print(c)
