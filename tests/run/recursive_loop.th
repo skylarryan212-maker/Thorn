@@ -1,0 +1,9 @@
+score(d,w)=
+ if d==0:return 1
+ s=d
+ d-=1
+ while w:
+  s+=score(d,2)
+  w-=1
+ s
+print(score(3,2),score(5,0),score(1,3))

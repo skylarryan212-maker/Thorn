@@ -26,6 +26,7 @@ mod narrow;
 mod numeric_columns;
 mod packed_heap;
 mod pairwise;
+mod recursive_loop;
 mod scatter;
 mod score_fold;
 mod split_prefix;
@@ -2110,6 +2111,11 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             };
             if self.managed(*ty) && owned {
                 fx.owned_locals.push(i);
+            }
+        }
+        if hosted_private && !is_main {
+            if let Some(code) = self.recursive_loop(&mut fx, fid as FnId) {
+                return code;
             }
         }
         let body_value = self.block_stmts(&mut fx, &f.body);
