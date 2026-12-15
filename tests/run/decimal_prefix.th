@@ -1,0 +1,3 @@
+x=stdin.split.map{int(_)}
+y=x;x[0]=7
+print(y,x[0])

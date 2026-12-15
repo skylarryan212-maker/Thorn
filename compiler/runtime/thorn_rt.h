@@ -2629,6 +2629,45 @@ static inline bool rt_next_ws_int(Str s, int64_t *pos, int64_t *out, int line) {
     return true;
 }
 
+/* Fill at most count spare int slots of a fresh list, without growing
+   the list or parsing a later item before its slot is available. The
+   caller uses a single temporary for the first item at each growth. */
+#ifdef THORN_RT_DECL
+RT_FN int64_t rt_fill_ws_ints(Str s, int64_t *pos, int64_t *dst, int64_t count, int line);
+#else
+RT_FN int64_t rt_fill_ws_ints(Str s, int64_t *pos, int64_t *dst, int64_t count, int line) {
+    if (!count) return 0;
+    int64_t end = str_bytes(s), i = *pos;
+    const char *ptr = str_ptr(s);
+    int64_t done = 0;
+    while (i < end && rt_isspace((unsigned char)ptr[i])) i++;
+    while (done < count && end - i >= 8) {
+        uint64_t word = rt_r8(ptr + i);
+        /* The first non-digit sets a high bit in at least one result.
+           Earlier digits (0x30..0x39) neither carry nor borrow between
+           bytes, so only later bits, which we ignore, can be inexact. */
+        uint64_t stop = ((word + UINT64_C(0x4646464646464646)) |
+                         (word - UINT64_C(0x3030303030303030))) & UINT64_C(0x8080808080808080);
+        if (!stop || (stop & 128)) break;
+        unsigned bits = (unsigned)__builtin_ctzll(stop) - 7; /* 8..56, whole bytes */
+        if (!rt_isspace((unsigned char)ptr[i + bits / 8])) break;
+
+        /* Zero-pad on the left and join pairs of decimal digits, then
+           pairs of groups. Each result fits its lane: 99, 9999, 99999999. */
+        uint64_t x = (word & UINT64_C(0x0f0f0f0f0f0f0f0f)) << (64 - bits);
+        x = (x * 10 + (x >> 8)) & UINT64_C(0x00ff00ff00ff00ff);
+        x = (x * 100 + (x >> 16)) & UINT64_C(0x0000ffff0000ffff);
+        dst[done++] = (uint32_t)(x * 10000 + (x >> 32));
+        i += bits / 8 + 1;
+    }
+    *pos = i;
+    /* Resume at the first unconsumed byte. The ordinary parser handles
+       signs, long tokens, extra whitespace, short tails and diagnostics. */
+    while (done < count && rt_next_ws_int(s, pos, &dst[done], line)) done++;
+    return done;
+}
+#endif
+
 /* Clinger's fast path: a plain decimal [+-]digits[.digits][(e|E)[+-]digits] with at most 19
    significant digits whose value w fits in 53 bits, scaled by 10^e with |e| <= 22. w and 10^|e|
    are exact doubles, so the one multiplication or division rounds the exact value correctly, as
