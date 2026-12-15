@@ -1,0 +1,33 @@
+check(s,lo,hi,early)=
+ rows=s.lines
+ original=s
+ s="rebound"
+ got:[int]=[]
+ for x in rows[lo:hi]:
+  got.push(-1)
+  for c in x:
+   if ord(c)==46:continue
+   if ord(c)==35:break
+   got.push(ord(c))
+  if early:break
+ for y in rows[hi:]:
+  got.push(-2)
+  for c in y:got.push(ord(c))
+ expected:[int]=[]
+ for a in original.lines[lo:hi]:
+  expected.push(-1)
+  for c in a.chars:
+   if c==".":continue
+   if c=="#":break
+   expected.push(ord(c))
+  if early:break
+ for b in original.lines[hi:]:
+  expected.push(-2)
+  for c in b.chars:expected.push(ord(c))
+ if got!=expected:panic("borrowed line")
+for source in ["","\n\n","x","A.\r\n\né雪🚗\0#x\nb\r\r\nlast\r","a"*15+"\nb\n","b"*16+"\r\nz", "c"*32+"\nend"]:
+ for lo in [-99,-1,0,1,2,50]:
+  for hi in [-99,-2,0,1,2,4,5,50]:
+   check(source,lo,hi,true)
+   check(source,lo,hi,false)
+print("ok")

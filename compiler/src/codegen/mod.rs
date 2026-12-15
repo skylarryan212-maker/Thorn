@@ -766,6 +766,8 @@ struct Fx<'f> {
     moving: Option<LocalId>,
     /// Locals kept as narrow tables (see `narrow.rs`).
     narrow: HashSet<LocalId>,
+    rows: narrow::Rows,
+    ordinal_row: Option<(LocalId, String, String, String)>,
     /// Nonescaping, full-width push/pop storage, not an ordinary list.
     stacks: HashSet<LocalId>,
     int_indices: HashSet<LocalId>,
@@ -782,7 +784,7 @@ struct Fx<'f> {
     char_locals: HashSet<LocalId>,
     /// Proven ord-only string loops and their active held byte span.
     ordinals: HashSet<LocalId>,
-    ordinal: Option<(LocalId, String, String)>,
+    ordinal: Option<(LocalId, String, String, Option<String>)>,
     /// ASCII-only version of a string scan: binder, indexed pattern, current byte.
     ascii_cmp: Option<(LocalId, LocalId, String)>,
     /// `xs.sort{key}[:k]` with a literal k: the arguments of that `sort` call, and k. The sort
@@ -1980,6 +1982,16 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 .map(|(&l, _)| l)
                 .collect(),
             moving: None,
+            rows: if self.hosted
+                && !self.c_library
+                && !self.has_no_alloc
+                && self.breakpoint.is_none()
+            {
+                narrow::row_tables(f, &private.narrow, &self.t)
+            } else {
+                narrow::Rows::default()
+            },
+            ordinal_row: None,
             narrow: private.narrow,
             stacks: private.stacks,
             int_indices: int_index::locals(f, &self.t),
@@ -2041,6 +2053,11 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                     format!("Hp_{}", self.key(*ty))
                 } else if fx.stacks.contains(&i) {
                     "RtIntStack".to_string()
+                } else if fx.rows.widths.contains_key(&i) {
+                    if self.lazy_done.insert("rt_row_table".into()) {
+                        self.bodies += include_str!("row_table.c");
+                    }
+                    "RtRows".to_string()
                 } else if fx.narrow.contains(&i) {
                     "RtNarrow".to_string()
                 } else {
@@ -2260,7 +2277,12 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 continue;
             }
             if fx.narrow.contains(&l) {
-                fx.line(&format!("rt_narrow_free(&{});", local_name(fx.f, l)));
+                let field = if fx.rows.widths.contains_key(&l) {
+                    ".cells"
+                } else {
+                    ""
+                };
+                fx.line(&format!("rt_narrow_free(&{}{field});", local_name(fx.f, l)));
                 continue;
             }
             fx.line(&format!(
@@ -2574,6 +2596,7 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             }
         }
         let mut first = 1;
+        let mut cursor = None;
         for index in p.loops {
             self.stmts(fx, &ss[first..index]);
             first = index + 1;
@@ -2598,19 +2621,50 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             let h = hi.as_deref().map(|x| self.expr(fx, x).c);
             let pos = fx.tmp_plain("int64_t".into());
             let left = fx.tmp_plain("int64_t".into());
-            let v = fx.lv(*var);
-            fx.line(&format!(
-                "rt_line_window({src}, {}, {}, {}, {}, &{pos}, &{left});",
+            let bounds = format!(
+                "{src}, {}, {}, {}, {}, &{pos}, &{left}",
                 l.is_some(),
                 l.as_deref().unwrap_or("0"),
                 h.is_some(),
                 h.as_deref().unwrap_or("0")
-            ));
-            fx.line(&format!(
-                "for (; {left} > 0 && rt_line_into({src}, &{pos}, &{v}); --{left}) {{"
-            ));
-            fx.indent += 1;
+            );
+            if self.hosted
+                && !self.c_library
+                && !self.has_no_alloc
+                && self.breakpoint.is_none()
+                && line_window::ordinal_row(fx.f, &ss[index], &fx.ordinals)
+            {
+                if self.lazy_done.insert("rt_ordinal_lines".into()) {
+                    self.bodies += include_str!("ordinal_lines.c");
+                }
+                let hint = cursor.get_or_insert_with(|| fx.tmp_plain("RtLineHint".into()));
+                let start = fx.tmp_plain("int64_t".into());
+                let end = fx.tmp_plain("int64_t".into());
+                fx.line(&format!("rt_ordinal_window({bounds}, &{hint});"));
+                fx.line(&format!(
+                    "for (; {left} > 0 && {pos} < str_bytes({src}); --{left}) {{"
+                ));
+                fx.indent += 1;
+                fx.line(&format!("{start} = {pos};"));
+                fx.line(&format!("{end} = rt_ordinal_span({src}, {start}, &{pos});"));
+                fx.ordinal_row = Some((*var, src.clone(), start, end));
+            } else {
+                let v = fx.lv(*var);
+                fx.line(&format!("rt_line_window({bounds});"));
+                fx.line(&format!(
+                    "for (; {left} > 0 && rt_line_into({src}, &{pos}, &{v}); --{left}) {{"
+                ));
+                fx.indent += 1;
+            }
             self.loop_body(fx, body);
+            if fx.ordinal_row.take().is_some() {
+                // A break, an early EOF or an empty slice cannot certify the
+                // next byte. Only re-use a completely consumed window.
+                let hint = cursor.as_ref().unwrap();
+                fx.line(&format!(
+                    "if ({left}) {hint}.row = -1; else {hint}.byte = {pos};"
+                ));
+            }
             self.pop_frame(fx);
         }
         self.stmts(fx, &ss[first..p.count]);
@@ -3399,6 +3453,10 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             if !fx.narrow.contains(&l) {
                 return false;
             }
+            if let Some(width) = fx.rows.widths.get(&l) {
+                fx.line(&format!("rt_rows_init(&{}, {width});", fx.lv(l)));
+                return true;
+            }
             if let TExprKind::List(items) = &value.kind {
                 debug_assert_eq!(items.len(), 1);
                 let c = self.expr(fx, &items[0]).c;
@@ -3425,14 +3483,24 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         let Some(l) = self.narrow_place(fx, place) else {
             return false;
         };
-        let TPlaceKind::Index(_, idx) = &place.kind else {
+        let TPlaceKind::Index(base, idx) = &place.kind else {
+            unreachable!()
+        };
+        let TPlaceKind::Local(id) = base.kind else {
             unreachable!()
         };
         let v = self.expr(fx, value);
         let v = self.stable(fx, v, value.ty);
         let i = self.expr(fx, idx);
         let line = self.line(idx.span);
-        fx.line(&format!("rt_narrow_set(&{l}, {}, {}, {line});", i.c, v.c));
+        if let Some(w) = fx.rows.widths.get(&id) {
+            fx.line(&format!(
+                "rt_rows_set(&{l}, {}, {}, {line}, {w});",
+                i.c, v.c
+            ));
+        } else {
+            fx.line(&format!("rt_narrow_set(&{l}, {}, {}, {line});", i.c, v.c));
+        }
         true
     }
 
@@ -3865,7 +3933,12 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         if let TPlaceKind::Local(l) = place.kind {
             if fx.narrow.contains(&l) {
                 let count = narrow::zero_block(value).expect("proven fixed zero block");
-                fx.line(&format!("rt_narrow_extend_zero(&{}, {count});", fx.lv(l)));
+                let add = if fx.rows.widths.contains_key(&l) {
+                    "rt_rows_append"
+                } else {
+                    "rt_narrow_extend_zero"
+                };
+                fx.line(&format!("{add}(&{}, {count});", fx.lv(l)));
                 return;
             }
         }
@@ -4925,21 +4998,37 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                 self.loop_body(fx, body);
             }
             TFor::Str { var, s } => {
-                let src = self.owned_tmp(fx, s);
+                let borrowed = fx
+                    .ordinal_row
+                    .as_ref()
+                    .filter(|(row, ..)| matches!(s.kind,TExprKind::Local(l) if l==*row))
+                    .cloned();
+                let (src, start, stop) = if let Some((_, src, start, end)) = borrowed {
+                    debug_assert!(fx.ordinals.contains(var));
+                    (src, start, Some(end))
+                } else {
+                    (self.owned_tmp(fx, s), "0".to_string(), None)
+                };
                 let (i, w) = (
                     fx.tmp_plain("int64_t".into()),
                     fx.tmp_plain("int64_t".into()),
                 );
                 if fx.ordinals.contains(var) {
                     let ptr = fx.tmp_plain("const char *".into());
-                    fx.line(&format!("/* direct ordinal loop */ for ({i} = 0; {i} < str_bytes({src}); {i} += {w}) {{"));
+                    let ascii = stop.as_ref().map(|_| format!("{src}->ascii == 1"));
+                    let limit = stop.clone().unwrap_or_else(|| format!("str_bytes({src})"));
+                    let bytes = stop.unwrap_or_else(|| format!("{src}->len"));
+                    fx.line(&format!("/* direct ordinal loop */ for ({i} = {start}; {i} < {limit}; {i} += {w}) {{"));
                     fx.indent += 1;
                     fx.line(&format!("{ptr} = {src}->data + {i};"));
+                    let prefix = ascii
+                        .as_ref()
+                        .map_or(String::new(), |a| format!("{a} ? 1 : "));
                     fx.line(&format!(
-                        "{w} = utf8_bounded_width((unsigned char)*{ptr}, {src}->len - {i});"
+                        "{w} = {prefix}utf8_bounded_width((unsigned char)*{ptr}, {bytes} - {i});"
                     ));
                     debug_assert!(fx.ordinal.is_none());
-                    fx.ordinal = Some((*var, ptr, w));
+                    fx.ordinal = Some((*var, ptr, w, ascii));
                     self.loop_body(fx, body);
                     fx.ordinal = None;
                     return;
@@ -5667,11 +5756,24 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                     unreachable!()
                 };
                 let i = self.expr(fx, idx);
-                Val::b(format!(
-                    "rt_narrow_get(&{}, {}, {line})",
-                    local_name(fx.f, l),
-                    i.c
-                ))
+                if let Some(&w) = fx.rows.widths.get(&l) {
+                    let hint = fx
+                        .rows
+                        .hint(idx, w)
+                        .map(|r| fx.lv(r))
+                        .unwrap_or_else(|| "-1".into());
+                    Val::b(format!(
+                        "rt_rows_get(&{}, {}, {line}, {w}, {hint})",
+                        fx.lv(l),
+                        i.c
+                    ))
+                } else {
+                    Val::b(format!(
+                        "rt_narrow_get(&{}, {}, {line})",
+                        local_name(fx.f, l),
+                        i.c
+                    ))
+                }
             }
             TExprKind::Index(base, idx) => {
                 if let TExprKind::Local(id) = base.kind {
@@ -7639,9 +7741,12 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                 }
             }
         }
-        if let (B::Ord, [arg], Some((id, ptr, w))) = (b, args, &fx.ordinal) {
+        if let (B::Ord, [arg], Some((id, ptr, w, ascii))) = (b, args, &fx.ordinal) {
             if matches!(arg.kind,TExprKind::Local(l) if l==*id) {
-                let call = format!("rt_ord_point({ptr}, {w}, {line})");
+                let mut call = format!("rt_ord_point({ptr}, {w}, {line})");
+                if let Some(a) = ascii {
+                    call = format!("({a} ? (unsigned char)*{ptr} : {call})");
+                }
                 return self.call_result(fx, ty, call);
             }
         }

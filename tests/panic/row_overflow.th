@@ -1,0 +1,5 @@
+# panic: integer overflow in *
+a=[0]*19
+a+=[0]*19
+r=9223372036854775807
+print(a[r*19+1])
