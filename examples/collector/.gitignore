@@ -1,0 +1,6 @@
+/target/
+/thorn.lock
+*.db
+*.db-journal
+*.db-shm
+*.db-wal

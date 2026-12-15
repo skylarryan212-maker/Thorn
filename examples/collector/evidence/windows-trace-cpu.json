@@ -1,0 +1,259 @@
+{
+  "blocks": [
+    {
+      "block": 0,
+      "measurements": [
+        {
+          "cpu_ms": 93.75,
+          "mode": "trace",
+          "stdout_bytes": 2833765,
+          "wall_ms": 120.8243,
+          "working_set_bytes": 6545408
+        },
+        {
+          "cpu_ms": 31.25,
+          "mode": "quiet",
+          "stdout_bytes": 99,
+          "wall_ms": 44.7554,
+          "working_set_bytes": 6541312
+        }
+      ],
+      "pre_pair_busy_pct": [
+        26.683
+      ]
+    },
+    {
+      "block": 1,
+      "measurements": [
+        {
+          "cpu_ms": 46.875,
+          "mode": "quiet",
+          "stdout_bytes": 100,
+          "wall_ms": 45.2313,
+          "working_set_bytes": 6545408
+        },
+        {
+          "cpu_ms": 93.75,
+          "mode": "trace",
+          "stdout_bytes": 2837366,
+          "wall_ms": 110.7346,
+          "working_set_bytes": 6545408
+        }
+      ],
+      "pre_pair_busy_pct": [
+        30.843
+      ]
+    },
+    {
+      "block": 2,
+      "measurements": [
+        {
+          "cpu_ms": 93.75,
+          "mode": "trace",
+          "stdout_bytes": 2834497,
+          "wall_ms": 110.0235,
+          "working_set_bytes": 6643712
+        },
+        {
+          "cpu_ms": 46.875,
+          "mode": "quiet",
+          "stdout_bytes": 100,
+          "wall_ms": 44.6008,
+          "working_set_bytes": 6549504
+        }
+      ],
+      "pre_pair_busy_pct": [
+        23.919
+      ]
+    },
+    {
+      "block": 3,
+      "measurements": [
+        {
+          "cpu_ms": 15.625,
+          "mode": "quiet",
+          "stdout_bytes": 100,
+          "wall_ms": 45.7494,
+          "working_set_bytes": 6541312
+        },
+        {
+          "cpu_ms": 93.75,
+          "mode": "trace",
+          "stdout_bytes": 2835087,
+          "wall_ms": 112.1575,
+          "working_set_bytes": 6549504
+        }
+      ],
+      "pre_pair_busy_pct": [
+        18.684
+      ]
+    },
+    {
+      "block": 4,
+      "measurements": [
+        {
+          "cpu_ms": 93.75,
+          "mode": "trace",
+          "stdout_bytes": 2833297,
+          "wall_ms": 112.0455,
+          "working_set_bytes": 6545408
+        },
+        {
+          "cpu_ms": 46.875,
+          "mode": "quiet",
+          "stdout_bytes": 100,
+          "wall_ms": 44.3573,
+          "working_set_bytes": 6545408
+        }
+      ],
+      "pre_pair_busy_pct": [
+        22.899
+      ]
+    },
+    {
+      "block": 5,
+      "measurements": [
+        {
+          "cpu_ms": 31.25,
+          "mode": "quiet",
+          "stdout_bytes": 100,
+          "wall_ms": 45.0821,
+          "working_set_bytes": 6549504
+        },
+        {
+          "cpu_ms": 93.75,
+          "mode": "trace",
+          "stdout_bytes": 2835000,
+          "wall_ms": 113.0948,
+          "working_set_bytes": 6639616
+        }
+      ],
+      "pre_pair_busy_pct": [
+        36.48
+      ]
+    },
+    {
+      "block": 6,
+      "measurements": [
+        {
+          "cpu_ms": 109.375,
+          "mode": "trace",
+          "stdout_bytes": 2839593,
+          "wall_ms": 110.3184,
+          "working_set_bytes": 6541312
+        },
+        {
+          "cpu_ms": 31.25,
+          "mode": "quiet",
+          "stdout_bytes": 99,
+          "wall_ms": 264.2155,
+          "working_set_bytes": 6545408
+        }
+      ],
+      "pre_pair_busy_pct": [
+        22.517
+      ]
+    },
+    {
+      "block": 7,
+      "measurements": [
+        {
+          "cpu_ms": 31.25,
+          "mode": "quiet",
+          "stdout_bytes": 100,
+          "wall_ms": 45.8345,
+          "working_set_bytes": 6557696
+        },
+        {
+          "cpu_ms": 109.375,
+          "mode": "trace",
+          "stdout_bytes": 2837198,
+          "wall_ms": 117.2902,
+          "working_set_bytes": 6639616
+        }
+      ],
+      "pre_pair_busy_pct": [
+        23.963
+      ]
+    },
+    {
+      "block": 8,
+      "measurements": [
+        {
+          "cpu_ms": 93.75,
+          "mode": "trace",
+          "stdout_bytes": 2836047,
+          "wall_ms": 109.9763,
+          "working_set_bytes": 6541312
+        },
+        {
+          "cpu_ms": 31.25,
+          "mode": "quiet",
+          "stdout_bytes": 100,
+          "wall_ms": 46.0816,
+          "working_set_bytes": 6545408
+        }
+      ],
+      "pre_pair_busy_pct": [
+        31.828
+      ]
+    },
+    {
+      "block": 9,
+      "measurements": [
+        {
+          "cpu_ms": 31.25,
+          "mode": "quiet",
+          "stdout_bytes": 99,
+          "wall_ms": 46.3492,
+          "working_set_bytes": 6549504
+        },
+        {
+          "cpu_ms": 109.375,
+          "mode": "trace",
+          "stdout_bytes": 2838263,
+          "wall_ms": 110.9746,
+          "working_set_bytes": 6549504
+        }
+      ],
+      "pre_pair_busy_pct": [
+        26.144
+      ]
+    }
+  ],
+  "cpus": 32,
+  "host": "Windows 11 AMD64",
+  "live_deadline": {
+    "ledger": {
+      "batch": "live",
+      "found": false,
+      "kind": "status",
+      "samples": 0,
+      "total_ms": 0
+    },
+    "notes": "Windows clock is coarse; observed elapsed gate only",
+    "result": {
+      "at_ms": 16,
+      "detail": "",
+      "durability": "none",
+      "kind": "result",
+      "staged": 39240,
+      "status": "deadline"
+    }
+  },
+  "pairs": 10,
+  "rows": 32768,
+  "stats": {
+    "quiet": {
+      "median_cpu_ms": 31.25,
+      "median_ws_bytes": 6545408.0
+    },
+    "trace": {
+      "median_cpu_ms": 93.75,
+      "median_ws_bytes": 6547456.0
+    }
+  },
+  "storage_bytes": 262144,
+  "trace_over_quiet_cpu_paired_median": 3.0,
+  "wall_qualified": false
+}

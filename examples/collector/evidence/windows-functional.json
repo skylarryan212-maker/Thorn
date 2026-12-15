@@ -1,0 +1,25 @@
+{
+  "decisions": {
+    "cancelled": 8,
+    "clock_error": 4,
+    "committed": 11,
+    "corrupt": 6,
+    "count_mismatch": 6,
+    "deadline": 25,
+    "exhausted": 21,
+    "incomplete": 1,
+    "read_error": 8,
+    "trailing": 1
+  },
+  "events": 353,
+  "failure_replays": 7,
+  "fixed": 17,
+  "invalid_policies": 4,
+  "ledger_rows": 62,
+  "live_replay": true,
+  "other_boundary_cases": 2,
+  "repeat_id_unchanged": true,
+  "restart_after_partial_write": true,
+  "seed": 23,
+  "seeded": 72
+}

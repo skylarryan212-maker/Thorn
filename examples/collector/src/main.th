@@ -1,0 +1,54 @@
+use std.json
+use native
+use policy
+use ledger
+
+_name(label:str):bool=
+ if !label||label.len>32:return false
+ for c in label:
+  if c !in "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_":return false
+ true
+
+_result(code:str,disposition:str,n:int,at:int,detail:str):int=
+ print("{\"kind\":\"result\",\"status\":"+json.quote(code)+",\"durability\":"+json.quote(disposition)+",\"staged\":"+str(n)+",\"at_ms\":"+str(at)+",\"detail\":"+json.quote(detail)+"}")
+ code=="committed"?0:1
+
+_read(path:str,p:policy.Policy,&values:[int]):policy.Pass!str=
+ if !native.open_input(path):return Err("expected a readable regular input file")
+ result=policy.collect(p,&values)
+ if !native.close_input():return Err("could not close collector input")
+ result?
+
+run(db:str,id:str,path:str,p:policy.Policy):int=
+ if p.trace:print("{\"kind\":\"policy\",\"version\":1,\"owned_bytes\":"+str(p.bytes)+",\"deadline_ms\":"+str(p.deadline)+"}")
+ values:[int]=[0]*(p.bytes//8)
+ match _read(path,p,&values):
+  Err(reason):return _result("input_error","none",0,0,reason)
+  Ok(r):
+   if r.code!="publish":return _result(r.code,"none",r.staged,r.at,"")
+   match ledger.save(db,id,values,r.staged):
+    Err(reason):return _result("store_error","inspect",r.staged,r.at,reason)
+    Ok(result):
+     code=result[0]
+     durability=code=="committed"||code=="committed_close_error"?"written":"unchanged"
+     return _result(code,durability,r.staged,r.at,result[1])
+ _result("input_error","none",0,0,"no input result")
+
+if !native.arguments_supported():
+ print("collector on Windows requires ASCII command-line arguments and executable path")
+ exit(2)
+if args.len==2&&args[0]=="init"&&args[1]!=":memory:":
+ print("schema",ledger.init(args[1])?)
+ exit(0)
+if args.len==3&&args[0]=="status"&&args[1]!=":memory:"&&_name(args[2]):
+ s=ledger.status(args[1],args[2])?
+ print("{\"kind\":\"status\",\"batch\":"+json.quote(args[2])+",\"found\":"+str(s.found)+",\"samples\":"+str(s.samples)+",\"total_ms\":"+str(s.total_ms)+"}")
+ exit(0)
+if args.len!=8||args[0]!="ingest"||args[1]==":memory:"||!_name(args[2])||args[3]=="-":
+ print("usage: collector init DB | status DB BATCH | ingest DB BATCH INPUT BYTES DEADLINE_MS live|logical quiet|trace")
+ exit(2)
+match policy.configure(args[4],args[5],args[6],args[7]):
+ Err(reason):
+  print(reason)
+  exit(2)
+ Ok(p):exit(run(args[1],args[2],args[3],p))
