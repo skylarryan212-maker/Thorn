@@ -1,0 +1,9 @@
+# panic: integer overflow in +
+add(d,x)=
+ if d==0:return x
+ s=x
+ while d:
+  s+=add(0,x)
+  d-=1
+ s
+print(add(1,9223372036854775807))
