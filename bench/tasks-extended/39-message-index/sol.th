@@ -1,0 +1,25 @@
+lines=stdin.lines
+dn,qn=lines[0].split
+n=int(dn);q=int(qn)
+index={};good=0;words=0;postings=0
+for id in range(1,n+1):
+ fields=lines[id].split("|")
+ if fields.len!=2||fields[0] !in ["I","W","E"]:continue
+ good+=1
+ for word in fields[1].replace("　"," ").split:
+  words+=1
+  if word !in index||index[word][-1]!=id:
+   index[word].push(id)
+   postings+=1
+print(good,n-good,words,index.len,postings)
+for k in range(q):
+ a,b=lines[n+k+1].split
+ left=index.get(a,[]);right=index.get(b,[])
+ i=0;j=0;count=0;total=0
+ while i<left.len&&j<right.len:
+  if left[i]<right[j]:i+=1
+  elif left[i]>right[j]:j+=1
+  else:
+   total+=left[i]
+   count+=1;i+=1;j+=1
+ print(count,total)

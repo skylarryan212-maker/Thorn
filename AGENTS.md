@@ -161,6 +161,7 @@ examples/              small example programs
 bench/                 benchmark corpus and tools
   tasks/NN-name/       task.md, tests/*.in and *.out, sol.{py,js,rs,cpp,jelly,th}
   tasks-phase4/NN-name/ sixteen larger Phase 4 tasks (23-38): sol.{py,rs,cpp,th}; tests/3.in is generated
+  tasks-extended/      opt-in scorecard expansion (39-41); separate from the original 38
   features/            pairs of programs doing the same work the v0 way and the v1 way
   compare.py           times another compiler against this one, v0 against v1, and reference-count variants
   run.py               build, check and time solutions; derive outputs by consensus
@@ -342,6 +343,8 @@ Open questions, as the phase began (answered or deferred in the records):
 Hold the **review checkpoint** before spec v1 is merged.
 
 ### Phase 4: Compiler v1, speed
+
+[Three additional workloads and reproduction steps](docs/research/phase-4-expansion.md) are available via `scorecard --suite expansion`. The default 38 are unchanged. All three new programs took longer than Rust and C++ in the first run.
 
 **Status:** ongoing, no longer the priority. Since 2026-12-11 Phase 5 comes first, and this phase continues as improvements listed in [#38](https://github.com/skylarryan212-maker/Thorn/issues/38), each measured against main as below.
 

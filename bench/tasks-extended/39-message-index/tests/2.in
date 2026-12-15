@@ -1,0 +1,101 @@
+84 16
+no-header
+X|ignored
+I|too|many
+W|
+|bad
+
+E|β2  温度4	région3  café3	β1	🚗1　🚗0　ضغط2 	café0
+E|🚗1 	café4	région3  🚗0 	🚗1 	β2　温度3 	café3　pack3	温度1  温度1	温度1
+I|温度3	🚗3 温度0  温度3 région2	café0
+E|région0  🚗1 pack3	🚗0 	温度2　région0 café0	β4  ضغط1　café0　🚗3
+I|🚗2 	région1 	β0 	温度4
+W|café2  ضغط3 ضغط1  温度0 	région1  温度0 	café3 	ضغط1  温度1　café1 	région0	ضغط1
+E|région1 	café4  🚗4　région1 	温度1　café2 	🚗0	région0　pack0
+I|🚗0 温度0 	café0  ضغط1 🚗4 	café1	café1 	ضغط0 	β1  pack1
+W|pack3  pack1 	café3  温度3  région3	温度1 région1
+E|🚗1 温度2	café2	β1　région3  β3　pack4	🚗4	café1 région0	région3 	β2
+E|ضغط1 	région2	café3　ضغط1　pack4 ضغط4　温度0	région4　β4　pack1
+E|🚗4　ضغط3 	β3 温度3 	café1　🚗0 🚗0  café2	温度3
+I|région3 pack1	région0 ضغط0 	ضغط2  🚗0  région1 café1
+W|🚗2　café1  🚗3 	région4　🚗0 β1
+I|pack0 café1	café1	pack0 温度1
+W|pack1  café2	🚗3 温度1	café4 	🚗1
+I|温度3  ضغط2  🚗1	café1  café4
+I|pack0 	温度1　région2 	β4　ضغط0
+I|温度1 café1  ضغط3  温度1
+E|温度0	β4	温度0 β0 	β2 	ضغط4
+I|温度1	β3 	🚗2 	pack0  🚗1
+I|ضغط0　ضغط0 	café3 	région3　温度0 温度1 	温度1  café1	pack4 	ضغط2  région2　β2
+I|🚗2　ضغط0 pack2 	🚗2  ضغط4 	温度4 	café1　β1 	温度4
+E|café0　温度4 café2 温度4 β1　café2 	région0	ضغط1 	région0 	région3
+I|🚗1 	café3 	🚗0　café1  café2	温度2 région1  🚗1 café2　🚗0
+I|温度2	café2 	café4	pack1
+W|ضغط4  🚗3 🚗0  ضغط4  café3　pack4  温度0 	🚗3 温度4 β4　pack1 café4
+W|région0 café1  café0　pack1  ضغط1 	café4 	ضغط0　pack4
+W|温度4  β2　région3	région1 β0 β3  ضغط1　pack2	ضغط2
+I|café1 café0　🚗0  温度0 	pack1  pack1 	ضغط0  région1	🚗1　温度1 β4
+I|café3　pack2  ضغط3 	café3　région0  café2	café0	pack0 	région2 	région0	région0
+X|ignored
+W|café2 pack3 温度1 pack3　温度0
+E|ضغط1　🚗3 温度1 	pack0　région3	ضغط0 	温度3	温度3　café0　café1
+I|région2  pack4　🚗1 	région2  温度0	pack1	ضغط0 	ضغط4	β4	café1
+E|café1	β0  pack4 	ضغط1	ضغط1 pack3　café4 	ضغط0　🚗0	β3
+E|🚗3 β3  café0　café0
+W|温度3 	café1 🚗0  温度4  🚗1 	région0　温度3
+W|🚗4	温度1  🚗1	🚗4 café2 	café0
+E|café4 	ضغط3 	café1 	café1 ضغط0  région0  温度1	ضغط0 	café1 β4  pack3　ضغط4
+I|🚗0  café3 café1 	région2  pack0 	β0　ضغط3
+E|région2  ضغط1 café1 	温度4	région4 β3 	café0
+W|café0	β0　café0 café0	ضغط4	β1	🚗0 🚗1
+E|ضغط0  café0	pack0  🚗1  café4  pack0
+W|ضغط0 🚗0 	café1 café0  ضغط2
+I|ضغط0	pack3　pack4  pack1	ضغط2　🚗0 café3	café0
+W|ضغط2	🚗4 🚗3　ضغط2　café0  β1　région1
+I|café1 	ضغط2 温度2　温度0 	🚗1 	🚗1	🚗3
+W|温度2 	β1 ضغط1  pack1 ضغط1
+W|温度1 	温度1  温度4　β0　β1 région0  ضغط0  温度4
+E|温度2 région2　pack1　温度2　ضغط2  温度4
+E|pack1	pack1	β1 	温度1 	café0　β0 	région0 pack1 β1 café4 	café1
+I|café0	région4 	café0　温度0  温度0　région0　🚗0
+I|région1　pack0  pack0　ضغط0
+I|café1 	温度0 région0 café1　🚗1  ضغط2 	pack1 café1
+I|café1 	pack3　🚗3　région1 région0　pack3	温度1 	温度1	café2 pack3 温度1 	ضغط4
+W|café1 	région0  pack0  café4 	温度2
+W|café2	温度2 	β1　温度1 	ضغط1 café2 	温度0	ضغط3 β1　café1
+E|β4 	🚗3　région1  β4
+I|温度0 	café3 	pack1 温度2　β1
+W|🚗0  β0	café3 	ضغط1 	pack1　café1　🚗0 🚗2  café1	ضغط0
+E|pack4	café1 région0	café4 	pack1　ضغط4 	温度0  ضغط1　ضغط1	🚗4 	pack3  ضغط0
+E|🚗0	🚗0 pack1 	🚗0	🚗0 pack4 	région2	ضغط1 	pack4 café1	pack1
+I|café3　温度3 	région3	café1 	温度1
+W|温度0 ضغط2 	café0	β2 	région4  ضغط0 	温度1  pack1　région3 	β1 	温度3
+E|温度1	café1　café1	café3  pack3 café0　café4	ضغط1  β1	café0 pack3 🚗1
+I|région3	β4 	café4  région3 région3 	温度4
+I|café0	ضغط4 	🚗1　温度2　β4　région0　région1 	温度1
+I|too|many
+I|温度3 	café1  pack4 	温度0  région2	pack1　🚗1 β0
+W|café2　🚗4 pack1 	café2	🚗1 	β1 	温度1 	pack0　温度1 	β0
+E|🚗0 	β1  café2	café1 région0	région1  pack4  café1
+E|🚗0　café1  café3  région0 	café4 ضغط2	pack1 	café3	🚗4
+I|温度1 	🚗1　ضغط0 	温度0  café1  pack1  café1  café0　région1
+E|β1 ضغط0 café0　β1	pack3	café4  ضغط1
+E|pack2　温度4 	café1 	région1　β1　ضغط3　café1  ضغط0 ضغط4　café1　温度0	🚗1
+W|温度1  pack4　温度2  🚗2	région1　ضغط4
+I|région3	café2 温度1  ضغط2 β1 	café1 	ضغط2 🚗0　ضغط0 🚗3
+région1 missing
+β0 温度3
+pack4 pack3
+pack0 pack2
+β4 β3
+café0 pack2
+café1 café3
+ضغط0 ضغط2
+pack0 café1
+温度1 ضغط0
+café1 ضغط1
+温度1 ضغط3
+温度3 région0
+ضغط1 ضغط1
+🚗1 café0
+🚗0 café0

@@ -1,0 +1,63 @@
+lines=stdin.lines
+nv,ne=lines[0].split
+n=int(nv);m=int(ne)
+graph=[[]]*n;transpose=[[]]*n
+for i in range(1,m+1):
+ a,b=lines[i].split
+ u=int(a);v=int(b)
+ graph[u].push(v)
+ transpose[v].push(u)
+
+seen=[false]*n;next=[0]*n
+stack=[];order=[]
+for start in range(n):
+ if seen[start]:continue
+ seen[start]=true
+ stack.push(start)
+ while stack:
+  u=stack[-1]
+  if next[u]<graph[u].len:
+   v=graph[u][next[u]]
+   next[u]+=1
+   if !seen[v]:
+    seen[v]=true
+    stack.push(v)
+  else:order.push(stack.pop)
+
+group=[-1]*n;labels=[];cyclic=[]
+largest=0
+while order:
+ start=order.pop
+ if group[start]!=-1:continue
+ c=labels.len;first=start;size=0
+ stack.push(start)
+ group[start]=c
+ while stack:
+  u=stack.pop
+  first=min(first,u)
+  size+=1
+  for v in transpose[u]:
+   if group[v]==-1:
+    group[v]=c
+    stack.push(v)
+ largest=max(largest,size)
+ labels.push(first+1)
+ cyclic.push(size>1)
+
+sources=[true]*labels.len;sinks=[true]*labels.len
+crossing=0
+for u in range(n):
+ for v in graph[u]:
+  if group[u]!=group[v]:
+   sinks[group[u]]=false
+   sources[group[v]]=false
+   crossing+=1
+  elif u==v:cyclic[group[u]]=true
+print(labels.len,largest,cyclic.count(true),sources.count(true),sinks.count(true),crossing)
+for start in range(0,n,512):
+ total=0;weighted=0
+ for i in range(start,min(n,start+512)):
+  label=labels[group[i]]
+  total+=label
+  weighted+=(i+1)*label
+ print(total,weighted)
