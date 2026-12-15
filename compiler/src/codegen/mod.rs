@@ -24,6 +24,7 @@ mod narrow;
 mod numeric_columns;
 mod packed_heap;
 mod pairwise;
+mod scatter;
 mod score_fold;
 mod split_prefix;
 mod stencil;
@@ -4957,11 +4958,24 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                     let v = self.expr(fx, e);
                     fx.line(&format!("{arr}[{k}] = {};", v.c));
                 }
+                let v = lname(fx, *var);
+                let batch = if self.private_strings && self.t.shallow(elem) == Ty::INT {
+                    scatter::prove(&self.t, fx, *var, n, body)
+                } else {
+                    None
+                };
+                if let Some(batch) = &batch {
+                    batch.emit(fx, &v, &arr, n);
+                    fx.indent += 1;
+                }
                 fx.line(&format!("for ({i} = 0; {i} < {n}; {i}++) {{"));
                 fx.indent += 1;
-                let v = lname(fx, *var);
                 fx.line(&format!("{v} = {arr}[{i}];"));
                 self.loop_body(fx, body);
+                if batch.is_some() {
+                    fx.indent -= 1;
+                    fx.line("}");
+                }
                 fx.line("}");
             }
             TFor::List { vars, list } if self.list_parts(list).is_some() => {
