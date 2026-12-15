@@ -22,6 +22,7 @@ mod line_window;
 mod narrow;
 mod numeric_columns;
 mod packed_heap;
+mod pairwise;
 mod score_fold;
 mod split_prefix;
 mod stencil;
@@ -4668,6 +4669,7 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                     fx.indent += 1;
                     fx.versioned = true;
                     fx.guarded = p.targets.iter().map(|t| t.local).collect();
+                    self.pairwise(fx, &p, header, body, &hi);
                     for c in &p.carried {
                         let ety = match self.kind(fx.f.locals[c.local as usize].1) {
                             TyKind::List(e) => e,
