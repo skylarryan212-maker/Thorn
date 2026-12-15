@@ -1,0 +1,42 @@
+# Repeats, a blocked index, the occupied source, a negative sentinel,
+# widening the table or queue, and a character filter on Unicode.
+batch(tags,start,initial,count)=
+ size=10
+ d=[-1]*size
+ d[0]=start
+ q=[initial]
+ for j in range(count):q.push(j)
+ p=0
+ i=99
+ for i in [1,1,2,3,0,4,-8]:
+  if i>=0&&d[i]<0&&tags[i]!="X":
+   d[i]=d[p]+3
+   q.push(i)
+ q.push(77)
+ print(i,d[0],d[1],d[2],d[3],d[4],q.len,q[0],q[-4],q[-3],q[-2],q[-1])
+batch("abXde.....",5,7,19)
+batch("abXde.....",5,7,0)
+batch("a🚗Xde.....",5,7,19)
+batch("abXde.....",2147483644,7,19)
+batch("abXde.....",2147483645,7,19)
+batch("abXde.....",5,4294967296,19)
+batch("abXde.....",-1,7,19)
+# No byte filter, and an all-hit batch using all remaining capacity.
+n=9
+marks=[-1]*n
+src=0
+marks[src]=40
+ids=[0]
+for j in range(19):ids.push(j)
+for k in [4,1,7,8,6,3,2,5]:
+ if k>=0&&marks[k]<0:
+  marks[k]=marks[src]+2
+  ids.push(k)
+print(ids.len,ids[-8],ids[-1],marks[2],marks[5])
+# An invalid source is not read when no candidate reaches the write.
+src=99
+for k in [0,8]:
+ if k>=0&&marks[k]<0:
+  marks[k]=marks[src]+2
+  ids.push(k)
+print(ids.len)
