@@ -1,0 +1,14 @@
+# panic: index 3 out of range (length 2)
+# Guarded reads succeed. The second row must fail at the scalar write.
+samples=[0.0,3.0,1.0,2.0,3.0,4.0,5.0,6.0]
+cs=[0.0,1.0,2.0,3.0,4.0,5.0,6.0,7.0]
+k=cs.len
+sums=[0.0]*2
+cnt=[0]*8
+for i in range(samples.len):
+ x=samples[i]
+ b=0;d=(x-cs[0])*(x-cs[0])
+ for j in range(1,k):
+  q=(x-cs[j])*(x-cs[j])
+  if q<d:b=j;d=q
+ sums[b]+=x;cnt[b]+=1

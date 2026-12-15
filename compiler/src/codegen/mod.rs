@@ -7,6 +7,7 @@
 //! released on every exit path, so no path leaks or double-frees.
 
 mod adjacent_maps;
+mod argmin;
 mod ascii_scan;
 mod bounded;
 mod carry;
@@ -4720,6 +4721,7 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                 }
                 let v = lname(fx, *var);
                 self.carry_prefix(fx, header, body, &i, &hi);
+                self.argmin_prefix(fx, header, body, &i, &hi);
                 let unroll = unroll_count(start, end, step.as_ref(), body);
                 let emit_loop = |this: &mut Self, fx: &mut Fx<'a>| {
                     if let Some(n) = unroll {
