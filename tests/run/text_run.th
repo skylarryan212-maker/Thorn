@@ -1,0 +1,26 @@
+# Count scalars, keep aliases, and observe the last binding, even at EOF.
+scan(text)=
+ c="old";state=1;word="";old="";n=0;num=""
+ for c in text:
+  if state==1:
+   if c=="|":state=0
+   elif c=="!":old=word;word+=c
+   else:word+=c;n+=1
+   continue
+  if num:
+   if c.isdigit:num+=c;continue
+   print(num);num=""
+  if c.isdigit:num=c
+ print([word,old,num,c],n)
+scan("")
+scan("1234567890123456abcé!abc🚌|0123ä45678;90123")
+scan("abc!\0λa李🚌")
+scan("q|12.4567🚌")
+# The retained iteration source must survive changes to its local.
+s="1234567890123456aé;stop";copy=s;active=true
+for ch in s:
+ if active:
+  if ch==";":active=false
+  else:s+=ch
+  continue
+print(copy,s,ch)

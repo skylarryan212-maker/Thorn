@@ -35,6 +35,7 @@ mod stencil;
 mod symbols;
 mod tasks;
 mod templates;
+mod text_run;
 mod unicode_view;
 mod word_lists;
 
@@ -823,6 +824,7 @@ struct Fx<'f> {
     ascii_cmp: Option<(LocalId, LocalId, String)>,
     /// Leading byte of a read-only character binder, valid only within its loop body.
     membership_byte: Option<(LocalId, String)>,
+    text_run: Option<text_run::Active<'f>>,
     /// `xs.sort{key}[:k]` with a literal k: the arguments of that `sort` call, and k. The sort
     /// keeps only its first k elements, found without sorting the rest.
     top_k: Option<(usize, i64)>,
@@ -2042,6 +2044,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             ordinal: None,
             ascii_cmp: None,
             membership_byte: None,
+            text_run: None,
             top_k: None,
             print_join: None,
             finite_map: None,
@@ -3673,6 +3676,9 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         if self.narrow_assign(fx, place, value) || self.concat_in_place(fx, place, value) {
             return;
         }
+        if fx.text_run.is_some() && fx.reset_scan_char(place, value).is_some() {
+            return;
+        }
         // `s=""` on a local string that is appended to keeps the buffer for the appends.
         if let (&TPlaceKind::Local(x), TExprKind::Str(lit)) = (&place.kind, &value.kind) {
             if lit.is_empty() && fx.appended.contains(&x) && !fx.inout.contains(&x) {
@@ -3800,6 +3806,9 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             || reads_roots(value, &[Root::Local(l)])
         {
             return false;
+        }
+        if fx.text_run.is_some() && fx.append_scan_char(place, value).is_some() {
+            return true;
         }
         match &value.kind {
             TExprKind::Binary(BinOp::Mul, t, k)
@@ -5190,6 +5199,19 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                     fx.indent -= 1;
                     fx.line("} else {");
                     fx.indent += 1;
+                }
+                if pair.is_none()
+                    && self.private_strings
+                    && fx.inout.is_empty()
+                    && fx.symbols.is_none()
+                    && fx.score_map.is_none()
+                {
+                    if let Some(run) = text_run::prove(&self.t, body, *var) {
+                        run.start(self, fx, *var, &src, &i, &w);
+                        self.loop_body(fx, body);
+                        fx.text_run = None;
+                        return;
+                    }
                 }
                 fx.line(&format!(
                     "for ({i} = 0; {i} < str_bytes({src}); {i} += {w}) {{"
@@ -6683,6 +6705,11 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         let [arg] = args else {
             return None;
         };
+        if matches!(b, B::IsDigit) {
+            if let Some(byte) = fx.scan_byte(arg) {
+                return Some(Val::b(format!("rt_is_digit({byte})")));
+            }
+        }
         let c = self.ch_at(fx, arg)?;
         let t = fx.tmp_plain(ty.into());
         if matches!(b, B::Ord) {
@@ -6780,6 +6807,10 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                 _ => None,
             };
             if let Some(c) = byte(b) {
+                if let Some(lead) = fx.scan_byte(a) {
+                    let op = op.symbol();
+                    return Val::b(format!("({lead} {op} {c})"));
+                }
                 let x = self.expr(fx, a).c;
                 let not = if op == Ne { "!" } else { "" };
                 return Val::b(format!("{not}rt_str_is_byte({x}, {c})"));
@@ -6813,8 +6844,10 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         let ak = self.key(a.ty);
         match op {
             In | NotIn => {
-                let byte = fx.membership_byte.as_ref().and_then(|(var, byte)| {
-                    matches!(a.kind, TExprKind::Local(l) if l == *var).then_some(byte)
+                let byte = fx.scan_byte(a).or_else(|| {
+                    fx.membership_byte.as_ref().and_then(|(var, byte)| {
+                        matches!(a.kind, TExprKind::Local(l) if l == *var).then_some(byte.as_str())
+                    })
                 });
                 let test = match (self.kind(b.ty), &b.kind) {
                     (TyKind::Str, TExprKind::Str(lit)) if lit.len() <= 32 => match ascii_masks(lit)

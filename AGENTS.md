@@ -345,6 +345,8 @@ Hold the **review checkpoint** before spec v1 is merged.
 
 **Status:** ongoing, no longer the priority. Since 2026-12-11 Phase 5 comes first, and this phase continues as improvements listed in [#38](https://github.com/skylarryan212-maker/Thorn/issues/38), each measured against main as below.
 
+[Checked delimiter scans](docs/research/phase-4-text-runs.md) cut JSON statistics from 70.899 to 35.412 ms under Linux/GCC, versus 39.105 ms for repository Rust. Peak RSS stayed flat, primed builds cost about 23 ms more, and the other 37 GCC and Clang loaded images were unchanged. Rust borrowing unescaped keys still won.
+
 [Checked text construction and scans](docs/research/phase-4-checked-text.md) cut Expression trees from 8.652 to 6.571 ms on Linux/GCC, versus 7.137 ms for repository Rust. Peak RSS and the other 37 GCC and Clang loaded images were unchanged. Primed GCC builds cost about 20–22 ms more. Hand-tuned Rust still leads.
 
 [Character membership](docs/research/phase-4-character-membership.md) cut Brackets from 6.311 to 4.966 ms on Linux/GCC versus 6.209 ms for repository Rust. Peak RSS stayed flat, primed builds were slightly quicker and the other 37 GCC and Clang loaded images were unchanged. Hand-tuned Rust using a byte table still won.
