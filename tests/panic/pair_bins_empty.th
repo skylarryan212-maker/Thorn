@@ -1,0 +1,5 @@
+# panic: pop from an empty heap
+q=[]
+for i in range(16895):q.heappush((1,i))
+while q:q.heappop
+print(q.heappop)
