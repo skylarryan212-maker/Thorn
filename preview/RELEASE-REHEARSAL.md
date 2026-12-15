@@ -66,7 +66,8 @@ the intended version, target, source commit and archive SHA-256. A hash
 from the same untrusted download cannot authenticate the publisher.
 
 Use the [preview installer instructions](README.md#install-and-run) with a
-new private `THORN_HOME`. Install the baseline, then from each project:
+new private `THORN_HOME`. Here `thornup …` means
+`python -I /path/to/thornup.py …`. Install the baseline, then from each project:
 
 1. Pin the baseline and record `thornup exec version`, `check`, `build`,
    `test` and the project's representative output. Save a consistent copy

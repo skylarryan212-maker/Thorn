@@ -37,10 +37,29 @@ includes proposed boundaries for stable versus experimental APIs,
 deprecation and migration, private reporting, patch ownership and
 the evidence an independent maintainer needs.
 
+## Author verification
+
+- [Windows x64 receipt](../../preview/evidence/phase24-windows.json):
+  native Strategy checked, built, tested and ran with all three installed
+  compilers; both upgrades, the dependency restore and compiler rollback
+  preserved the expected results. The repro build produced the exact
+  same RC2 ZIP twice. The original Phase 13 preview verification also
+  passed, including the debugger and corrupted-installed-binary refusal.
+- [Linux x86-64 partial receipt](../../preview/evidence/phase24-linux-partial.json):
+  GCC and Rust 1.92 built the three archives, repeated RC2 byte-for-byte
+  and reproduced the installed Strategy upgrades and restore. Paddock
+  compiled and initialized its database; the cloud host refused
+  `AF_UNIX` socket creation with `EPERM`. The local service trial did not
+  run. The Linux `Private release rehearsal` CI job must reach and pass
+  Paddock; it does not skip or substitute a network listener.
+- Apple silicon is a separate native CI target for the archive and
+  Strategy checks, not a locally observed result. The reproducibility
+  result is same-host and same-toolchain, not a cross-platform comparison.
+
 ## What is not done
 
-There are no installed external adopters or stable platform promises in
-this receipt. The real two-project/two-candidate upgrade trials and
+No external adopter results or stable platform promises are represented
+here. The real two-project/two-candidate upgrade trials and
 independent release approval remain open. [Preview operator #88][install],
 [service operator #114][deploy], [other GPU family #126][gpu] and
 [physical board #128][board] keep their actual evidence requirements.

@@ -1,0 +1,55 @@
+{
+  "candidates": [
+    {
+      "archive_sha256": "f9f4f348513861a00ef6895f24d3f1793100a0bd9c52cd8097f03814ec450369",
+      "binary_sha256": "c82a9adac59d9a89cdb34e69bac19f5073a275eb210fb91e1878e1e0ec29a867",
+      "compiler_tree": "c94131602fda3fae041cd7bb0fa31e3bd1bd1e3d",
+      "source": "d17fa9cf337f5c0e1158770566e74cb3d0efcda7",
+      "target": "x86_64-pc-windows-msvc",
+      "version": "0.1.0-preview.2400"
+    },
+    {
+      "archive_sha256": "1a43af0a4805bc1a0725141bff1fc2ae4f27f51652e3254f5276079920dc276a",
+      "binary_sha256": "e08e99aa3b4b8582283182d3973d7dd508f989650f87f2e1add7b4b458bb603a",
+      "compiler_tree": "ae57bd88ae773bb5d58fa6b9be249c354a11e5ba",
+      "source": "2c4799b95e61d29c1015cfc75e696c3a6b9f6b16",
+      "target": "x86_64-pc-windows-msvc",
+      "version": "0.1.0-preview.2401"
+    },
+    {
+      "archive_sha256": "034490714c3fbff08b5fec82fdd915441e61ec7df62da3b7df66a10d8993b802",
+      "binary_sha256": "4de20e8d51778e05619687932ffbfb6e05a5da8f148ef6a9702585f883da5a25",
+      "compiler_tree": "0de9122210608d92a443555eeae2c7e8b16ca62f",
+      "source": "683108de5f33979c7d8c3fdccef4e3fb98529e14",
+      "target": "x86_64-pc-windows-msvc",
+      "version": "0.1.0-preview.2402"
+    }
+  ],
+  "cc": "clang version 22.1.8",
+  "host": "Windows-11-10.0.26300-SP0",
+  "kind": "private-automated-rehearsal-not-release",
+  "paddock": {
+    "lane": "not run: Paddock private service is Linux-only"
+  },
+  "python": "3.13.14",
+  "repeated_rc2_archive_bytes_equal": true,
+  "rust": "rustc 1.92.0 (ded5c06cf 2025-12-08)",
+  "strategy": {
+    "compiler_rollback": true,
+    "compiler_upgrades": 2,
+    "dependency": {
+      "old_lock_sha256": "2f29ce51c2509ab989adb7c0ea2c3b8fceb7008e2675c7caef0ce49418c8d1bc",
+      "rejected_before_relock": true,
+      "restored_offline": true,
+      "updated_lock_sha256": "6a4cff5fdadf9c12f47782a5378fdbd0babb0fb488d709031b8c91618e80749e"
+    },
+    "local_edit_unchanged": true,
+    "output": [
+      "Vega: 7300 mL",
+      "Aster: 470 mL",
+      "North: 350 mL"
+    ],
+    "stale_pin_unchanged": true
+  },
+  "target": "x86_64-pc-windows-msvc"
+}
