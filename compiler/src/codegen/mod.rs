@@ -4581,6 +4581,11 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                 fx.indent += 1;
                 fx.line(&format!("int64_t *restrict dst = {dest}->data;"));
                 fx.line(&format!("const int64_t *src = {source}->data;"));
+                fx.line(contraction::ENABLE);
+                fx.line(&format!(
+                    "if ({ready} == 2) rt_contraction_i32(dst, src, {scalar}, {end}); else"
+                ));
+                fx.line("#endif");
                 fx.line(&format!(
                     "for ({j} = 0; {j} < {end}; ++{j}) dst[{j}] += {scalar} * src[{j}];"
                 ));
@@ -4632,8 +4637,15 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         let cols = self.expr(fx, p.cols).c;
         let a = fx.tmp_plain("uint64_t".into());
         let b = fx.tmp_plain("uint64_t".into());
-        let ready = fx.tmp_plain("bool".into());
-        fx.line(&format!("{ready} = false;"));
+        if self.lazy_done.insert("rt_contraction_i32".into()) {
+            self.helpers += &fill(
+                include_str!("contraction.c"),
+                &[("$ENABLE", contraction::ENABLE)],
+            );
+        }
+        // 0 = checked, 1 = bounded i64, 2 = bounded i64 with signed i32 factors.
+        let ready = fx.tmp_plain("int".into());
+        fx.line(&format!("{ready} = 0;"));
         // A is scanned once per grid and reused across columns; B is reused across rows.
         // Small or very thin grids have too little reuse for the scans to be worthwhile.
         fx.line(&format!(
@@ -4646,6 +4658,13 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
             "{ready} = {a} != UINT64_MAX && {b} != UINT64_MAX && \
              ({a} == 0 || {b} == 0 || {a} <= ((uint64_t)INT64_MAX / (uint64_t){terms}) / {b});"
         ));
+        // The exact same maxima also prove each operand fits in its low
+        // signed 32 bits. No second scan or narrower accumulation.
+        fx.line(contraction::ENABLE);
+        fx.line(&format!(
+            "if ({ready} && {a} <= INT32_MAX && {b} <= INT32_MAX && __builtin_cpu_supports(\"avx2\")) {ready} = 2;"
+        ));
+        fx.line("#endif");
         fx.indent -= 1;
         fx.line("}");
         ready
