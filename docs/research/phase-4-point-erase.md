@@ -196,6 +196,22 @@ pinned three-stage bootstrap passed. The stage-2 compiler ran the
 new fixtures and all three LRU inputs in both modes. These are
 Linux results, not Windows or macOS performance measurements.
 
+The initial CI failure was in the **standalone test size**, not a
+mismatched result. Its ordinary corpus compiles at `-O0` with the debug
+allocator and kills each process after five CPU seconds. The standalone
+compiler still uses an ordered map: each deletion updates the surviving
+slot positions. Both pre-change and candidate stage-2 compilers emitted
+identical C for the 40,001-key test. It was killed under that CPU bound
+in both modes; under the same 640 MiB address limit but a longer
+diagnostic-only CPU allowance it passed in 7.13–7.23 CPU seconds,
+peaking at 11,392 KiB. The ordinary fixture now uses 1,537 keys and
+769 deletions, still covering wraparound, post-deletion growth, reset,
+zero, and signed extremes. It passed on both stage-2 compilers in both
+modes below 0.02 CPU seconds on this host. The hosted test separately
+runs the same source with all 40,001 keys in both modes, also under the
+debug allocator. No corpus limits, compiler settings or performance
+workloads were changed.
+
 ## Reproduce
 
 Use the [two-checkout instructions](phase-4-private-stacks.md#reproduce-with-the-repository-scorecard)

@@ -8,12 +8,15 @@ m.pop(0)
 m[21]=91
 m[0]=-4
 print(m.len,m[5],m[21],m[0],16 !in m)
+# Keep the ordinary bootstrap corpus under its five-CPU-second cap.
+# The hosted test also supplies 20000 to exercise the same code at scale.
+n=int(stdin)
 m={}
-for i in range(-20000,20001):m[i]=i
-for i in range(-20000,20001,2):m.pop(i)
-for i in range(-20000,20001,2):m[i]=i+1
+for i in range(-n,n+1):m[i]=i
+for i in range(-n,n+1,2):m.pop(i)
+for i in range(-n,n+1,2):m[i]=i+1
 s=0
-for i in range(-20000,20001):s+=m[i]
+for i in range(-n,n+1):s+=m[i]
 print(s,m.len)
 m[-9223372036854775808]=9223372036854775807
 m[9223372036854775807]=-9223372036854775808
