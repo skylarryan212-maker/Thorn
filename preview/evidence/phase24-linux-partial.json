@@ -1,0 +1,46 @@
+{
+  "candidates": [
+    {
+      "archive_sha256": "30aac5928f156d30f5d4a2d7d4f53e5874e769cecbeb40329bf8aae45e035c4c",
+      "binary_sha256": "977c58ea78e9469e627d14916cbe16d23eaebe2dca125fe7c652c636aae1f62e",
+      "compiler_tree": "c94131602fda3fae041cd7bb0fa31e3bd1bd1e3d",
+      "source": "d17fa9cf337f5c0e1158770566e74cb3d0efcda7",
+      "target": "x86_64-unknown-linux-gnu",
+      "version": "0.1.0-preview.2400"
+    },
+    {
+      "archive_sha256": "29fb7e919c2e161e353e0fe75b393d646eb3d2b45540be7807cbe7ddd84a6e54",
+      "binary_sha256": "5a4cd3062c6055b6e3a55b72655299bab100b6c706d18d94cfc52248810ea43a",
+      "compiler_tree": "ae57bd88ae773bb5d58fa6b9be249c354a11e5ba",
+      "source": "2c4799b95e61d29c1015cfc75e696c3a6b9f6b16",
+      "target": "x86_64-unknown-linux-gnu",
+      "version": "0.1.0-preview.2401"
+    },
+    {
+      "archive_sha256": "13a53e915520df0180f8552de9789cd5b259bd26db7d09bbdb49ce0e1cf79762",
+      "binary_sha256": "6620ab36767cf0b77c523acb6e0dac7726f26326ba4f751b32ba2f06919215a3",
+      "compiler_tree": "0de9122210608d92a443555eeae2c7e8b16ca62f",
+      "source": "683108de5f33979c7d8c3fdccef4e3fb98529e14",
+      "target": "x86_64-unknown-linux-gnu",
+      "version": "0.1.0-preview.2402"
+    }
+  ],
+  "cc": "gcc (Debian 14.2.0-19) 14.2.0",
+  "host": "Debian GNU/Linux 13 x86-64 (cloud executor)",
+  "kind": "partial-author-run-not-release",
+  "paddock": {
+    "built_and_initialized_schema": 1,
+    "service_test_passed": false,
+    "status": "blocked: runtime cannot create private socket; local AF_UNIX capability probe returns EPERM"
+  },
+  "python": "3.12.16",
+  "rehearsal_source": "e5e43a9498eb264eae4af9b6843c0e3e74cea627",
+  "repeated_rc2_archive_bytes_equal": true,
+  "rust": "rustc 1.92.0 (ded5c06cf 2025-12-08)",
+  "strategy": {
+    "compiler_rollback": true,
+    "compiler_upgrades": 2,
+    "restored_local_lock_sha256": "2f29ce51c2509ab989adb7c0ea2c3b8fceb7008e2675c7caef0ce49418c8d1bc",
+    "wrong_digest_and_missing_pin_refused": true
+  }
+}

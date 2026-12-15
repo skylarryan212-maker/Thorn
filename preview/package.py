@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import zipfile
@@ -18,9 +19,13 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT)
 
 
-def package(v, out):
+def package(v, out, *, source_revision=None, reproducible=False):
     triple = target()
-    revision = git("rev-parse", "--verify", "HEAD").decode().strip()
+    if source_revision is not None and not re.fullmatch(r"[0-9a-f]{40}", source_revision):
+        raise ValueError("provide an exact source commit")
+    revision = git("rev-parse", "--verify", (source_revision or "HEAD") + "^{commit}").decode().strip()
+    if source_revision is not None and revision != source_revision:
+        raise ValueError("requested source is not a commit")
     out.mkdir(parents=True, exist_ok=True)
     archive = out / f"thorn-{v}-{triple}.zip"
     with tempfile.TemporaryDirectory() as temp:
@@ -33,7 +38,18 @@ def package(v, out):
         ))) as z:
             z.extractall(source)
         env = dict(os.environ, THORN_PREVIEW_VERSION=v)
-        subprocess.run(["cargo", "build", "--locked", "--offline", "--release", "-p", "thorn",
+        cargo = ["cargo"]
+        if reproducible:
+            cargo.append("+1.92.0")
+            rustc = subprocess.check_output(["rustup", "which", "--toolchain", "1.92.0", "rustc"],
+                                            cwd=source, text=True).strip()
+            flags = [f"--remap-path-prefix={source}=/thorn/release-source"]
+            if triple.endswith("-windows-msvc"):
+                flags += ["-C", "link-arg=/Brepro"]
+            env.update(RUSTC=rustc, CARGO_ENCODED_RUSTFLAGS="\x1f".join(flags), CARGO_INCREMENTAL="0",
+                       CARGO_PROFILE_RELEASE_DEBUG="0", RUSTC_WRAPPER="", RUSTC_WORKSPACE_WRAPPER="",
+                       SOURCE_DATE_EPOCH=git("show", "-s", "--format=%ct", revision).decode().strip())
+        subprocess.run([*cargo, "build", "--locked", "--offline", "--release", "-p", "thorn",
                         "--target", triple, "--target-dir", source / "target"],
                        cwd=source, env=env, check=True)
         binary = source / "target" / triple / "release" / BIN

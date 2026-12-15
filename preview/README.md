@@ -166,3 +166,8 @@ These example identifiers are separate builds from the same source; this
 tests switching the actual compiler, **not** migration across language changes.
 Nothing here publishes anything. To rehearse in an isolated temporary directory
 without keeping artifacts, run `python preview/verify.py`.
+
+For an opt-in [release rehearsal](RELEASE-REHEARSAL.md) across three actual
+compiler revisions, keep the original project fixtures and test two
+upgrades plus rollback. It does not publish a release or replace the
+independent preview trial above.
