@@ -11,6 +11,7 @@ const MAX_SITES: usize = 8;
 
 pub(super) struct Plan<'a> {
     pub root: LocalId,
+    pub slices: bool,
     sites: Vec<&'a TExpr>,
 }
 
@@ -57,6 +58,7 @@ pub(super) fn prove<'a>(
     (!scan.sites.is_empty()).then_some(Plan {
         root,
         sites: scan.sites,
+        slices: scan.slices,
     })
 }
 
@@ -68,6 +70,7 @@ struct Scan<'t, 'a> {
     root: LocalId,
     sites: Vec<&'a TExpr>,
     remaining: u16,
+    slices: bool,
     #[cfg(test)]
     attempts: usize,
 }
@@ -79,6 +82,7 @@ impl<'t, 'a> Scan<'t, 'a> {
             root,
             sites: Vec::new(),
             remaining: MAX_NODES,
+            slices: false,
             #[cfg(test)]
             attempts: 0,
         }
@@ -177,6 +181,7 @@ impl<'t, 'a> Scan<'t, 'a> {
             }
             E::Slice(s, lo, hi) => {
                 let selected = self.is_source(s);
+                self.slices |= selected && lo.is_some() && hi.is_some();
                 self.inspect_base(s)?;
                 for b in lo.as_deref().into_iter().chain(hi.as_deref()) {
                     if selected {

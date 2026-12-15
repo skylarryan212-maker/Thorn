@@ -1,0 +1,9 @@
+# panic: index -9223372036854775808 out of range (length 3)
+f(s)=
+ i=0;j=-9223372036854775808;r=""
+ while i<s.len:
+  r+=s[0:i]
+  r+=s[j]
+  i+=1
+ r
+print(f("abc"))

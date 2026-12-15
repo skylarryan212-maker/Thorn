@@ -1,0 +1,4 @@
+# panic: index -4 out of range (length 3)
+xs=["a","b","c"]
+get(i)=i<xs.len?xs[i]:""
+print(get(-4) in "abc")
