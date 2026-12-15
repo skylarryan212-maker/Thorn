@@ -8323,10 +8323,34 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                     fx.tmp_plain("int64_t".into()),
                 );
                 fx.line(&format!("{pos} = 0;"));
-                fx.line(&format!(
-                    "while (rt_next_ws_int({src}, &{pos}, &{v}, {line})) push_{rk}(&{}, {v});",
-                    res.c
-                ));
+                // Only a one-shot input map. Keep the compact inline parser
+                // for ordinary per-row splits and repeated conversions.
+                if self.stdin_once
+                    && self.hosted
+                    && !self.c_library
+                    && !self.has_no_alloc
+                    && self.breakpoint.is_none()
+                    && string_pieces(&args[0]).is_some_and(|(_, s, _)| is_stdin(s))
+                {
+                    let out = &res.c;
+                    // Parse one value before growing, exactly as in the scalar loop.
+                    // push leaves this fresh, non-escaping list unique and non-null.
+                    fx.line(&format!(
+                        "while (rt_fill_ws_ints({src}, &{pos}, &{v}, 1, {line})) {{"
+                    ));
+                    fx.indent += 1;
+                    fx.line(&format!("push_{rk}(&{out}, {v});"));
+                    fx.line(&format!(
+                        "{out}->len += rt_fill_ws_ints({src}, &{pos}, {out}->data + {out}->len, {out}->cap - {out}->len, {line});"
+                    ));
+                    fx.indent -= 1;
+                    fx.line("}");
+                } else {
+                    fx.line(&format!(
+                        "while (rt_next_ws_int({src}, &{pos}, &{v}, {line})) push_{rk}(&{}, {v});",
+                        res.c
+                    ));
+                }
                 res
             }
             B::MapF(f) => {

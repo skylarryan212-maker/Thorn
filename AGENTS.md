@@ -345,6 +345,8 @@ Hold the **review checkpoint** before spec v1 is merged.
 
 **Status:** ongoing, no longer the priority. Since 2026-12-11 Phase 5 comes first, and this phase continues as improvements listed in [#38](https://github.com/skylarryan212-maker/Thorn/issues/38), each measured against main as below.
 
+[Bounded decimal fills](docs/research/phase-4-decimal-prefix.md) cut minimum spanning forest from 43.898 to 34.425 ms on Linux/GCC versus 38.982 ms for repository Rust. Peak RSS stayed flat and higher than Rust. Primed builds improved on both affected tasks. Shortest path still trails Rust; the other 36 GCC and Clang loaded images were unchanged. Hand-tuned Rust still leads on the forest.
+
 [Borrowed row fields and point-map deletion](docs/research/phase-4-point-erase.md) cut LRU from 94.131 to 64.359 ms on Linux/GCC, versus 80.840 ms for repository Rust. Peak RSS fell from 19,144 to 16,896 KiB. The other 37 GCC and Clang loaded images were unchanged. Build times were noisy and a hand-tuned Rust byte scanner won.
 
 [Checked forward minimum scans](docs/research/phase-4-minimum-scans.md) cut Edit distance from 57.923 to 29.331 ms on Linux/GCC with AVX2, versus 46.314 ms for repository Rust. Peak RSS stayed flat, primed builds cost about 18 ms more and the other 37 GCC and Clang images were unchanged. Hand-vectorized Rust won; short scalar rows slowed down slightly with Clang.
