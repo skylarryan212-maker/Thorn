@@ -16,9 +16,7 @@ impl<'a> Gen<'a> {
         let ss = &body.stmts;
         let unpack = self.unpack_plan(fx, ss)?;
         let n = unpack.targets.len();
-        if !(2..=4).contains(&n)
-            || unpack.sep.is_some()
-            || !matches!(unpack.src.kind, TExprKind::Local(l) if l == row)
+        if !matches!(unpack.src.kind, TExprKind::Local(l) if l == row)
             || !split_prefix::closed_binder(
                 fx.f,
                 source,
@@ -29,10 +27,54 @@ impl<'a> Gen<'a> {
             return None;
         }
 
-        // The only reads are immediate int(field) assignments in field order.
-        // Neither strings nor the input row can be observed on the next
-        // iteration, at a loop exit, from a closure, or by a later statement.
+        let stores = self.decimal_stores(fx, ss, &unpack)?;
         let end = 2 + n * 2;
+        if self.lazy_done.insert("rt_decimal_row".into()) {
+            self.helpers += &fill(
+                include_str!("stream_row.c"),
+                &[
+                    ("$NAME", "rt_decimal_row"),
+                    ("$EXTRA", ""),
+                    ("$LEFT", "rt_in.hi - rt_in.lo"),
+                    ("$START", "rt_in.buf + rt_in.lo"),
+                    ("$POS", "rt_in.lo"),
+                ],
+            );
+        }
+        let fields = fx.tmp_plain("struct { int64_t v[4]; }".into());
+        fx.loops.push(fx.frames.len());
+        fx.line(&format!(
+            "/* streamed decimal row */ if (rt_decimal_row({fields}.v, {n})) {{"
+        ));
+        fx.indent += 1;
+        self.emit_decimal_stores(fx, &stores, &fields);
+        fx.indent -= 1;
+        fx.line("} else {");
+        fx.indent += 1;
+        fx.line(&format!("if (!rt_stdin_next_line(&{})) break;", fx.lv(row)));
+        self.stmts(fx, &ss[..end]);
+        fx.indent -= 1;
+        fx.line("}");
+        self.stmts(fx, &ss[end..]);
+        fx.loops.pop();
+        fx.indent -= 1;
+        fx.line("}");
+        Some(())
+    }
+
+    pub(super) fn decimal_stores(
+        &self,
+        fx: &Fx<'a>,
+        ss: &'a [TStmt],
+        unpack: &Unpack<'a>,
+    ) -> Option<Vec<&'a TPlace>> {
+        // The only reads are immediate int(field) assignments in field order.
+        // The field strings cannot be observed on the next
+        // iteration, at a loop exit, from a closure, or by a later statement.
+        let n = unpack.targets.len();
+        if !(2..=4).contains(&n) || unpack.sep.is_some() {
+            return None;
+        }
         let mut stores = Vec::new();
         for (i, &id) in unpack.targets.iter().enumerate() {
             let TStmt::Assign(binding, _) = &ss[2 + i] else {
@@ -67,33 +109,20 @@ impl<'a> Gen<'a> {
             stores.push(dest);
         }
 
-        if self.lazy_done.insert("rt_decimal_row".into()) {
-            self.helpers += include_str!("stream_row.c");
-        }
-        let fields = fx.tmp_plain("struct { int64_t v[4]; }".into());
-        fx.loops.push(fx.frames.len());
-        fx.line(&format!(
-            "/* streamed decimal row */ if (rt_decimal_row({fields}.v, {n})) {{"
-        ));
-        fx.indent += 1;
+        Some(stores)
+    }
+    pub(super) fn emit_decimal_stores(
+        &mut self,
+        fx: &mut Fx<'a>,
+        stores: &[&'a TPlace],
+        fields: &str,
+    ) {
         // Keep the ordinary assignment order, copy-on-write and bounds checks.
-        for (i, place) in stores.into_iter().enumerate() {
+        for (i, place) in stores.iter().copied().enumerate() {
             fx.frames.push(vec![]);
             let ptr = self.place_ptr(fx, place);
             self.store_at(fx, &ptr, Val::b(format!("{fields}.v[{i}]")), place.ty);
             self.pop_frame(fx);
         }
-        fx.indent -= 1;
-        fx.line("} else {");
-        fx.indent += 1;
-        fx.line(&format!("if (!rt_stdin_next_line(&{})) break;", fx.lv(row)));
-        self.stmts(fx, &ss[..end]);
-        fx.indent -= 1;
-        fx.line("}");
-        self.stmts(fx, &ss[end..]);
-        fx.loops.pop();
-        fx.indent -= 1;
-        fx.line("}");
-        Some(())
     }
 }
