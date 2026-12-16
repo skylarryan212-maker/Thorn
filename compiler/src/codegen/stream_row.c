@@ -3,9 +3,9 @@
    available bytes (optional minus, up to seven digits and its delimiter).
    Short tails, partial blocks, long numbers, other separators and invalid
    records stay with the normal line reader, arity check and conversions. */
-static inline bool rt_decimal_row(int64_t *values, int count) {
-    if (rt_in.hi - rt_in.lo < 9 * count) return false;
-    const char *start = rt_in.buf + rt_in.lo;
+static inline bool $NAME(int64_t *values, int count$EXTRA) {
+    if ($LEFT < 9 * count) return false;
+    const char *start = $START;
     const char *p = start;
     #pragma GCC unroll 4
     for (int i = 0; i < count; i++) {
@@ -26,6 +26,6 @@ static inline bool rt_decimal_row(int64_t *values, int count) {
         values[i] = neg ? -v : v;
         p += bits / 8 + 1;
     }
-    rt_in.lo += p - start;
+    $POS += p - start;
     return true;
 }

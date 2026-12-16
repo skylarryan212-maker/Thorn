@@ -19,6 +19,7 @@ mod filtered_mirror;
 mod finite_map;
 mod folds;
 mod guarded;
+mod indexed_rows;
 mod int_index;
 mod library;
 mod line_window;
@@ -2401,6 +2402,12 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                     continue;
                 }
             }
+            if main_scope {
+                if let Some(n) = self.indexed_decimal_rows(fx, &ss[i..]) {
+                    i += n;
+                    continue;
+                }
+            }
             if let Some(n) = self.emit_line_window(fx, &ss[i..]) {
                 i += n;
                 continue;
@@ -2409,7 +2416,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
                 i += n;
                 continue;
             }
-            if let Some(n) = self.split_unpack(fx, &ss[i..]) {
+            if let Some(n) = self.split_unpack(fx, &ss[i..], None) {
                 i += n;
                 continue;
             }
@@ -3097,7 +3104,12 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         })
     }
 
-    fn split_unpack(&mut self, fx: &mut Fx<'a>, ss: &'a [TStmt]) -> Option<usize> {
+    fn split_unpack(
+        &mut self,
+        fx: &mut Fx<'a>,
+        ss: &'a [TStmt],
+        held_row: Option<&str>,
+    ) -> Option<usize> {
         let Unpack {
             src,
             sep,
@@ -3109,12 +3121,19 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         fx.frames.push(vec![]);
         // The source is evaluated before the separator. Keep its old value if
         // evaluating the separator or writing a piece can change the local.
-        let sv = self.expr(fx, src);
-        let sv = match src.kind {
-            TExprKind::Local(l) if !targets.contains(&l) && !sep.is_some_and(contains_mutation) => {
-                sv
+        let sv = if let Some(row) = held_row {
+            // A private scratch line held by the enclosing indexed range.
+            Val::b(row.to_owned())
+        } else {
+            let sv = self.expr(fx, src);
+            match src.kind {
+                TExprKind::Local(l)
+                    if !targets.contains(&l) && !sep.is_some_and(contains_mutation) =>
+                {
+                    sv
+                }
+                _ => self.hold(fx, sv, Ty::STR),
             }
-            _ => self.hold(fx, sv, Ty::STR),
         };
         let byte = sep.and_then(byte_literal);
         let sepv = match (sep, &byte) {

@@ -1,0 +1,6 @@
+# panic: index 3 out of range (length 0)
+lines=stdin.lines
+for i in range(3,10):
+ a,b=lines[i].split
+ u=int(a);v=int(b)
+ print(u,v)

@@ -66,8 +66,8 @@ not assume every machine can execute these instructions.
 Linux AMD EPYC 9V74; GCC/G++ 14.2, Clang 19.1.7 and rustc 1.92.0.
 Whole-process wall medians in ms, including input and output, one warmup
 and randomized order. Ratios use the median of within-round comparisons.
-See the [default run](../../bench/report/current-scorecard.md) and
-[raw 41-task data](../../bench/report/current-scorecard.json).
+See the [default run](https://github.com/skylarryan212-maker/Thorn/blob/8bc338803d91e32d18b53cadda9f82f40f524862/bench/report/current-scorecard.md) and
+[raw 41-task data](https://github.com/skylarryan212-maker/Thorn/blob/8bc338803d91e32d18b53cadda9f82f40f524862/bench/report/current-scorecard.json).
 
 | CPU / compiler | Rounds | Before | After | Stock Rust | Stock C++ | After / Rust | Wins vs Rust |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

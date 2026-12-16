@@ -349,6 +349,8 @@ The [default scorecard](bench/report/current-scorecard.md) covers all 41 benchma
 
 **Status:** ongoing, no longer the priority. Since 2026-12-11 Phase 5 comes first, and this phase continues as improvements listed in [#38](https://github.com/skylarryan212-maker/Thorn/issues/38), each measured against main as below.
 
+[Indexed decimal rows and private bucket appends](docs/research/phase-4-cycle-audit.md) cut Cycle Audit from 47.19 to 23.84 ms on Linux/GCC vs repository Rust at 34.19 ms. Peak RSS fell from 30,848 to 15,376 KiB; primed builds cost about 38 ms more in the full run. A separate flat-array Rust implementation still won. The other 40 programs emitted identical C.
+
 [Streamed decimal rows and circular integer products](docs/research/phase-4-stereo-meter.md) cut Stereo Meter from 19.03 to 8.54 ms on Linux x86-64 with GCC and AVX2 vs 10.35 ms in repository Rust. Peak RSS stayed flat. Primed builds cost about 33 ms more, tiny inputs slowed down and tuned streaming Rust still won. The other 40 programs emitted identical C.
 
 [Signed products in bounded contractions](docs/research/phase-4-contraction-products.md) cut Matrix Multiply from 31.96 to 14.30 ms on Linux x86-64 with AVX2 and GCC, versus 31.11 ms for repository Rust and 15.34 ms for Rust using the same approach. Peak RSS changed by 4 KiB, primed GCC builds cost about 18 ms more, and tiny inputs can cost more. No other suite program's GCC or Clang loaded image changed. Fixture-specific i32 Rust with native targeting remains faster.
