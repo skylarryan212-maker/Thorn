@@ -201,7 +201,7 @@ pub(super) fn scan<'a>(tys: &TypeTable, f: &'a TFn, ss: &'a [TStmt]) -> Option<P
     })
 }
 
-fn closed(
+pub(super) fn closed(
     f: &TFn,
     place: &crate::tir::TPlace,
     local: LocalId,
@@ -341,9 +341,6 @@ pub(super) fn streamed_word(
     id: LocalId,
     body: &crate::tir::TBlock,
 ) -> bool {
-    if f.params.contains(&id) {
-        return false;
-    }
     let mut admitted = HashSet::new();
     let mut invalid = false;
     visit_block(body, &mut |n| match n {
@@ -364,9 +361,16 @@ pub(super) fn streamed_word(
         Node::Stmt(TStmt::For(..) | TStmt::While(..) | TStmt::Match(..)) => invalid = true,
         _ => {}
     });
-    if invalid || admitted.is_empty() {
-        return false;
-    }
+    !invalid && !admitted.is_empty() && closed_binder(f, source, id, &admitted)
+}
+
+pub(super) fn closed_binder(
+    f: &TFn,
+    source: &TExpr,
+    id: LocalId,
+    admitted: &HashSet<*const TExpr>,
+) -> bool {
+    let mut invalid = f.params.contains(&id);
     let mut saw_def = false;
     visit_block(&f.body, &mut |n| match n {
         Node::Expr(e) if local_is(e, id) => invalid |= !admitted.contains(&std::ptr::from_ref(e)),
