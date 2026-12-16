@@ -164,6 +164,14 @@ pub enum ExprKind {
         name_span: Span,
         args: Vec<Expr>,
     },
+    /// A call bound to a function declared in this source file, regardless
+    /// of local names or captures. Cursor adapters and implicit rule calls
+    /// have this binding; ordinary written calls use Call.
+    FileCall {
+        name: String,
+        name_span: Span,
+        args: Vec<Expr>,
+    },
     /// A value with a written type, from `x:[int]=[]`.
     Annotate(Box<Expr>, TypeExpr),
     /// Calling a function value that is not a plain name: `mk(2)(7)`, `fs[0](x)`, `_(x)`.

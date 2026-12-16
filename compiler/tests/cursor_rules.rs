@@ -179,3 +179,161 @@ print(left.out[0],right.out[0])
     );
     assert_eq!(success(s.run(&["run", "--v1", "main.th"])), b"10 -10\n");
 }
+
+/// Use ordinary Thorn binding syntax inside parser rules. Only the implicit
+/// cursor calls are fixed to the functions named in the directive.
+#[test]
+fn implicit_adapters_ignore_local_shadowing() {
+    let s = Scratch::new();
+    let (prefix, _) = GRAMMAR.split_once("rule start()=").unwrap();
+    for (name, params, body, extra, expected) in [
+        (
+            "local",
+            "",
+            r#" classify={a,b->a.at+b+1000}
+ step
+ emit(peek,pos,raw)
+"#,
+            "",
+            "1 7,1,107\n",
+        ),
+        (
+            "typed_local",
+            "",
+            r#" classify:(Cursor,int)->int={a,b->a.at+b+1000}
+ step
+ emit(peek+classify(p,0),pos,raw)
+"#,
+            "",
+            "1 1008,1,107\n",
+        ),
+        (
+            "parameter",
+            "classify:(Cursor,int)->int",
+            r#" step
+ emit(peek+classify(p,0),pos,raw)
+"#,
+            ",{a,b->a.at+b+1000}",
+            "1 1008,1,107\n",
+        ),
+        (
+            "destructure",
+            "",
+            r#" classify,add=({a,b->a.at+b+1000},2)
+ step
+ emit(peek+classify(p,add),pos,raw)
+"#,
+            "",
+            "1 1010,1,107\n",
+        ),
+        (
+            "loop",
+            "",
+            r#" step
+ for classify in [19]:emit(peek,pos,classify)
+"#,
+            "",
+            "1 7,1,19\n",
+        ),
+        (
+            "pattern",
+            "",
+            r#" step
+ match (true,23):
+  (true,classify):emit(peek,pos,classify)
+  _:panic("unexpected arm")
+"#,
+            "",
+            "1 7,1,23\n",
+        ),
+        (
+            "nested_callable",
+            "",
+            r#" step
+ f={classify->peek+classify(p,0)}
+ emit(f({a,b->a.at+b+1000}),pos,raw)
+"#,
+            "",
+            "1 1008,1,107\n",
+        ),
+        (
+            "mutating_adapters",
+            "",
+            r#" eat,require,event=100,200,300
+ on 31:expect(7,17)
+ otherwise 7:expect(31,19)
+ emit(eat+require+event,pos,raw)
+"#,
+            "",
+            "2 600,2,119\n",
+        ),
+    ] {
+        let src = format!(
+            "{prefix}rule start({params})=\n{body}c=Cursor([31,7,19],0,true,0,[])\nstart(&c{extra})\nprint(c.at,c.out.join(\",\"))\n"
+        );
+        s.put("shadow.th", &src);
+        assert_eq!(
+            success(s.run(&["run", "--v1", "shadow.th"])),
+            expected.as_bytes(),
+            "{name}",
+        );
+    }
+}
+
+#[test]
+fn a_cursor_rule_can_discard_loop_elements() {
+    let s = Scratch::new();
+    let (prefix, _) = GRAMMAR.split_once("rule start()=").unwrap();
+    let src = format!(
+        r#"{prefix}rule start()=
+ for _ in [1,2]:step
+ for _,keep in [(0,9),(0,8)]:emit(keep,pos,raw)
+c=Cursor([31,7,9],0,true,0,[])
+start(&c)
+print(c.at,c.out.join(","))
+"#
+    );
+    s.put("discard.th", &src);
+    assert_eq!(
+        success(s.run(&["run", "--v1", "discard.th"])),
+        b"2 9,2,109,8,2,109\n",
+    );
+}
+
+#[test]
+fn adapter_argument_errors_use_the_declared_signature_and_written_location() {
+    let s = Scratch::new();
+    let (prefix, _) = GRAMMAR.split_once("rule start()=").unwrap();
+    let src = format!(
+        r#"{prefix}rule start()=
+ classify:(Cursor,str)->int={{a,b->b.len}}
+ emit(peek("not an integer"),pos,raw)
+c=Cursor([31,7,19],0,true,0,[])
+start(&c)
+"#
+    );
+    let line = src
+        .lines()
+        .position(|s| s.contains("not an integer"))
+        .unwrap()
+        + 1;
+    s.put("shadow-type.th", &src);
+    let out = s.run(&[
+        "check",
+        "--v1",
+        "--diagnostic-format=json",
+        "shadow-type.th",
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    let json = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        json.contains(&format!(
+            r#""code":"THORN_TYPE","path":"shadow-type.th","span":{{"start":{{"line":{line},"column":7}},"end":{{"line":{line},"column":29}}}}"#
+        )),
+        "{json}"
+    );
+    assert!(
+        json.contains(r#""message":"argument `k` of `classify` must be int but got str""#),
+        "{json}"
+    );
+}

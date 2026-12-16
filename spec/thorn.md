@@ -194,8 +194,11 @@ A rule uses an indented body and otherwise has the same explicit parameters and 
 function. It is declared with an implicit first in-place cursor parameter. Inside rules, calls to
 other rules in that file supply it automatically; outside a rule, call them as functions with the
 explicit first `&cursor` argument, including across imports. The cursor variable, rule names and
-the contextual words in the table cannot be rebound inside a rule. The cursor fields in the table
-are writable places when the usual in-place rules allow it.
+the contextual words in the table cannot be rebound inside a rule. The adapter functions are
+selected by the directive, even if an ordinary local has the same name as an adapter. Written
+calls to ordinary local names still follow normal Thorn lookup. The cursor fields in the table are
+writable places when the usual in-place rules allow it. An underscore remains a discard in bindings
+that normally support it, such as loop variables and patterns.
 
 Use the Rust-hosted compiler with `--v1` (or a v1 project), including for `thorn fmt`. Diagnostics point
 into the original file; the directive is the written reference to its adapters. The experimental

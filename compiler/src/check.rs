@@ -2986,6 +2986,20 @@ impl<'p> Checker<'p> {
                 name_span,
                 args,
             } => self.call(cx, name, *name_span, args, span),
+            ExprKind::FileCall {
+                name,
+                name_span,
+                args,
+            } => {
+                if !self.fns.contains_key(name.as_str()) {
+                    return Err(Diag::new(
+                        *name_span,
+                        format!("missing parser function {name}"),
+                    ));
+                }
+                let args = self.fn_args(cx, args)?;
+                self.named_call(cx, name, args, *name_span, span)
+            }
             ExprKind::Annotate(inner, te) => {
                 let ty = self.type_expr(te)?;
                 let v = self.expr(cx, inner)?;
@@ -5310,7 +5324,9 @@ fn for_each_child<'e>(e: &'e Expr, f: &mut dyn FnMut(&'e Expr)) {
             }
         }
         ExprKind::List(items) | ExprKind::Tuple(items) => items.iter().for_each(&mut *f),
-        ExprKind::Call { args, .. } => args.iter().for_each(&mut *f),
+        ExprKind::Call { args, .. } | ExprKind::FileCall { args, .. } => {
+            args.iter().for_each(&mut *f)
+        }
         ExprKind::Apply { callee, args } => {
             f(callee);
             args.iter().for_each(&mut *f);

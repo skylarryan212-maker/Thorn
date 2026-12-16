@@ -250,7 +250,8 @@ impl Parser<'_, '_> {
     }
 
     pub(super) fn cursor_binding(&self, name: &str, span: Span) -> Result<()> {
-        if self.in_rule {
+        // For/binding positions may use _ as an ordinary discard.
+        if self.in_rule && name != "_" {
             let cursor = self.cursor.as_ref().expect("active cursor rule");
             if reserved(name) || name == cursor.receiver || cursor.rules.contains(name) {
                 return Err(Diag::new(
@@ -302,7 +303,7 @@ impl Parser<'_, '_> {
         args.insert(0, recv);
         self.mk(
             span,
-            ExprKind::Call {
+            ExprKind::FileCall {
                 name,
                 name_span,
                 args,

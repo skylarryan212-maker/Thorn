@@ -660,6 +660,16 @@ impl Rewriter<'_> {
                     self.expr(a)?;
                 }
             }
+            ExprKind::FileCall { name, args, .. } => {
+                // The parser has checked a declaration in this file.
+                // Unlike own_name, this does not consult lexical locals.
+                if self.module {
+                    *name = format!("{}{name}", self.prefix);
+                }
+                for a in args {
+                    self.expr(a)?;
+                }
+            }
             ExprKind::Method {
                 recv, name, args, ..
             } => {
@@ -914,7 +924,9 @@ fn expr_bindings(e: &Expr, out: &mut Vec<(String, Span)>) {
             expr_bindings(k, out);
             expr_bindings(v, out);
         }),
-        ExprKind::Call { args, .. } => args.iter().for_each(|x| expr_bindings(x, out)),
+        ExprKind::Call { args, .. } | ExprKind::FileCall { args, .. } => {
+            args.iter().for_each(|x| expr_bindings(x, out))
+        }
         ExprKind::Apply { callee, args } => {
             expr_bindings(callee, out);
             args.iter().for_each(|x| expr_bindings(x, out));
