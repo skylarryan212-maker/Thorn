@@ -1,4 +1,4 @@
-"""Restore the pinned Phase 1 large benchmark fixtures."""
+"""Restore pinned Phase 1 fixtures and generate the three additional scorecard inputs."""
 from __future__ import annotations
 
 import argparse
@@ -6,6 +6,8 @@ import hashlib
 import io
 import json
 import random
+import subprocess
+import sys
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -97,8 +99,12 @@ def main() -> None:
             if len(raw) > 4 * 1024 * 1024:
                 raise ValueError("large output archive exceeds expected size")
         count = prepare(raw, from_worktree=args.from_worktree)
-        print(f"Verified {count} large benchmark files.")
-    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        print(f"Verified {count} large benchmark files.", flush=True)
+        subprocess.run(
+            [sys.executable, "-B", ROOT / "bench/tasks-extended/fixtures.py", "--prepare"],
+            cwd=ROOT, check=True,
+        )
+    except (OSError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as exc:
         p.exit(1, f"Cannot prepare large fixtures: {exc}\n")
 
 

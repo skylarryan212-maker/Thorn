@@ -51,6 +51,6 @@ Reproduce on an idle machine from the checkout root:
 ```sh
 cargo build --release
 python bench/prepare_large.py
-python bench/measure.py --rounds 7 --seed 34501 --output bench/.work/local-timings.json
+python bench/measure.py --phase1 --rounds 7 --seed 34501 --output bench/.work/local-timings.json
 python bench/summarize_timings.py bench/.work/local-timings.json -o bench/.work/local-timings.md
 ```

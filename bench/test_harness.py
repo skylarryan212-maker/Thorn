@@ -11,6 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+import compare
 import prepare_large
 import run
 
@@ -100,6 +101,45 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(report.compare_output(text.encode()), run.normalise(text.replace("\r\n", "\n")))
 
 
+class BenchmarkInventory(unittest.TestCase):
+    def test_default_discovery_and_legacy_subset(self):
+        self.assertEqual([int(p.name.split("-")[0]) for p in run.tasks(None)], list(range(1, 42)))
+        self.assertEqual([int(p.name.split("-")[0]) for p in run.tasks(None, phase1_only=True)],
+                         list(range(1, 23)))
+        with self.assertRaisesRegex(SystemExit, "no matching benchmark task"):
+            run.tasks(["39"], phase1_only=True)
+
+    def test_secondary_discovery_rejects_missing_and_duplicate_ids(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(run, "TASKS", Path(tmp)):
+            for i in range(1, 23):
+                task = Path(tmp) / f"{i:02d}-fixture"
+                task.mkdir()
+                if i != 22:
+                    (task / "sol.th").touch()
+            with self.assertRaisesRegex(SystemExit, "exactly one benchmark solution"):
+                run.tasks(None, phase1_only=True)
+            (Path(tmp) / "22-fixture/sol.th").touch()
+            duplicate = Path(tmp) / "22-duplicate"
+            duplicate.mkdir()
+            (duplicate / "sol.th").touch()
+            with self.assertRaisesRegex(SystemExit, "exactly one benchmark solution"):
+                run.tasks(None, phase1_only=True)
+
+    def test_old_timing_helper_requires_an_explicit_historical_request(self):
+        with patch.object(sys, "argv", ["measure.py"]), patch("sys.stderr", new_callable=io.StringIO) as err:
+            with self.assertRaises(SystemExit) as exit_code:
+                compare.measure.main()
+        self.assertEqual(exit_code.exception.code, 2)
+        self.assertIn("target/release/scorecard (all 41 tasks", err.getvalue())
+        self.assertIn("--phase1", err.getvalue())
+
+    def test_feature_filter_does_not_load_unrelated_fixtures(self):
+        with patch.object(run, "tasks", return_value=[run.EXPANSION_TASKS / "39-message-index"]):
+            selected = compare.programs(None, False, ["wrapping"], set(), False)
+        self.assertEqual([p[0] for p in selected], ["feature/wrapping"])
+
+
+
 class WorktreeFixtures(unittest.TestCase):
     """Offline CLI checks using two real generators and tiny stand-in outputs."""
 
@@ -135,8 +175,12 @@ class WorktreeFixtures(unittest.TestCase):
         offline = patch("urllib.request.urlopen", side_effect=AssertionError("network access"))
         offline.start()
         self.addCleanup(offline.stop)
+        expansion = patch.object(prepare_large.subprocess, "run")
+        self.expansion = expansion.start()
+        self.addCleanup(expansion.stop)
 
     def cli(self, *args, failure=None):
+        self.expansion.reset_mock()
         with patch.object(sys, "argv", ["prepare_large.py", *map(str, args)]), \
                 patch("sys.stdout", new_callable=io.StringIO) as out, \
                 patch("sys.stderr", new_callable=io.StringIO) as err:
@@ -144,6 +188,10 @@ class WorktreeFixtures(unittest.TestCase):
                 prepare_large.main()
                 self.assertEqual(out.getvalue(), "Verified 4 large benchmark files.\n")
                 self.assertEqual(self.contents(), self.files)
+                self.expansion.assert_called_once_with(
+                    [sys.executable, "-B", self.dst / "bench/tasks-extended/fixtures.py", "--prepare"],
+                    cwd=self.dst, check=True,
+                )
             else:
                 before = self.contents()
                 with self.assertRaises(SystemExit) as exit_code:
@@ -151,6 +199,7 @@ class WorktreeFixtures(unittest.TestCase):
                 self.assertNotEqual(exit_code.exception.code, 0)
                 self.assertIn(failure, err.getvalue())
                 self.assertEqual(self.contents(), before)
+                self.expansion.assert_not_called()
 
     def contents(self):
         return {name: (self.dst / name).read_bytes() for name in self.files

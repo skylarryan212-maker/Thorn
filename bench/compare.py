@@ -6,8 +6,8 @@ and ways of counting references.
     python bench/compare.py --rc-variants [--rounds 11] [-p TASK ...] [--output OUT.json]
 
 Programs:
-- every task's sol.th on its large input: tests/3.in when present, else the same input generated
-  in memory the way bench/gen_inputs.py makes it;
+- every selected task's sol.th on its large input: tests/3.in when present, else the original
+  Phase 1 input generated in memory. Prepare tasks 23–41 as in bench/README.md;
 - every pair in bench/features/: NAME.v0.th and NAME.v1.th do the same work, written the v0 way
   and the v1 way, to measure what the v1 features cost at run time. NAME.in, when present, is
   their input, and NAME.out their expected output (NAME.py computes it in Python).
@@ -103,8 +103,13 @@ def programs(baseline: str | None, baseline_v1: bool, selected: list[str] | None
              rc: bool):
     """(name, input bytes, expected output or None, {build: (thorn, source, v1, C variant or None)})"""
     thorn = run.thorn_bin()
+    def requested(name):
+        return not selected or any(name.startswith(s) or name == "feature/" + s for s in selected)
+
     out = []
-    for task in run.tasks(None):
+    chosen = [task for task in run.tasks(None) if requested(task.name)]
+    run.require_large([task for task in chosen if task.parent != run.TASKS])
+    for task in chosen:
         fixture = task / "tests" / "3.in"
         if fixture.is_file():
             stdin = fixture.read_bytes()
@@ -123,6 +128,8 @@ def programs(baseline: str | None, baseline_v1: bool, selected: list[str] | None
         out.append((task.name, stdin, want.read_text(encoding="utf-8") if want.is_file() else None, builds))
     for v0 in [] if rc else sorted(FEATURES.glob("*.v0.th")):
         pair = v0.name.removesuffix(".v0.th")
+        if not requested("feature/" + pair):
+            continue
         v1 = v0.with_name(pair + ".v1.th")
         builds = {"v0": (thorn, v0, False, None), "v1": (thorn, v1, True, None)}
         if baseline and pair not in no_baseline:
@@ -131,8 +138,6 @@ def programs(baseline: str | None, baseline_v1: bool, selected: list[str] | None
         stdin, want = v0.with_name(pair + ".in"), v0.with_name(pair + ".out")
         out.append(("feature/" + pair, stdin.read_bytes() if stdin.is_file() else b"",
                     want.read_text(encoding="utf-8") if want.is_file() else None, builds))
-    if selected:
-        out = [p for p in out if any(p[0].startswith(s) or p[0] == "feature/" + s for s in selected)]
     return out
 
 

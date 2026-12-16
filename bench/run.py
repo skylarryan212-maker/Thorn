@@ -2,7 +2,9 @@
 
 Every task lives in bench/tasks/NN-name/ with task.md, tests/*.in (+ *.out) and
 one solution per language: sol.py, sol.js, sol.rs, sol.cpp, sol.jelly, sol.th. The larger
-Phase 4 tasks live in bench/tasks-phase4/NN-name/ the same way, with Python, Rust, C++ and Thorn.
+Phase 4 and expansion tasks live in bench/tasks-phase4 and bench/tasks-extended, with Python,
+Rust, C++ and Thorn. Without filters the tools discover all 41 tasks. --phase1 selects the
+historical multilingual corpus. Use scorecard for the paired cross-language performance report.
 
 Usage:
     python bench/run.py check     [-l LANG ...] [-t TASK ...]   verify against tests/*.out
@@ -29,6 +31,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TASKS = ROOT / "bench" / "tasks"
 PHASE4_TASKS = ROOT / "bench" / "tasks-phase4"
+EXPANSION_TASKS = ROOT / "bench" / "tasks-extended"
 PY = sys.executable
 EXE = ".exe" if os.name == "nt" else ""
 TIMEOUT_S = 180
@@ -80,10 +83,22 @@ class Outcome:
     seconds: float
 
 
-def tasks(selected: list[str] | None) -> list[Path]:
-    all_tasks = sorted(p for d in (TASKS, PHASE4_TASKS) if d.is_dir() for p in d.iterdir() if p.is_dir())
+def tasks(selected: list[str] | None, *, phase1_only: bool = False) -> list[Path]:
+    groups = (TASKS,) if phase1_only else (TASKS, PHASE4_TASKS, EXPANSION_TASKS)
+    all_tasks = sorted(
+        (p for d in groups for p in d.iterdir() if (p / "sol.th").is_file()),
+        key=lambda p: p.name,
+    )
+    last = 22 if phase1_only else 41
+    ids = [t.name.split("-", 1)[0] for t in all_tasks]
+    if ids != [f"{i:02d}" for i in range(1, last + 1)]:
+        raise SystemExit(f"expected exactly one benchmark solution for each task 01–{last}; "
+                         f"found IDs {', '.join(ids)}")
     if not selected:
         return all_tasks
+    for prefix in selected:
+        if not any(t.name.startswith(prefix) for t in all_tasks):
+            raise SystemExit(f"no matching benchmark task for {prefix!r}")
     return [t for t in all_tasks if any(t.name.startswith(s) for s in selected)]
 
 
@@ -156,13 +171,13 @@ def require_large(selected: list[Path]) -> None:
     )]
     if missing:
         raise SystemExit("Missing large fixtures for " + ", ".join(missing)
-                         + "; run python bench/prepare_large.py first, and for bench/tasks-phase4"
-                         + " cargo run --release -p thorn-scorecard --bin gen-inputs.")
+                         + "; run python bench/prepare_large.py for tasks 01–22 and 39–41, and"
+                         + " cargo run --locked --release -p thorn-scorecard --bin gen-inputs for 23–38.")
 
 
 def cmd_check(args) -> int:
     failures = 0
-    for task in tasks(args.task):
+    for task in tasks(args.task, phase1_only=args.phase1):
         for key in args.lang or LANGS:
             lang = LANGS[key]
             if not (task / lang.file).exists():
@@ -195,7 +210,7 @@ def cmd_check(args) -> int:
 
 def cmd_consensus(args) -> int:
     unresolved = 0
-    for task in tasks(args.task):
+    for task in tasks(args.task, phase1_only=args.phase1):
         for test_in in sorted((task / "tests").glob("*.in")):
             test_out = test_in.with_suffix(".out")
             if test_out.exists():
@@ -231,7 +246,7 @@ def cmd_consensus(args) -> int:
 
 def cmd_time(args) -> int:
     failures = 0
-    for task in tasks(args.task):
+    for task in tasks(args.task, phase1_only=args.phase1):
         test_in = task / "tests" / "3.in"
         want = test_in.with_suffix(".out")
         for key in args.lang or LANGS:
@@ -263,6 +278,7 @@ def main() -> int:
     for name in ("check", "consensus", "time"):
         p = sub.add_parser(name)
         p.add_argument("-t", "--task", action="append")
+        p.add_argument("--phase1", action="store_true", help="select only the original multilingual corpus")
         if name != "consensus":
             p.add_argument("-l", "--lang", action="append", choices=list(LANGS))
         if name == "check":
@@ -272,7 +288,7 @@ def main() -> int:
             p.add_argument("-n", "--repeat", type=int, default=3)
     args = ap.parse_args()
     if args.cmd == "time" or (args.cmd == "check" and args.large):
-        require_large(tasks(args.task))
+        require_large(tasks(args.task, phase1_only=args.phase1))
     return {"check": cmd_check, "consensus": cmd_consensus, "time": cmd_time}[args.cmd](args)
 
 

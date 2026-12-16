@@ -132,11 +132,11 @@ Want to contribute? Start with [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](A
 
 - **Compactness:** Across the 22 submitted solutions and seven pinned tokenizers, Thorn used **40.9% fewer source tokens than the supplied Python and 28.4% fewer than minified Python**. The minified programs were actually run against all 66 fixtures. Jelly was shorter on aggregate. [Per-task counts, raw data and reproduction](bench/report/tokens.md).
 - **Correctness:** `cargo test --workspace` runs parser/lexer tests and an integration harness for the repository’s golden programs, including the bundled small and medium fixtures for every Thorn benchmark (plus large fixtures if prepared). Positive feature tests and small/medium benchmark fixtures also run with the runtime's allocation checker. Tests are evidence for exercised paths, not a proof of memory safety.
-- **Speed:** The compiler emits optimized native code, but throughput depends on the task and implementations. [Paired end-to-end timings, method and limitations](bench/report/timings.md). These are application timings, not a universal language ranking.
+- **Speed:** The compiler emits optimized native code, but throughput depends on the task and implementations. [Default 41-program scorecard](bench/report/current-scorecard.md) against Rust and C++: runtime, peak RAM and primed builds. The [benchmark inventory](bench/README.md) explains how to reproduce it and where to find separate app, workers and GPU runs.
 
 ## Reproduce the research
 
-Use a Python virtual environment for the optional research tools. Install `bench/requirements.txt` there; Git is needed for the pinned Jelly interpreter, and tokenizer files are downloaded on first use. The runtime comparisons additionally use Node.js, Rust and C++17.
+For the current 41-program scorecard, follow [the benchmark inventory](bench/README.md). The commands below also reproduce the older Phase 1 and source-token research. Use a Python virtual environment for the optional research tools. Install `bench/requirements.txt` there; Git is needed for the pinned Jelly interpreter, and tokenizer files are downloaded on first use. The runtime comparisons additionally use Node.js, Rust and C++17.
 
 ```sh
 python -m pip install -r bench/requirements.txt
@@ -144,14 +144,14 @@ cargo build --release
 cargo test --workspace
 cargo clippy --all-targets -- -D warnings
 python bench/prepare_large.py
-python bench/run.py check -l th --large
+python bench/run.py check --phase1 -l th --large
 python bench/test_harness.py
 python bench/tokens/report.py --check
-python bench/run.py check -l jelly --large
-python bench/measure.py --rounds 7 --output bench/.work/local-timings.json
+python bench/run.py check --phase1 -l jelly --large
+python bench/measure.py --phase1 --rounds 7 --output bench/.work/local-timings.json
 ```
 
-A fresh checkout runs the compiler suite with the bundled small and medium cases, without fetching benchmark data. For full checks and timing, `prepare_large.py` regenerates the 22 large inputs and retrieves the 22 frozen reference outputs from the [fixture release](https://github.com/skylarryan212-maker/Thorn/releases/tag/phase-1-fixtures-v1). It verifies all 44 files against the checked-in SHA-256 manifest. Use `--archive PATH` for an offline copy.
+A fresh checkout runs the compiler suite with the bundled small and medium cases, without fetching benchmark data. For full checks and timing, `prepare_large.py` regenerates the 22 large inputs and retrieves the 22 frozen reference outputs from the [fixture release](https://github.com/skylarryan212-maker/Thorn/releases/tag/phase-1-fixtures-v1). It verifies all 44 Phase 1 files against the checked-in SHA-256 manifest and regenerates the three large inputs for tasks 39–41. The 16 Phase 4 inputs are generated separately (see the [inventory](bench/README.md)). Use `--archive PATH` for an offline copy of the Phase 1 outputs.
 
 If another checkout already has the large fixtures but you did not save the ZIP,
 run this in the new worktree:
@@ -161,13 +161,14 @@ python bench/prepare_large.py --from-worktree ../prepared-thorn
 ```
 
 This reads only the 22 Phase 1 `tests/3.out` files from the named checkout.
-It regenerates inputs here and checks all 44 hashes against **this checkout's**
-manifest before creating missing files. There is no download, shared cache
-or overwrite. Missing or changed source outputs, symlinks in fixture paths
-below either checkout and conflicting destination files fail validation.
-Use separate, trusted checkouts with no concurrent writers. This is not an
-atomic transaction: an interruption or disk error during writing can leave a
-partial set. Inspect any conflicting file before retrying.
+It regenerates the Phase 1 inputs here and checks all 44 hashes against **this checkout's**
+manifest before creating missing files. The Phase 1 restore rejects missing
+or changed source outputs, symlinks in those fixture paths, and conflicting
+destination files. There is no download, shared cache or overwrite. The
+three newer inputs are generated and hash-checked locally, not read from
+the other checkout. Use separate, trusted checkouts with no concurrent
+writers. This is not an atomic transaction: an interruption or disk error
+can leave a partial set. Inspect any conflicting file before retrying.
 
 The Jelly check deliberately returns a nonzero status if a fixture exceeds its 180-second limit. [See the actual coverage](bench/tasks/JELLY_NOTES.md), not just counts of solutions in the repository. Timing is not run as part of `cargo test`; use an otherwise idle machine.
 

@@ -5,9 +5,10 @@
 //! - `tests/panic/X.th`: a first line `# panic: msg` means exit code 101 with `msg` on standard
 //!   error; `# exit: N` means exit code N.
 //! - `tests/fail/X.th`: a first line `# error: msg` means compiling fails with `msg`.
-//! - `bench/tasks/*/sol.th` and `bench/tasks-phase4/*/sol.th`: every `tests/N.in` must produce
+//! - `bench/tasks*/*/sol.th` (Phase 1, Phase 4 and expansion): every `tests/N.in` must produce
 //!   `tests/N.out`, compared the way `bench/run.py` compares them (ignoring trailing whitespace on
-//!   lines and at the end). Phase 1's large inputs exist only after `bench/prepare_large.py`.
+//!   lines and at the end). Phase 1 and expansion large inputs are prepared by
+//!   `bench/prepare_large.py`.
 //!   Phase 4's come from fixed seeds: before running, this test checks the committed medium
 //!   inputs (`2.in`) against their generator and writes any large input (`3.in`) that is missing
 //!   or stale, the same as `cargo run --release -p thorn-scorecard --bin gen-inputs`.
@@ -118,7 +119,7 @@ fn cases() -> Vec<Case> {
     let mut out = Vec::new();
     dir_cases(&root.join("tests"), false, &mut out);
     dir_cases(&root.join("tests/v1"), true, &mut out);
-    let mut task_dirs: Vec<PathBuf> = ["bench/tasks", "bench/tasks-phase4"]
+    let mut task_dirs: Vec<PathBuf> = ["bench/tasks", "bench/tasks-phase4", "bench/tasks-extended"]
         .iter()
         .flat_map(|d| {
             std::fs::read_dir(root.join(d))

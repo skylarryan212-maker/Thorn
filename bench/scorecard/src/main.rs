@@ -6,12 +6,13 @@
 //! cargo build --release -p thorn-scorecard
 //! nice -n 10 target/release/scorecard --pin 4 [--rounds 11] [--build-rounds 3] [-t 07 ...]
 //!     [--suite phase1|phase4|expansion] [--thorn LABEL=PATH[,FLAG...] ...] [--no-rust] [--json OUT.json]
-//!     [--md OUT.md]
+//!     [--md OUT.md] [--list]
 //! ```
 //!
-//! Tasks come from `bench/tasks` (suite `phase1`, the frozen Phase 1 corpus) and
-//! `bench/tasks-phase4` (suite `phase4`, larger tasks added in Phase 4); `--suite` picks one.
-//! The three `bench/tasks-extended` programs run separately, only with `--suite expansion`.
+//! The default compares all 41 workloads in `bench/tasks`, `bench/tasks-phase4` and
+//! `bench/tasks-extended` together. `--list` lists the selected workloads without requiring the
+//! generated fixtures. `--suite` (repeatable) and `--task` are diagnostic subset filters.
+//! See bench/README.md for the full inventory and fixture preparation.
 //!
 //! Builds use the same commands as `bench/run.py`: `thorn build`, `$CXX` (else clang++ or g++)
 //! with `-O2 -std=c++17`, and `rustc -C opt-level=3`. Without `--thorn`, the Thorn build is this
@@ -55,6 +56,7 @@ fn root() -> PathBuf {
 struct Args {
     rounds: usize,
     seed: u64,
+    list: bool,
     tasks: Vec<String>,
     thorns: Vec<ThornBuild>,
     /// Prebuilt executables, one per task, named after the task: (label, directory).
@@ -81,7 +83,8 @@ fn usage() -> ! {
     eprintln!(
         "usage: scorecard [--rounds N] [--build-rounds N] [--seed N] [-t TASK]... [--suite NAME]...\n\
          \x20                [--thorn LABEL=PATH[,FLAG...]]... [--exe-dir LABEL=DIR]... [--no-rust]\n\
-         \x20                [--pin CPU] [--json OUT] [--md OUT] [--max-busy PERCENT]"
+         \x20                [--pin CPU] [--json OUT] [--md OUT] [--max-busy PERCENT] [--list]\n\
+         No task or suite filters: all 41 stock workloads. Suites: phase1, phase4, expansion."
     );
     std::process::exit(2)
 }
@@ -90,6 +93,7 @@ fn parse_args() -> Args {
     let mut a = Args {
         rounds: 11,
         seed: 34501,
+        list: false,
         tasks: Vec::new(),
         thorns: Vec::new(),
         prebuilt: Vec::new(),
@@ -125,6 +129,7 @@ fn parse_args() -> Args {
                 a.prebuilt.push((label.to_string(), PathBuf::from(dir)));
             }
             "--no-rust" => a.rust = false,
+            "--list" => a.list = true,
             "--json" => a.json = Some(PathBuf::from(value())),
             "--md" => a.md = Some(PathBuf::from(value())),
             "--max-busy" => a.max_busy = value().parse().unwrap_or_else(|_| usage()),
@@ -433,76 +438,146 @@ struct Task {
     expected: (u64, u64),
 }
 
-/// The task directories: (suite, directory, how to make its large inputs).
-type Suite = (&'static str, &'static str, &'static str);
+/// Groups partition the stock scorecard. A missing registered task is an error, even when
+/// other tasks in the same directory are present.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Suite {
+    name: &'static str,
+    dir: &'static str,
+    first: u32,
+    last: u32,
+    prepare: &'static str,
+}
+
+const PY_PREPARE: &str = "python bench/prepare_large.py";
 
 const SUITES: [Suite; 3] = [
-    ("phase1", "bench/tasks", "python bench/prepare_large.py"),
-    (
-        "phase4",
-        "bench/tasks-phase4",
-        "cargo run --release -p thorn-scorecard --bin gen-inputs",
-    ),
-    (
-        "expansion",
-        "bench/tasks-extended",
-        "python bench/tasks-extended/fixtures.py --prepare",
-    ),
+    Suite {
+        name: "phase1",
+        dir: "bench/tasks",
+        first: 1,
+        last: 22,
+        prepare: PY_PREPARE,
+    },
+    Suite {
+        name: "phase4",
+        dir: "bench/tasks-phase4",
+        first: 23,
+        last: 38,
+        prepare: "cargo run --locked --release -p thorn-scorecard --bin gen-inputs",
+    },
+    Suite {
+        name: "expansion",
+        dir: "bench/tasks-extended",
+        first: 39,
+        last: 41,
+        prepare: PY_PREPARE,
+    },
 ];
 
-// Keep the original 38 as the default, even when expansion inputs exist.
 fn select_suites(names: &[String]) -> Result<Vec<Suite>, String> {
-    if names.iter().any(|s| s == "expansion") && names.iter().any(|s| s != "expansion") {
-        return Err("run --suite expansion separately from the original scorecard".into());
+    for name in names {
+        if !SUITES.iter().any(|suite| suite.name == name) {
+            return Err(format!(
+                "unknown suite {name:?}; choose phase1, phase4 or expansion"
+            ));
+        }
     }
     Ok(SUITES
         .into_iter()
-        .filter(|(name, _, _)| {
-            if names.is_empty() {
-                *name != "expansion"
-            } else {
-                names.iter().any(|s| s == name)
-            }
-        })
+        .filter(|suite| names.is_empty() || names.iter().any(|s| s == suite.name))
         .collect())
 }
 
-fn tasks(selected: &[String], suites: &[String]) -> Result<Vec<Task>, String> {
-    let mut out = Vec::new();
-    for (suite, rel, prepare) in select_suites(suites)? {
-        let dir = root().join(rel);
-        if !dir.is_dir() {
-            continue;
-        }
-        let mut names: Vec<String> = fs::read_dir(&dir)
-            .map_err(|e| format!("{}: {e}", dir.display()))?
-            .filter_map(|e| e.ok())
-            .filter(|e| e.path().join("sol.th").is_file())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| selected.is_empty() || selected.iter().any(|s| n.starts_with(s.as_str())))
-            .collect();
-        names.sort();
-        for name in names {
-            let d = dir.join(&name);
-            let input = d.join("tests/3.in");
-            let out_file = d.join("tests/3.out");
-            if !input.is_file() || !out_file.is_file() {
+#[derive(Debug)]
+struct TaskSource {
+    id: u32,
+    name: String,
+    dir: PathBuf,
+    suite: Suite,
+}
+
+fn discover(repo: &Path, selected: &[String], suites: &[Suite]) -> Result<Vec<TaskSource>, String> {
+    let mut sources = BTreeMap::new();
+    for &suite in suites {
+        let dir = repo.join(suite.dir);
+        let entries = fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some((id, slug)) = name.split_once('-') else {
+                continue;
+            };
+            if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            let id: u32 = id
+                .parse()
+                .map_err(|_| format!("invalid task ID in {name}"))?;
+            if slug.is_empty() || !(suite.first..=suite.last).contains(&id) {
                 return Err(format!(
-                    "{name}: missing tests/3.in or 3.out; run {prepare}"
+                    "{name}: unregistered task for suite {}",
+                    suite.name
                 ));
             }
-            let expected =
-                fingerprint(&out_file).map_err(|e| format!("{}: {e}", out_file.display()))?;
-            out.push(Task {
+            let path = entry.path();
+            for file in ["sol.th", "sol.rs", "sol.cpp"] {
+                if !path.join(file).is_file() {
+                    return Err(format!("{name}: missing {file}"));
+                }
+            }
+            let source = TaskSource {
+                id,
                 name,
+                dir: path,
                 suite,
-                dir: d,
-                input,
-                expected,
-            });
+            };
+            if let Some(existing) = sources.insert(source.id, source) {
+                return Err(format!(
+                    "duplicate task ID {id}: {} and {}",
+                    existing.name, sources[&id].name
+                ));
+            }
+        }
+        for id in suite.first..=suite.last {
+            if !sources.contains_key(&id) {
+                return Err(format!("{}: missing registered task {id:02}", suite.dir));
+            }
         }
     }
-    Ok(out)
+    for filter in selected {
+        if !sources.values().any(|task| task.name.starts_with(filter)) {
+            return Err(format!(
+                "no matching task for {filter:?} in the selected suites"
+            ));
+        }
+    }
+    Ok(sources
+        .into_values()
+        .filter(|task| selected.is_empty() || selected.iter().any(|f| task.name.starts_with(f)))
+        .collect())
+}
+
+impl TaskSource {
+    fn load(self) -> Result<Task, String> {
+        let input = self.dir.join("tests/3.in");
+        let out_file = self.dir.join("tests/3.out");
+        if !input.is_file() || !out_file.is_file() {
+            return Err(format!(
+                "{}: missing tests/3.in or 3.out; run {}",
+                self.name, self.suite.prepare
+            ));
+        }
+        let expected =
+            fingerprint(&out_file).map_err(|e| format!("{}: {e}", out_file.display()))?;
+        Ok(Task {
+            name: self.name,
+            suite: self.suite.name,
+            dir: self.dir,
+            input,
+            expected,
+        })
+    }
 }
 
 struct Stats {
@@ -558,10 +633,23 @@ fn main() {
 
 fn real_main() -> Result<(), String> {
     let args = parse_args();
-    let tasks = tasks(&args.tasks, &args.suites)?;
-    if tasks.is_empty() {
-        return Err("no matching tasks".into());
+    let suites = select_suites(&args.suites)?;
+    let sources = discover(&root(), &args.tasks, &suites)?;
+    if args.list {
+        for task in sources {
+            println!("{}\t{}", task.name, task.suite.name);
+        }
+        return Ok(());
     }
+    let profile = if args.tasks.is_empty() && suites == SUITES {
+        "full"
+    } else {
+        "subset"
+    };
+    let tasks: Vec<Task> = sources
+        .into_iter()
+        .map(TaskSource::load)
+        .collect::<Result<_, _>>()?;
     let work = std::env::temp_dir().join(format!("thorn-scorecard-{}", std::process::id()));
     // Private whatever the umask: thorn refuses a build cache under a directory others can write.
     #[cfg(unix)]
@@ -575,7 +663,7 @@ fn real_main() -> Result<(), String> {
     builder
         .create(&work)
         .map_err(|e| format!("{}: {e}", work.display()))?;
-    let result = measure(&args, &tasks, &work);
+    let result = measure(&args, &tasks, &work, profile);
     let _ = fs::remove_dir_all(&work);
     result
 }
@@ -602,6 +690,55 @@ struct Versus {
     build_ok: usize,
     worst_time: (f64, String),
     worst_memory: (f64, String),
+}
+
+#[derive(Clone, Copy)]
+struct Medians {
+    time: f64,
+    memory: f64,
+    build: Option<f64>,
+}
+
+impl Versus {
+    fn record(
+        &mut self,
+        task: &str,
+        ours: Medians,
+        reference: Medians,
+    ) -> (f64, f64, String, &'static str) {
+        let (tr, mr) = (ours.time / reference.time, ours.memory / reference.memory);
+        self.time.push(tr);
+        self.memory.push(mr);
+        let (time_ok, memory_ok) = (ours.time <= reference.time, ours.memory <= reference.memory);
+        self.time_ok += time_ok as usize;
+        self.memory_ok += memory_ok as usize;
+        if tr > self.worst_time.0 {
+            self.worst_time = (tr, task.into());
+        }
+        if mr > self.worst_memory.0 {
+            self.worst_memory = (mr, task.into());
+        }
+        let mut build_text = String::new();
+        let mut build_ok = None;
+        if let (Some(bt), Some(cb)) = (ours.build, reference.build) {
+            self.build.push(bt / cb);
+            self.build_ok += (bt <= cb) as usize;
+            build_ok = Some(bt <= cb);
+            build_text = format!(" {:.2}x build", bt / cb);
+        }
+        let mark = if time_ok && memory_ok {
+            self.both.push(task.into());
+            if build_ok == Some(true) {
+                self.all.push(task.into());
+                " ALL"
+            } else {
+                " BOTH"
+            }
+        } else {
+            ""
+        };
+        (tr, mr, build_text, mark)
+    }
 }
 
 fn baseline_name(b: &str) -> &'static str {
@@ -653,7 +790,7 @@ fn build_command(
     }
 }
 
-fn measure(args: &Args, tasks: &[Task], work: &Path) -> Result<(), String> {
+fn measure(args: &Args, tasks: &[Task], work: &Path, profile: &str) -> Result<(), String> {
     let cxx = cxx();
     // Builds made here, then all builds: label -> executable per task.
     let mut compiled: Vec<String> = args.thorns.iter().map(|t| t.label.clone()).collect();
@@ -732,7 +869,9 @@ fn measure(args: &Args, tasks: &[Task], work: &Path) -> Result<(), String> {
     let floor = child::run(Path::new("/bin/true"), &tasks[0].input, &output)
         .map(|s| s.rss_kib)
         .unwrap_or(0);
-    let mut md = String::new();
+    let n = tasks.len();
+    println!("Scorecard: {n} tasks ({profile})");
+    let mut md = format!("Scorecard: {n} tasks ({profile})\n\n");
     let _ = writeln!(
         md,
         "| task | {} |",
@@ -801,37 +940,19 @@ fn measure(args: &Args, tasks: &[Task], work: &Path) -> Result<(), String> {
                 let v = summary
                     .entry((label.clone(), base.to_string()))
                     .or_default();
-                let (tr, mr) = (t / ct, m / cm);
-                v.time.push(tr);
-                v.memory.push(mr);
-                let (time_ok, memory_ok) = (t <= ct, m <= cm);
-                v.time_ok += time_ok as usize;
-                v.memory_ok += memory_ok as usize;
-                if tr > v.worst_time.0 {
-                    v.worst_time = (tr, task.name.clone());
-                }
-                if mr > v.worst_memory.0 {
-                    v.worst_memory = (mr, task.name.clone());
-                }
-                let mut build_text = String::new();
-                let mut build_ok = None;
-                if let (Some(bt), Some(cb)) = (bt, cb) {
-                    v.build.push(bt / cb);
-                    v.build_ok += (bt <= cb) as usize;
-                    build_ok = Some(bt <= cb);
-                    build_text = format!(" {:.2}x build", bt / cb);
-                }
-                let mark = if time_ok && memory_ok {
-                    v.both.push(task.name.clone());
-                    if build_ok == Some(true) {
-                        v.all.push(task.name.clone());
-                        " ALL"
-                    } else {
-                        " BOTH"
-                    }
-                } else {
-                    ""
-                };
+                let (tr, mr, build_text, mark) = v.record(
+                    &task.name,
+                    Medians {
+                        time: t,
+                        memory: m,
+                        build: bt,
+                    },
+                    Medians {
+                        time: ct,
+                        memory: cm,
+                        build: cb,
+                    },
+                );
                 let _ = write!(
                     line,
                     " | vs {} {tr:.2}x {mr:.2}x{build_text}{mark}",
@@ -911,7 +1032,6 @@ fn measure(args: &Args, tasks: &[Task], work: &Path) -> Result<(), String> {
         "\nfloor: /bin/true peaks at {:.2} MiB; machine busy {busy_before:.1?} before, {busy_after:.1?} after",
         floor as f64 / 1024.0
     );
-    let n = tasks.len();
     let mut sums = Vec::new();
     for label in compared(args) {
         let mut per_base = Vec::new();
@@ -1004,9 +1124,12 @@ fn measure(args: &Args, tasks: &[Task], work: &Path) -> Result<(), String> {
             })
             .collect();
         let doc = format!(
-            "{{\"schema\": 2, \"rounds\": {}, \"build_rounds\": {}, \"seed\": {}, \"pinned_cpu\": {}, \
+            "{{\"schema\": 2, \"profile\": {}, \"task_count\": {n}, \"output_checks\": {}, \
+             \"rounds\": {}, \"build_rounds\": {}, \"seed\": {}, \"pinned_cpu\": {}, \
              \"floor_true_kib\": {floor}, \"busy_before\": {busy_before:?}, \"busy_after\": {busy_after:?}, \
              \"cxx\": {}, \"rustc\": {}, \"thorn\": {{{}}}, \"summary\": {{{}}}, \"tasks\": [\n{}\n]}}\n",
+            json_str(profile),
+            n * labels.len() * (args.rounds + 1),
             args.rounds,
             args.build_rounds,
             args.seed,
@@ -1024,16 +1147,85 @@ fn measure(args: &Args, tasks: &[Task], work: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{select_suites, Normalised, SUITES};
+    use super::{
+        discover, geomean, root, select_suites, Medians, Normalised, TaskSource, Versus, SUITES,
+    };
 
     #[test]
-    fn expansion_is_opt_in_and_separate() {
-        assert_eq!(select_suites(&[]).unwrap(), SUITES[..2]);
-        assert_eq!(select_suites(&["phase4".into()]).unwrap(), [SUITES[1]]);
-        let expansion = "expansion".to_string();
-        let only = select_suites(std::slice::from_ref(&expansion)).unwrap();
-        assert_eq!(only, [SUITES[2]]);
-        assert!(select_suites(&[expansion, "phase1".into()]).is_err());
+    fn defaults_include_every_stock_task_once() {
+        let choices = select_suites(&[]).unwrap();
+        assert_eq!(choices, SUITES);
+        let tasks = discover(&root(), &[], &choices).unwrap();
+        assert_eq!(
+            tasks.iter().map(|t| t.id).collect::<Vec<_>>(),
+            (1..=41).collect::<Vec<_>>()
+        );
+        let names: std::collections::BTreeSet<_> = tasks.iter().map(|t| &t.name).collect();
+        assert_eq!(names.len(), 41);
+        assert_eq!(tasks[38].name, "39-message-index");
+        assert_eq!(tasks[39].name, "40-cycle-audit");
+        assert_eq!(tasks[40].name, "41-stereo-meter");
+    }
+
+    #[test]
+    fn filters_are_validated_and_may_be_combined() {
+        let names = ["expansion".into(), "phase4".into(), "expansion".into()];
+        let choices = select_suites(&names).unwrap();
+        assert_eq!(choices, SUITES[1..]);
+        assert_eq!(discover(&root(), &[], &choices).unwrap().len(), 19);
+        let before = select_suites(&["phase1".into(), "phase4".into()]).unwrap();
+        assert_eq!(discover(&root(), &[], &before).unwrap().len(), 38);
+        assert!(discover(&root(), &["01".into()], &choices).is_err());
+        assert!(select_suites(&["bogus".into(), "phase4".into()]).is_err());
+    }
+
+    #[test]
+    fn unprepared_fixture_is_an_error_not_a_skipped_task() {
+        let absent = TaskSource {
+            id: 39,
+            name: "39-message-index".into(),
+            dir: root().join("bench/tasks-extended/nonexistent"),
+            suite: SUITES[2],
+        };
+        assert!(
+            matches!(absent.load(), Err(msg) if msg.contains("run python bench/prepare_large.py"))
+        );
+    }
+
+    #[test]
+    fn aggregate_counts_and_geomean_include_the_three_losses() {
+        let stock = discover(&root(), &[], &SUITES).unwrap();
+        let reference = Medians {
+            time: 2.0,
+            memory: 2.0,
+            build: Some(2.0),
+        };
+        let mut total = Versus::default();
+        for task in stock {
+            let time = if task.id <= 38 {
+                1.0
+            } else {
+                (task.id - 36) as f64
+            };
+            let ours = Medians {
+                time,
+                memory: time,
+                build: Some(time),
+            };
+            total.record(&task.name, ours, reference);
+        }
+        assert_eq!(
+            (total.time_ok, total.memory_ok, total.build_ok),
+            (38, 38, 38)
+        );
+        assert_eq!(
+            (total.time.len(), total.memory.len(), total.build.len()),
+            (41, 41, 41)
+        );
+        assert_eq!((total.both.len(), total.all.len()), (38, 38));
+        assert_eq!(total.worst_time, (2.5, "41-stereo-meter".into()));
+        let expected = (0.5_f64.powi(38) * 1.5 * 2.0 * 2.5).powf(1.0 / 41.0);
+        assert!((geomean(&total.time) - expected).abs() < 1e-12);
     }
 
     fn norm(s: &str) -> (u64, u64) {

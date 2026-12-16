@@ -1,7 +1,9 @@
 # Expansion 1: three new single-core workloads
 
-These are **not** part of the original 38, the token corpus or the Pitwall
-server trial. No combined score. Run `scorecard --suite expansion` explicitly.
+These are tasks **39–41 in the default 41-program scorecard**. See the
+[full inventory](../README.md) and [current results](../report/current-scorecard.md).
+Use `scorecard --suite expansion` only to inspect these three in isolation.
+They are not part of the historical Phase 1 token corpus or the Pitwall trial.
 All three time one complete, single-threaded process, including startup,
 parsing UTF-8 stdin and writing the report. They exercise mixed work not
 captured by the original tests; none measures isolated kernel throughput.
@@ -32,7 +34,9 @@ captured by the original tests; none measures isolated kernel throughput.
   `-C opt-level=3` as in the original scorecard. Toolchain-specific or tuned
   experiments must be separate controls, not replacements for these columns.
   One machine, at most 5% busy at preflight, same pinned CPU for all runs;
-  one warmup per language then 33 randomized paired rounds (seed 3941).
+  one warmup per language then 33 randomized paired rounds. Seed 3941
+  reproduces the historical three-program pilot; the combined [41-program
+  protocol](../README.md) uses seed 38831.
   Require the scorecard's output check on every run. Report each median
   process wall time, kernel peak RSS and median of three randomized fresh
   executable builds (runtime primed, build CPU not pinned). Report Thorn's
