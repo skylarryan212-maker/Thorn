@@ -1,0 +1,25 @@
+taps=[-1,-2,-3,-4,-5,-6,-7,-8,153,-8,-7,-6,-5,-4,-3,-2,-1]
+left=[0]*17;right=[0]*17;head=0
+n=0;peakl=0;peakr=0;clips=0;energy=0;weighted=0
+for line in stdin.lines:
+ sx,sy=line.split
+ left[head]=int(sx)
+ right[head]=int(sy)
+ l=0;r=0;p=head
+ for k in taps:
+  l+=left[p]*k
+  r+=right[p]*k
+  p=p==0?16:p-1
+ head=(head+1)%17
+ x=(7*l+r)//648;y=(7*r+l)//648
+ a=min(32767,max(-32768,x));b=min(32767,max(-32768,y))
+ n+=1
+ peakl=max(peakl,abs(a));peakr=max(peakr,abs(b))
+ if a!=x:clips+=1
+ if b!=y:clips+=1
+ energy+=a*a+b*b
+ weighted+=n*(a+3*b)
+ if n==1024:
+  print(n,peakl,peakr,clips,energy,weighted)
+  n=0;peakl=0;peakr=0;clips=0;energy=0;weighted=0
+if n:print(n,peakl,peakr,clips,energy,weighted)

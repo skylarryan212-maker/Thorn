@@ -5,12 +5,13 @@
 //! ```text
 //! cargo build --release -p thorn-scorecard
 //! nice -n 10 target/release/scorecard --pin 4 [--rounds 11] [--build-rounds 3] [-t 07 ...]
-//!     [--suite phase1|phase4] [--thorn LABEL=PATH[,FLAG...] ...] [--no-rust] [--json OUT.json]
+//!     [--suite phase1|phase4|expansion] [--thorn LABEL=PATH[,FLAG...] ...] [--no-rust] [--json OUT.json]
 //!     [--md OUT.md]
 //! ```
 //!
 //! Tasks come from `bench/tasks` (suite `phase1`, the frozen Phase 1 corpus) and
 //! `bench/tasks-phase4` (suite `phase4`, larger tasks added in Phase 4); `--suite` picks one.
+//! The three `bench/tasks-extended` programs run separately, only with `--suite expansion`.
 //!
 //! Builds use the same commands as `bench/run.py`: `thorn build`, `$CXX` (else clang++ or g++)
 //! with `-O2 -std=c++17`, and `rustc -C opt-level=3`. Without `--thorn`, the Thorn build is this
@@ -433,21 +434,42 @@ struct Task {
 }
 
 /// The task directories: (suite, directory, how to make its large inputs).
-const SUITES: [(&str, &str, &str); 2] = [
+type Suite = (&'static str, &'static str, &'static str);
+
+const SUITES: [Suite; 3] = [
     ("phase1", "bench/tasks", "python bench/prepare_large.py"),
     (
         "phase4",
         "bench/tasks-phase4",
         "cargo run --release -p thorn-scorecard --bin gen-inputs",
     ),
+    (
+        "expansion",
+        "bench/tasks-extended",
+        "python bench/tasks-extended/fixtures.py --prepare",
+    ),
 ];
+
+// Keep the original 38 as the default, even when expansion inputs exist.
+fn select_suites(names: &[String]) -> Result<Vec<Suite>, String> {
+    if names.iter().any(|s| s == "expansion") && names.iter().any(|s| s != "expansion") {
+        return Err("run --suite expansion separately from the original scorecard".into());
+    }
+    Ok(SUITES
+        .into_iter()
+        .filter(|(name, _, _)| {
+            if names.is_empty() {
+                *name != "expansion"
+            } else {
+                names.iter().any(|s| s == name)
+            }
+        })
+        .collect())
+}
 
 fn tasks(selected: &[String], suites: &[String]) -> Result<Vec<Task>, String> {
     let mut out = Vec::new();
-    for (suite, rel, prepare) in SUITES {
-        if !suites.is_empty() && !suites.iter().any(|s| s == suite) {
-            continue;
-        }
+    for (suite, rel, prepare) in select_suites(suites)? {
         let dir = root().join(rel);
         if !dir.is_dir() {
             continue;
@@ -1002,7 +1024,17 @@ fn measure(args: &Args, tasks: &[Task], work: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::Normalised;
+    use super::{select_suites, Normalised, SUITES};
+
+    #[test]
+    fn expansion_is_opt_in_and_separate() {
+        assert_eq!(select_suites(&[]).unwrap(), SUITES[..2]);
+        assert_eq!(select_suites(&["phase4".into()]).unwrap(), [SUITES[1]]);
+        let expansion = "expansion".to_string();
+        let only = select_suites(std::slice::from_ref(&expansion)).unwrap();
+        assert_eq!(only, [SUITES[2]]);
+        assert!(select_suites(&[expansion, "phase1".into()]).is_err());
+    }
 
     fn norm(s: &str) -> (u64, u64) {
         let mut n = Normalised::new();
