@@ -1,10 +1,8 @@
 # Phase 4: first separate expansion baseline
 
-The original scorecard has 38 programs. After work on those programs, we
-wanted to know how well that performance carried over to unfamiliar work.
-These [three new tasks](../../bench/tasks-extended/README.md) are an opt-in
-development suite, **not** an extension of the original score or a change to
-any compiler, runtime, original program or language setting.
+This is the **historical three-program pilot**, measured separately before
+the default scorecard expanded from 38 to 41. The [current full scorecard](../../bench/report/current-scorecard.md) includes these three; no compiler,
+runtime, original program or language setting changed when they joined.
 
 The result was **three runtime losses to both Rust and C++**. Each solution
 performed the specified algorithm and passed all fixtures. The inputs are
@@ -94,5 +92,5 @@ The generator checks all nine hashes and creates only missing large inputs.
 The verifier builds the three native solutions and v1, then checks exact
 output with the Python reference (line-ending normalization only). The
 scorecard repeats its usual trailing-whitespace-insensitive output check on
-every invocation. Omitting `--suite` still selects only the original two
-suites. Mixing `expansion` with either of them is an error.
+every invocation. The explicit filter above reproduces the historical pilot only.
+Omitting `--suite` now selects the full 41-task scorecard.

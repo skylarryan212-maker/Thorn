@@ -1,6 +1,8 @@
-"""Measure complete processes, after warmup, in randomized paired blocks.
+"""Measure the historical 22-task multilingual corpus in randomized paired blocks.
 
-Example: python bench/measure.py --output bench/report/timings.json
+Use the Rust scorecard for the current 41-program Thorn/Rust/C++ comparison.
+
+Example: python bench/measure.py --phase1 --output bench/.work/phase1-timings.json
 Requires release thorn in target/release, rustc, Node, Python and a C++ compiler.
 No optional Python packages unless using the ziglang compiler fallback.
 """
@@ -82,19 +84,26 @@ def cpu():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--output", type=Path, required=True)
+    ap.add_argument("--phase1", action="store_true", help="run the historical 22-task, five-language subset")
+    ap.add_argument("--output", type=Path)
     ap.add_argument("--rounds", type=int, default=7)
     ap.add_argument("--seed", type=int, default=34501)
     ap.add_argument("--max-idle-busy", type=float, default=20,
                     help="maximum allowed median idle-probe busy percent; zero disables the guard")
     ap.add_argument("-t", "--task", action="append", help="optional task prefix (repeatable)")
     args = ap.parse_args()
+    if not args.phase1:
+        ap.error("the current benchmark is target/release/scorecard (all 41 tasks; see bench/README.md); "
+                 "pass --phase1 only for the historical five-language subset")
+    if args.output is None:
+        ap.error("--output is required with --phase1")
     if args.rounds < 3:
         ap.error("use at least three measured rounds")
-    tasks = run.tasks(args.task)
+    tasks = run.tasks(args.task, phase1_only=True)
     if not tasks:
         ap.error("no matching tasks")
     run.require_large(tasks)
+    print(f"Historical Phase 1 subset: {len(tasks)} tasks, not the full scorecard.", flush=True)
     build = {}
     for task in tasks:
         for key in LANGUAGES:
@@ -136,7 +145,7 @@ def main():
                               "system_busy_pct_during": busy(before, system_ticks())}
         print(task.name + ": " + ", ".join(f"{key} {statistics.median(m):.2f} ms" for key,m in rows.items()),
               flush=True)
-    data = {"schema": 1, "start_utc": start_utc, "seed": args.seed, "rounds": args.rounds,
+    data = {"schema": 1, "profile": "phase1-multilingual", "start_utc": start_utc, "seed": args.seed, "rounds": args.rounds,
             "idle_busy_pct_before": idle, "idle_busy_pct_after": [idle_reading() for _ in range(3)],
             "max_idle_busy": args.max_idle_busy, "os": platform.platform(), "cpu": cpu(),
             "logical_cpus": os.cpu_count(),

@@ -1,3 +1,9 @@
+# Current performance scorecard
+
+Start with the [full 41-program comparison](current-scorecard.md) and
+[benchmark inventory and setup](../README.md). Reports below are historical
+snapshots and may use smaller suites or different measurement profiles.
+
 # Phase 1 evidence
 
 Run `python bench/prepare_large.py` before repeating the full checks or timings. See the [reproduction instructions](../../README.md#reproduce-the-research).

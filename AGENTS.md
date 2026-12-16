@@ -101,7 +101,7 @@ Give the reviewer the code, data and reproduction commands, **not your conclusio
 - Write baselines the way a strong engineer would ship them in that language ([bench/tasks/README.md](bench/tasks/README.md)), and keep the automatically minified Python control. Never weaken a baseline to make Thorn look better.
 - Expected outputs come from agreement between independent implementations (`bench/run.py consensus`). Never edit an expected output to make a solution pass.
 - Validate language decisions on **held-out** tasks, frozen before anyone solves them in Thorn. Disclose any builtin added while solving a measured task.
-- Time only on an idle machine, with every language on the same machine in randomized order ([bench/measure.py](bench/measure.py)). Never compare timings across machines.
+- Time only on an idle machine, with every language on the same machine in randomized order ([default benchmark setup](bench/README.md)). Never compare timings across machines.
 
 ### Engineering rules
 
@@ -158,10 +158,11 @@ compiler/              the thorn compiler: Rust, no dependencies
 spec/thorn.md          the language reference: what a model reads to learn Thorn (v1; v0 is at 9be90f7)
 tests/                 golden tests: run/, panic/, fail/; the same under tests/v1/ for --v1
 examples/              small example programs
+bench/README.md        current benchmark inventory, setup and comparison profiles
 bench/                 benchmark corpus and tools
   tasks/NN-name/       task.md, tests/*.in and *.out, sol.{py,js,rs,cpp,jelly,th}
   tasks-phase4/NN-name/ sixteen larger Phase 4 tasks (23-38): sol.{py,rs,cpp,th}; tests/3.in is generated
-  tasks-extended/      opt-in scorecard expansion (39-41); separate from the original 38
+  tasks-extended/      default scorecard tasks 39–41; generated large inputs
   features/            pairs of programs doing the same work the v0 way and the v1 way
   compare.py           times another compiler against this one, v0 against v1, and reference-count variants
   run.py               build, check and time solutions; derive outputs by consensus
@@ -173,7 +174,7 @@ bench/                 benchmark corpus and tools
   tokens/              tokenizer registry, counter, report generator, syntax probe
   report/              published evidence: tokens, timings, Jelly outcomes
   gen_inputs.py        deterministic test inputs
-  prepare_large.py     fetches the large fixtures (release phase-1-fixtures-v1) and checks their SHA-256
+  prepare_large.py     verifies Phase 1 fixture hashes and prepares tasks 39–41
   jelly_utf8.py        runs the pinned Jelly interpreter with UTF-8 output on every OS
   test_harness.py      tests for the benchmark tools themselves
 eval/                  Phase 2 agent evaluation; eval/phase3/ holds the Phase 3 learnability pilot, eval/phase6/ the Phase 6 long-session study
@@ -284,8 +285,8 @@ A v0 program either means the same under `--v1` or fails to compile with the fix
   - The `&` rule for top-level variables, type inference across modules and the checking of generic functions all need the whole program. Functions that nothing calls are not checked. Separate compilation must revisit all of this.
   - Changing a loop variable or a `match` binding changes only a copy, and nothing warns yet.
   - Deep recursion ends the program with a signal instead of a panic message.
-- **Speed against C++ and Rust** ([latest report](bench/report/phase4-run-time.md)): over the 22 Phase 1 tasks, 1.03× C++'s time and 0.59× its peak memory, and 1.25× Rust's time and 0.75× its memory (geometric means); 11 tasks are at or below Rust in both. On the 16 larger Phase 4 tasks, 1.50× Rust's time and 1.49× its memory, and one (knapsack) is at or below Rust in both. The report gives the causes: checked arithmetic where Rust's release builds wrap, input kept as one string per line or token, loops the guarded-loop proof does not cover, 64-bit int lists, allocation per element.
-- **Build time:** 0.85× Rust's and 0.53× C++'s over the 38 tasks, at or below Rust on 26 in the latest run (27 with maze measured over nine builds) and C++ on all 38. The first build on a machine also compiles the runtime (about 0.5 s).
+- **Speed against C++ and Rust**: see the [current 41-task scorecard](bench/report/current-scorecard.md). The historical [Phase 4 guarded-loop report](bench/report/phase4-run-time.md) found: over the 22 Phase 1 tasks, 1.03× C++'s time and 0.59× its peak memory, and 1.25× Rust's time and 0.75× its memory (geometric means); 11 tasks are at or below Rust in both. On the 16 larger Phase 4 tasks, 1.50× Rust's time and 1.49× its memory, and one (knapsack) is at or below Rust in both. The report gives the causes: checked arithmetic where Rust's release builds wrap, input kept as one string per line or token, loops the guarded-loop proof does not cover, 64-bit int lists, allocation per element.
+- **Historical build time ([Phase 4 build study](bench/report/phase4-build-time.md)):** 0.85× Rust's and 0.53× C++'s over 38 tasks, at or below Rust on 26 in that run (27 with maze measured over nine builds) and C++ on all 38. The first build on a machine also compiles the runtime (about 0.5 s).
 - **Performance:** read-only parameters are borrowed and `x=f(..x..)` hands the value over, but locals, loop variables and temporaries still count references, and nothing removes copy-on-write checks outside loops that the guarded-loop proof accepts (no elision or uniqueness analysis). That proof covers loops over several lists with affine indexes, ASCII character comparisons and carried recurrences, but not loops that only read, call anything or index by a value read from a list. There is no optimizing IR between the typed IR and C. Two v1 features cost time ([phase3-runtime.md](bench/report/phase3-runtime.md)):
   - Calls through function values cannot be inlined: 1.42 times as long as a branch on independent calls.
   - Results passed up through real calls take 1.20 times as long as v0's sentinel values. Half of that is a stack-protector check, which zeroing the result temporaries brings in.
@@ -344,7 +345,7 @@ Hold the **review checkpoint** before spec v1 is merged.
 
 ### Phase 4: Compiler v1, speed
 
-[Three additional workloads and reproduction steps](docs/research/phase-4-expansion.md) are available via `scorecard --suite expansion`. The default 38 are unchanged. All three new programs took longer than Rust and C++ in the first run.
+The [default scorecard](bench/report/current-scorecard.md) covers all 41 benchmarks together, including Message Index, Cycle Audit and Stereo Meter. The [benchmark inventory](bench/README.md) lists the three diagnostic groups and separate application and system trials. Keep losses in the full score.
 
 **Status:** ongoing, no longer the priority. Since 2026-12-11 Phase 5 comes first, and this phase continues as improvements listed in [#38](https://github.com/skylarryan212-maker/Thorn/issues/38), each measured against main as below.
 
@@ -519,20 +520,20 @@ THORN_CC="gcc -fsanitize=undefined,float-cast-overflow -fno-sanitize-recover=all
 
 # Benchmarks, in a Python virtual environment:
 python -m pip install -r bench/requirements.txt
-python bench/prepare_large.py                      # download and verify the large fixtures
+python bench/prepare_large.py                      # restore Phase 1 and prepare tasks 39–41
 # Or restore offline from a separate checkout with prepared Phase 1 outputs:
 # python bench/prepare_large.py --from-worktree ../prepared-thorn
 python bench/test_harness.py WorktreeFixtures      # focused offline checks (stdlib only)
-cargo build --release -p thorn-scorecard
+cargo build --release -p thorn -p thorn-scorecard
 cargo run --release -p thorn-scorecard --bin gen-inputs   # write the Phase 4 tasks' large inputs
-nice -n 10 target/release/scorecard --pin 4 --rounds 11 --build-rounds 3 --json bench/.work/scorecard.json
+nice -n 10 target/release/scorecard --pin 4 --rounds 11 --build-rounds 3 --json scorecard.json
                                                    # idle machine: time, peak memory and build time against
-                                                   # C++ and Rust; --suite phase1|phase4 picks the tasks
-python bench/run.py check -l th --large            # Thorn against every fixture
+                                                   # C++ and Rust, all 41 by default; --suite selects a subset
+python bench/run.py check --phase1 -l th --large            # Thorn against historical Phase 1 fixtures
 python bench/test_harness.py
 python bench/tokens/report.py --check              # the token report still matches the sources
-python bench/run.py check -l jelly --large         # slow; exits nonzero when a fixture times out
-python bench/measure.py --rounds 7 --output bench/.work/local-timings.json   # idle machine only
+python bench/run.py check --phase1 -l jelly --large         # slow; exits nonzero when a fixture times out
+python bench/measure.py --phase1 --rounds 7 --output bench/.work/local-timings.json   # idle machine only
 python bench/compare.py --baseline OTHER/target/release/thorn   # another compiler, and v0 against v1
 python bench/compare.py --rc-variants              # plain, atomic and Lean-style reference counts
 python eval/phase3/summarize.py                    # the Phase 3 pilot's tables
