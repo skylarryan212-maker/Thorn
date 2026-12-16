@@ -1,0 +1,11 @@
+# Mix direct and ordinary conversions, indexed stores, a shared snapshot
+# and an index changed by the first conversion in the same row.
+data=[0,0];before=data
+for row in stdin.lines[1:]:
+ a,b,c=row.split
+ slot=int(a)
+ data[slot]=int(b)
+ total=int(c)
+ if total<0:continue
+ print(data,total)
+print(before)

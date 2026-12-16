@@ -1,0 +1,9 @@
+# panic: integer overflow in +
+# The later negative term would cancel. Check the original order.
+weights=[1,1,-1,0,0,0,0,0]
+a=[1,1,9223372036854775807,0,0,0,0,0]
+p=2;s=0
+for k in weights:
+ s+=a[p]*k
+ p=p==0?7:p-1
+print(s)

@@ -349,6 +349,8 @@ The [default scorecard](bench/report/current-scorecard.md) covers all 41 benchma
 
 **Status:** ongoing, no longer the priority. Since 2026-12-11 Phase 5 comes first, and this phase continues as improvements listed in [#38](https://github.com/skylarryan212-maker/Thorn/issues/38), each measured against main as below.
 
+[Streamed decimal rows and circular integer products](docs/research/phase-4-stereo-meter.md) cut Stereo Meter from 19.03 to 8.54 ms on Linux x86-64 with GCC and AVX2 vs 10.35 ms in repository Rust. Peak RSS stayed flat. Primed builds cost about 33 ms more, tiny inputs slowed down and tuned streaming Rust still won. The other 40 programs emitted identical C.
+
 [Signed products in bounded contractions](docs/research/phase-4-contraction-products.md) cut Matrix Multiply from 31.96 to 14.30 ms on Linux x86-64 with AVX2 and GCC, versus 31.11 ms for repository Rust and 15.34 ms for Rust using the same approach. Peak RSS changed by 4 KiB, primed GCC builds cost about 18 ms more, and tiny inputs can cost more. No other suite program's GCC or Clang loaded image changed. Fixture-specific i32 Rust with native targeting remains faster.
 
 [Adaptive private integer-pair heaps](docs/research/phase-4-pair-bins.md) cut Shortest Paths from 230.92 to 91.85 ms on Linux/GCC versus 110.44 ms for repository Rust. Peak RSS rose 256 KiB, primed GCC builds cost about 59 ms more, and some small or short-lived heaps slowed down. Other 37 GCC and Clang loaded images were unchanged. Rust using the same storage idea and its stricter queue policy still won.

@@ -28,10 +28,12 @@ mod numeric_columns;
 mod packed_heap;
 mod pairwise;
 mod recursive_loop;
+mod ring;
 mod scatter;
 mod score_fold;
 mod split_prefix;
 mod stencil;
+mod stream_row;
 mod symbols;
 mod tasks;
 mod templates;
@@ -763,6 +765,14 @@ struct StencilVerdict<'f> {
     verdict: String,
     h: String,
     w: String,
+}
+
+struct Unpack<'a> {
+    src: &'a TExpr,
+    sep: Option<&'a TExpr>,
+    targets: Vec<LocalId>,
+    fail: &'a TStmt,
+    line: usize,
 }
 
 struct Fx<'f> {
@@ -2990,9 +3000,8 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
 
     /// `a,b,c=s.split(sep)` on local strings, which the checker lowers to `t=s.split(sep)`,
     /// `if t.len!=3: panic(...)` and `a=t[0]` ...: each piece goes straight into its variable,
-    /// reusing the variable's buffer when nothing else holds it, and no list is built. Returns
-    /// how many statements it replaced.
-    fn split_unpack(&mut self, fx: &mut Fx<'a>, ss: &'a [TStmt]) -> Option<usize> {
+    /// reusing the variable's buffer when nothing else holds it, and no list is built.
+    fn unpack_plan(&self, fx: &Fx<'a>, ss: &'a [TStmt]) -> Option<Unpack<'a>> {
         let TStmt::Assign(
             TPlace {
                 kind: TPlaceKind::Local(tmp),
@@ -3079,7 +3088,24 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         if uses != n + 2 {
             return None;
         }
-        let line = self.line(value.span);
+        Some(Unpack {
+            src,
+            sep,
+            targets,
+            fail,
+            line: self.line(value.span),
+        })
+    }
+
+    fn split_unpack(&mut self, fx: &mut Fx<'a>, ss: &'a [TStmt]) -> Option<usize> {
+        let Unpack {
+            src,
+            sep,
+            targets,
+            fail,
+            line,
+        } = self.unpack_plan(fx, ss)?;
+        let n = targets.len();
         fx.frames.push(vec![]);
         // The source is evaluated before the separator. Keep its old value if
         // evaluating the separator or writing a piece can change the local.
@@ -4545,6 +4571,9 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
     }
 
     fn for_stmt(&mut self, fx: &mut Fx<'a>, header: &'a TFor, body: &'a TBlock) {
+        if self.emit_ring(fx, header, body).is_some() {
+            return;
+        }
         if let Some(plan) = finite_map::prove(&self.t, self.fns, header, body) {
             let cache = fx.tmp_plain("struct { unsigned char table[128]; unsigned state; }".into());
             let build_call = self.finite_builder(fx, &plan, &format!("{cache}.table"));
@@ -4946,6 +4975,9 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                 }
                 fx.line("for (;;) {");
                 fx.indent += 1;
+                if kind == "line" && self.stream_decimal_row(fx, list, *var, body).is_some() {
+                    return;
+                }
                 if kind == "ws" && split_prefix::streamed_word(&self.t, fx.f, list, *var, body) {
                     let word = fx.tmp_plain("RtWord".into());
                     fx.line(&format!(
