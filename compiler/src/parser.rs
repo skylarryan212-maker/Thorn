@@ -3,6 +3,7 @@
 use crate::ast::*;
 use crate::diag::{Diag, Result, Span};
 use crate::lexer::{describe, lex_at, lex_fragment, starts_expr, StrPart, Tok, Token};
+mod cursor;
 mod syntax_cache;
 pub use syntax_cache::{SyntaxCache, SyntaxStats};
 
@@ -43,6 +44,8 @@ pub(crate) fn parse_file_reusing(
         pos: 0,
         next_id,
         v1,
+        cursor: None,
+        in_rule: false,
     };
     p.program()
 }
@@ -59,6 +62,8 @@ struct Parser<'a, 'b> {
     next_id: &'b mut NodeId,
     /// Accept the v1 syntax: `?`, `??`, `&` parameters and arguments, `T!E`, `use`, `+%`.
     v1: bool,
+    cursor: Option<std::rc::Rc<cursor::Cursor>>,
+    in_rule: bool,
 }
 
 fn shifted(span: Span, base: u32) -> Span {
@@ -278,9 +283,23 @@ impl<'a, 'b> Parser<'a, 'b> {
     // ------------------------------------------------------------------ program structure
 
     fn program(&mut self) -> Result<Program> {
+        self.cursor_header()?;
         let mut prog = Program::default();
         while self.peek() != &Tok::Eof {
             match self.peek() {
+                _ if self.rule_head() => {
+                    if self.cursor.is_none() {
+                        return Err(Diag::new(
+                            self.span(),
+                            "parser rules need a parser directive at the start of a v1 file",
+                        ));
+                    }
+                    self.bump();
+                    self.in_rule = true;
+                    let def = self.fn_def();
+                    self.in_rule = false;
+                    prog.fns.push(def?);
+                }
                 Tok::Ident(w)
                     if w == "use" && self.v1 && matches!(self.peek_at(1), Tok::Ident(_)) =>
                 {
@@ -299,6 +318,9 @@ impl<'a, 'b> Parser<'a, 'b> {
                 Tok::Indent => return Err(Diag::new(self.span(), "unexpected indentation")),
                 _ => prog.main.stmts.extend(self.stmt_line()?),
             }
+        }
+        if let Some(cursor) = &self.cursor {
+            cursor.validate(&prog)?;
         }
         Ok(prog)
     }
@@ -355,9 +377,13 @@ impl<'a, 'b> Parser<'a, 'b> {
         let (name, name_span) = self.ident("function name")?;
         self.expect(&Tok::LParen, "`(`")?;
         let mut params = Vec::new();
+        if self.in_rule {
+            params.push(self.rule_param(name_span));
+        }
         while self.peek() != &Tok::RParen {
             let inout = self.v1 && self.eat(&Tok::Amp);
             let (pname, pspan) = self.ident("parameter name")?;
+            self.cursor_binding(&pname, pspan)?;
             let ty = if self.eat(&Tok::Colon) {
                 Some(self.type_expr()?)
             } else {
@@ -380,7 +406,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             None
         };
         self.expect(&Tok::Assign, "`=` before the function body")?;
-        let body = if self.peek() == &Tok::Newline {
+        let body = if self.in_rule || self.peek() == &Tok::Newline {
             self.block()?
         } else if matches!(self.peek(), Tok::If | Tok::Match) {
             let e = self.compound_expr()?;
@@ -576,6 +602,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         let mut stmts = Vec::new();
         while !matches!(self.peek(), Tok::Dedent | Tok::Eof) {
             if matches!(self.peek(), Tok::Type)
+                || self.rule_head()
                 || (matches!(self.peek(), Tok::Ident(_)) && self.is_fn_def())
             {
                 return Err(Diag::new(
@@ -616,10 +643,14 @@ impl<'a, 'b> Parser<'a, 'b> {
         }
     }
 
+    fn starts_compound(&self) -> bool {
+        matches!(self.peek(), Tok::If | Tok::Match) || self.cursor_arm("on")
+    }
+
     /// One logical line: a compound statement, or simple statements separated by `;`.
     fn stmt_line(&mut self) -> Result<Vec<Stmt>> {
         match self.peek() {
-            Tok::If | Tok::Match => {
+            _ if self.starts_compound() => {
                 let e = self.compound_expr()?;
                 Ok(vec![Stmt {
                     span: e.span,
@@ -641,6 +672,9 @@ impl<'a, 'b> Parser<'a, 'b> {
                 let mut vars = vec![self.ident("loop variable")?];
                 while self.eat(&Tok::Comma) {
                     vars.push(self.ident("loop variable")?);
+                }
+                for (name, span) in &vars {
+                    self.cursor_binding(name, *span)?;
                 }
                 self.expect(&Tok::In, "`in`")?;
                 let iter = self.expr()?;
@@ -683,6 +717,9 @@ impl<'a, 'b> Parser<'a, 'b> {
     /// A simple statement; the bool is true when it ended with a block-valued right-hand side
     /// (which consumed its own line ending).
     fn simple_stmt_or_compound(&mut self) -> Result<(Stmt, bool)> {
+        if let Some(stmt) = self.cursor_simple() {
+            return Ok((stmt, false));
+        }
         let lo = self.span();
         match self.peek() {
             Tok::Break => {
@@ -812,7 +849,7 @@ impl<'a, 'b> Parser<'a, 'b> {
 
     /// Right-hand side of `=` or `return`: an expression, a bare tuple, or a block-valued if/match.
     fn rhs(&mut self) -> Result<(Expr, bool)> {
-        if matches!(self.peek(), Tok::If | Tok::Match) {
+        if self.starts_compound() {
             return Ok((self.compound_expr()?, true));
         }
         Ok((self.expr_or_tuple()?, false))
@@ -866,24 +903,29 @@ impl<'a, 'b> Parser<'a, 'b> {
                 },
             ));
         }
-        self.expect(&Tok::If, "`if`")?;
-        let mut arms = Vec::new();
-        let cond = self.expr()?;
+        let cond = if self.cursor_arm("on") {
+            self.cursor_test()?
+        } else {
+            self.expect(&Tok::If, "`if`")?;
+            self.expr()?
+        };
         self.expect(&Tok::Colon, "`:` after the condition")?;
-        arms.push((cond, self.suite()?));
+        let mut arms = vec![(cond, self.suite()?)];
         let mut els = None;
         loop {
-            if self.eat(&Tok::Elif) {
-                let cond = self.expr()?;
-                self.expect(&Tok::Colon, "`:` after the condition")?;
-                arms.push((cond, self.suite()?));
-            } else if self.eat(&Tok::Else) {
-                self.expect(&Tok::Colon, "`:` after `else`")?;
-                els = Some(self.suite()?);
-                break;
+            let cond = if self.eat(&Tok::Elif) {
+                self.expr()?
+            } else if self.cursor_arm("otherwise") {
+                self.cursor_test()?
             } else {
+                if self.eat(&Tok::Else) {
+                    self.expect(&Tok::Colon, "`:` after `else`")?;
+                    els = Some(self.suite()?);
+                }
                 break;
-            }
+            };
+            self.expect(&Tok::Colon, "`:` after the condition")?;
+            arms.push((cond, self.suite()?));
         }
         let span = lo.to(arms[0].0.span);
         Ok(self.mk(span, ExprKind::If { arms, els }))
@@ -961,6 +1003,7 @@ impl<'a, 'b> Parser<'a, 'b> {
                     }
                     return Ok(Pattern::Variant(name, subs, span.to(self.prev_span())));
                 }
+                self.cursor_binding(&name, span)?;
                 Ok(Pattern::Bind(name, span))
             }
             Tok::LParen => {
@@ -1263,6 +1306,8 @@ impl<'a, 'b> Parser<'a, 'b> {
                                 pos: 0,
                                 next_id: self.next_id,
                                 v1: self.v1,
+                                cursor: self.cursor.clone(),
+                                in_rule: self.in_rule,
                             };
                             let e = sub.expr()?;
                             if sub.peek() != &Tok::Eof {
@@ -1278,6 +1323,9 @@ impl<'a, 'b> Parser<'a, 'b> {
                 self.bump();
                 if name == "_" {
                     return Ok(self.mk(span, ExprKind::Placeholder));
+                }
+                if let Some(e) = self.cursor_name(&name, span)? {
+                    return Ok(e);
                 }
                 Ok(self.mk(span, ExprKind::Name(name)))
             }
@@ -1347,7 +1395,9 @@ impl<'a, 'b> Parser<'a, 'b> {
         if explicit {
             let mut params = Vec::new();
             while self.peek() != &Tok::Arrow {
-                params.push(self.ident("parameter name")?);
+                let (name, span) = self.ident("parameter name")?;
+                self.cursor_binding(&name, span)?;
+                params.push((name, span));
                 self.eat(&Tok::Comma);
             }
             self.bump();

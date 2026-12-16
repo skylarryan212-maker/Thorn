@@ -101,6 +101,13 @@ def verify(work, original, stage, env, web):
     subprocess.run([stage, "check", "--v1", "bootstrap/engine.th"],
                    env=env, cwd=ROOT, check=True, timeout=90)
     print("Stage-2 checked its own compiler source", flush=True)
+    cursor = work / "cursor-hosted-only.th"
+    shutil.copyfile(ROOT / "compiler/tests/fixtures/cursor_rules.th.txt", cursor)
+    restricted = subprocess.run([stage, "check", "--v1", "--diagnostic-format=json", cursor],
+                                env=env, timeout=30, capture_output=True)
+    if restricted.returncode != 1 or b"parser cursor notation is not supported" not in restricted.stdout:
+        raise RuntimeError("standalone parser must explicitly reject hosted-only cursor notation")
+    print("Stage-2 reports the hosted-only cursor boundary", flush=True)
     control(work, stage, env)
     semantics.verify(ROOT, work, stage, original, env)
     # Compare classifications and actual structured error payloads, not
