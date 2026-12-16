@@ -1,7 +1,7 @@
 lines=stdin.lines
 dn,qn=lines[0].split
 n=int(dn);q=int(qn)
-index={};good=0;words=0;postings=0
+index:{str:[int]}={};good=0;words=0;postings=0
 for id in range(1,n+1):
  fields=lines[id].split("|")
  if fields.len!=2||fields[0] !in ["I","W","E"]:continue
