@@ -1,0 +1,29 @@
+# Map and list copies, deleted slots and the split operand stay live.
+bins={"a":[3],"z":[8]}
+bins.pop("z")
+old=bins
+row=bins["a"]
+s="a a　a\té é　港 🚦 z b c d e f g　a"
+n=0
+for k in s.replace("　"," ").split:
+ n+=1
+ s="new"
+ if k !in bins||bins[k][-1]!=7:
+  bins[k].push(7)
+print(n,s,bins,old,row)
+# Replace matches can start with whitespace or overlap. Split uses ASCII
+# space controls only; a nonbreaking space is still word content.
+seen:{str:[int]}={}
+for item in "m xq x xA B".replace(" x","\t").split:
+ if item !in seen:seen[item].push(2)
+for x in "babababa cabaaba".replace("aba"," ").split:
+ if x !in seen||seen[x].len<2&&seen[x][0]!=3:seen[x].push(3)
+print(seen)
+i=0
+for v in "a y w d".split:
+ i+=1
+ if i==1:continue
+ if v !in seen:
+  seen[v].push(i)
+  if i==3:break
+print(i,seen)

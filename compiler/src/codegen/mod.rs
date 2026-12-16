@@ -40,6 +40,7 @@ mod tasks;
 mod templates;
 mod text_run;
 mod unicode_view;
+mod word_entry;
 mod word_lists;
 
 use crate::ast::{BinOp, UnOp};
@@ -861,8 +862,8 @@ struct Fx<'f> {
     direct_range: Option<&'f TFor>,
     stencil_attempts: u8,
     first_stencil: Option<StencilVerdict<'f>>,
-    /// Precomputed filtered equality results remain visible across nested statement emission.
-    filtered_equality: Vec<(&'f TExpr, String)>,
+    /// Precomputed expressions (by node identity) visible across nested statement emission.
+    precomputed: Vec<(&'f TExpr, String)>,
     /// Open `switch` statements of integer matches: the loop depth each was opened at, the label
     /// a `break` of that loop jumps to (a C `break` would only leave the switch), and whether one
     /// did.
@@ -2079,7 +2080,7 @@ static inline void str_{k}(Str *sb, {c} x) {{ repr_{k}(sb, x); }}"
             direct_range: None,
             stencil_attempts: 8,
             first_stencil: None,
-            filtered_equality: vec![],
+            precomputed: vec![],
             switches: Vec::new(),
             labels: 0,
         };
@@ -2784,9 +2785,9 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
         fx.line(&format!("release_{k}({list}); {list} = NULL;"));
         fx.indent -= 1;
         fx.line("}");
-        fx.filtered_equality.push((p.equality, result));
+        fx.precomputed.push((p.equality, result));
         self.stmt(fx, &ss[1]);
-        fx.filtered_equality.pop();
+        fx.precomputed.pop();
         Some(())
     }
 
@@ -5029,6 +5030,12 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
                 // input and separator alive even if a binder or body replaces
                 // either variable. This does not opt into block-wise stdin.
                 let (kind, s, sep) = string_pieces(list).unwrap();
+                if kind == "ws"
+                    && matches!(header, TFor::List { .. })
+                    && self.word_entry_loop(fx, *var, list, s, body).is_some()
+                {
+                    return;
+                }
                 let Seq::Pieces { kind, src, sep } =
                     self.open_pieces(fx, kind, s, sep, self.line(list.span))
                 else {
@@ -5696,7 +5703,7 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
     }
 
     fn expr_inner(&mut self, fx: &mut Fx<'a>, e: &'a TExpr) -> Val {
-        if let Some(v) = fx.filtered_equality(e) {
+        if let Some(v) = fx.precomputed(e) {
             return v;
         }
         let line = self.line(e.span);
@@ -6586,7 +6593,7 @@ static void {name}({c} *list, Str src, int64_t *at, int64_t idx) {{
 
     /// Recognize an immediately consumed `xs == xs.rev` with reflexive element equality.
     fn eq_rev_condition(&mut self, fx: &Fx<'a>, cond: &TExpr) -> Option<Val> {
-        if let Some(v) = fx.filtered_equality(cond) {
+        if let Some(v) = fx.precomputed(cond) {
             return Some(v);
         }
         let TExprKind::Binary(BinOp::Eq, a, b) = &cond.kind else {
@@ -9115,8 +9122,8 @@ impl Fx<'_> {
         Some((c.view.clone(), c.plan.slot(idx)?))
     }
 
-    fn filtered_equality(&self, e: &TExpr) -> Option<Val> {
-        self.filtered_equality
+    fn precomputed(&self, e: &TExpr) -> Option<Val> {
+        self.precomputed
             .iter()
             .rev()
             .find(|(target, _)| std::ptr::eq(*target, e))

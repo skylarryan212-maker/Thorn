@@ -1,0 +1,6 @@
+# panic: integer overflow in +
+b:{str:[int]}={"key":[]}
+n=9223372036854775807
+for k in "key".split:
+ n+=1
+ if k !in b||b[k][-1]!=0:b[k].push(0)

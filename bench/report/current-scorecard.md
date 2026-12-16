@@ -1,116 +1,117 @@
 # Thorn performance: the default 41 programs
 
 Linux x86-64 AMD EPYC 9V74, GCC/G++ 14.2.0, rustc 1.92.0, December 16,
-2026 UTC. The compiler now recognizes [indexed decimal rows and private
-bucket appends](../../docs/research/phase-4-cycle-audit.md). The runner,
-all 41 programs and their inputs are unchanged. The earlier
-[39/41 result vs Rust](https://github.com/skylarryan212-maker/Thorn/blob/8bc338803d91e32d18b53cadda9f82f40f524862/bench/report/current-scorecard.md)
-is a separate run. [Inventory and setup](../README.md) · [Raw rounds](current-scorecard.json).
+2026 UTC. The compiler now [borrows split words for guarded map appends](../../docs/research/phase-4-message-index.md).
+The runner, all 41 programs and their inputs are unchanged.
+[Previous scorecard](https://github.com/skylarryan212-maker/Thorn/blob/2c9aa7bdac64af24f79ce1de4c12db214b25fc0a/bench/report/current-scorecard.md)
+· [Inventory and setup](../README.md) · [Raw rounds](current-scorecard.json).
 
 ## All 41 together
 
 Whole processes with stock release builds: default Thorn with GCC, C++17
 G++ `-O2`, Rust 2021 `-C opt-level=3`. One warmup and 33 randomized
-rounds per workload on CPU 8, seed 40873. **5,576/5,576 output checks
+rounds per workload on CPU 8, seed 39873. **5,576/5,576 output checks
 passed**, including both Thorn builds. Build medians use three fresh
-executables with the runtime already compiled, not installation or the
-first build. The first program build with empty Thorn caches took
-1,074 ms. Peak sampled background load was 0.33%.
+executables with the runtime already compiled. With empty Thorn caches
+the first program build took 933 ms. Peak sampled background load was
+0.78%.
 
 | Baseline | Lower or tied runtime | Lower or tied peak RAM | Lower or tied primed build | Geomean time | Geomean RAM | Geomean build |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Rust | 40/41 | 33/41 | 14/41 | 0.714× | 0.699× | 1.114× |
-| C++ | 38/41 | 31/41 | 41/41 | 0.579× | 0.639× | 0.454× |
+| Rust | 41/41 | 33/41 | 19/41 | 0.707× | 0.696× | 1.049× |
+| C++ | 40/41 | 31/41 | 41/41 | 0.571× | 0.636× | 0.454× |
 
-Ratios are Thorn divided by the named baseline, with one equal weight per
-workload. They are geometric means of ratios of per-program medians, not
-a sum of milliseconds across programs. Lower is better. Runtime counts
-compare medians. Versus stock Rust, 39 wins are clear in the paired
-screen below. Message Index still takes longer. The Roman numerals test was too close to call.
-This compares the repository implementations and stated toolchains,
-not languages in general. Alternative representations can change the result.
+Counts compare per-program medians. Ratios divide Thorn by the named
+baseline (lower is better), then take the geometric mean with equal
+weight per program. Against stock Rust, **38 of 41** runtime differences
+clearly favor Thorn in the paired screen below.
+Too close to call in this run: 07-anagrams, 12-roman, 18-expr-eval.
+All three favored Thorn in both larger [repeats](../../docs/research/phase-4-message-index.md#rechecks-and-scope); those repeats do not replace the original medians.
+These results compare the repository programs under the stated flags,
+not languages in general or the fastest possible implementations.
 
 Each cell is **runtime ms / peak process RSS KiB / primed build ms**.
 
 | Workload | Thorn | Rust | C++ |
 | --- | ---: | ---: | ---: |
-| 01-fizzbuzz | 2.08 / 512 / 63.38 | 2.25 / 1,420 / 176.89 | 3.28 / 2,632 / 376.82 |
-| 02-primes | 9.24 / 5,376 / 126.71 | 19.83 / 5,768 / 158.13 | 22.19 / 2,176 / 347.06 |
-| 03-reverse-words | 5.80 / 768 / 97.50 | 8.10 / 1,804 / 157.78 | 15.77 / 2,660 / 430.17 |
-| 04-collatz | 8.69 / 4,480 / 75.05 | 10.28 / 4,744 / 133.89 | 8.59 / 5,504 / 381.50 |
-| 05-palindromes | 2.61 / 768 / 119.56 | 5.27 / 1,548 / 142.64 | 7.07 / 1,792 / 307.56 |
-| 06-rle | 3.98 / 768 / 178.86 | 7.66 / 1,932 / 140.34 | 5.47 / 2,176 / 331.24 |
-| 07-anagrams | 6.31 / 4,208 / 199.95 | 6.54 / 3,172 / 264.49 | 12.14 / 3,840 / 963.16 |
-| 08-brackets | 5.15 / 768 / 181.56 | 6.53 / 1,676 / 133.07 | 7.12 / 1,920 / 319.31 |
-| 09-caesar | 1.79 / 1,280 / 180.91 | 7.83 / 1,552 / 159.23 | 6.70 / 2,652 / 317.74 |
-| 10-base-convert | 4.03 / 768 / 115.23 | 4.44 / 1,164 / 183.80 | 5.70 / 1,920 / 335.62 |
-| 11-spiral | 2.88 / 3,072 / 183.53 | 4.19 / 4,496 / 186.37 | 9.39 / 3,512 / 424.59 |
-| 12-roman | 2.88 / 664 / 142.51 | 2.96 / 1,164 / 148.50 | 3.80 / 1,920 / 284.82 |
-| 13-word-freq | 36.84 / 23,740 / 176.42 | 45.45 / 10,896 / 229.66 | 53.46 / 17,136 / 713.31 |
-| 14-csv-report | 28.66 / 696 / 320.75 | 38.05 / 5,412 / 304.34 | 62.61 / 1,664 / 700.00 |
-| 15-log-analyzer | 13.03 / 704 / 256.30 | 17.45 / 8,220 / 264.07 | 14.33 / 1,536 / 912.86 |
-| 16-bank | 16.23 / 768 / 275.76 | 25.88 / 2,840 / 255.17 | 41.53 / 3,680 / 598.59 |
-| 17-grades | 9.56 / 1,408 / 327.21 | 11.71 / 2,740 / 286.17 | 25.16 / 2,176 / 998.38 |
-| 18-expr-eval | 7.00 / 768 / 402.62 | 7.46 / 1,168 / 226.12 | 7.44 / 2,176 / 519.80 |
-| 19-life | 3.52 / 768 / 304.52 | 11.84 / 1,040 / 212.53 | 5.23 / 1,792 / 475.18 |
-| 20-shortest-path | 108.33 / 13,804 / 369.93 | 131.99 / 8,848 / 154.99 | 173.17 / 8,352 / 534.14 |
-| 21-text-wrap | 9.65 / 5,600 / 162.16 | 10.83 / 7,184 / 203.56 | 14.53 / 3,680 / 417.37 |
-| 22-nbody | 8.65 / 780 / 269.62 | 9.97 / 1,056 / 196.76 | 15.35 / 1,664 / 429.07 |
-| 23-vm | 66.64 / 792 / 331.79 | 71.46 / 1,048 / 289.10 | 107.69 / 1,664 / 1059.48 |
-| 24-json | 40.48 / 8,960 / 361.00 | 44.75 / 9,248 / 289.99 | 48.31 / 17,136 / 881.80 |
-| 25-edit-distance | 34.24 / 1,024 / 274.19 | 51.36 / 1,296 / 162.75 | 77.11 / 1,792 / 420.73 |
-| 26-kmeans | 25.00 / 5,504 / 281.70 | 34.24 / 5,796 / 199.07 | 53.48 / 6,512 / 400.90 |
-| 27-orders | 41.94 / 7,680 / 504.99 | 43.21 / 7,220 / 522.83 | 59.14 / 9,452 / 1371.17 |
-| 28-mst | 38.14 / 28,044 / 189.24 | 42.44 / 19,348 / 186.11 | 88.06 / 20,076 / 441.24 |
-| 29-nqueens | 72.32 / 856 / 100.01 | 74.93 / 1,036 / 136.72 | 77.14 / 1,536 / 293.40 |
-| 30-maze | 32.62 / 23,568 / 266.75 | 50.50 / 25,232 / 180.27 | 52.45 / 28,272 / 447.33 |
-| 31-bigint | 59.25 / 876 / 281.80 | 75.82 / 1,044 / 236.51 | 75.71 / 1,792 / 520.34 |
-| 32-lru | 68.61 / 16,896 / 350.45 | 85.16 / 17,044 / 233.24 | 90.18 / 18,032 / 555.17 |
-| 33-topo | 52.62 / 14,920 / 289.67 | 59.30 / 15,036 / 209.59 | 83.31 / 17,260 / 651.65 |
-| 34-matmul | 14.98 / 6,000 / 284.24 | 33.86 / 5,776 / 172.56 | 48.76 / 5,376 / 404.00 |
-| 35-kmp | 25.70 / 2,560 / 239.33 | 107.43 / 1,932 / 152.39 | 91.04 / 2,656 / 351.18 |
-| 36-knapsack | 24.55 / 1,408 / 174.51 | 51.35 / 1,676 / 147.06 | 24.48 / 2,304 / 308.18 |
-| 37-trie | 8.25 / 4,480 / 280.61 | 9.52 / 10,380 / 155.74 | 21.97 / 16,500 / 413.44 |
-| 38-primality | 51.95 / 4,480 / 182.45 | 54.08 / 4,748 / 141.09 | 68.05 / 1,664 / 267.72 |
-| 39-message-index | 54.60 / 14,540 / 309.38 | 47.79 / 11,284 / 240.89 | 42.02 / 9,452 / 614.98 |
-| 40-cycle-audit | 23.84 / 15,376 / 408.27 | 34.19 / 16,144 / 230.50 | 44.10 / 13,424 / 528.92 |
-| 41-stereo-meter | 8.24 / 976 / 199.69 | 10.13 / 3,724 / 163.79 | 15.37 / 5,548 / 379.43 |
+| 01-fizzbuzz | 1.97 / 544 / 65.63 | 2.14 / 1,420 / 173.34 | 3.00 / 2,632 / 296.08 |
+| 02-primes | 8.48 / 5,376 / 117.64 | 19.24 / 5,768 / 182.51 | 21.07 / 2,176 / 321.72 |
+| 03-reverse-words | 5.55 / 768 / 100.68 | 7.67 / 1,804 / 155.52 | 15.52 / 2,656 / 445.07 |
+| 04-collatz | 8.13 / 4,480 / 67.22 | 9.40 / 4,744 / 147.42 | 8.07 / 5,504 / 289.08 |
+| 05-palindromes | 2.45 / 768 / 118.91 | 5.07 / 1,548 / 148.91 | 6.67 / 1,792 / 274.42 |
+| 06-rle | 3.86 / 768 / 187.45 | 7.26 / 1,932 / 149.64 | 5.28 / 2,176 / 368.49 |
+| 07-anagrams | 6.06 / 4,208 / 192.13 | 6.41 / 3,168 / 308.32 | 11.91 / 3,840 / 1055.08 |
+| 08-brackets | 4.81 / 768 / 195.38 | 6.06 / 1,676 / 128.27 | 6.56 / 1,920 / 337.85 |
+| 09-caesar | 1.66 / 1,280 / 175.74 | 7.74 / 1,552 / 202.34 | 6.45 / 2,656 / 297.00 |
+| 10-base-convert | 3.85 / 768 / 128.49 | 4.28 / 1,164 / 177.96 | 5.26 / 1,920 / 328.35 |
+| 11-spiral | 2.45 / 3,072 / 205.98 | 3.52 / 4,496 / 214.96 | 9.16 / 3,512 / 411.56 |
+| 12-roman | 2.95 / 660 / 141.34 | 2.98 / 1,164 / 164.74 | 3.91 / 1,920 / 266.09 |
+| 13-word-freq | 37.69 / 23,740 / 164.62 | 47.84 / 10,896 / 242.66 | 57.78 / 17,136 / 618.59 |
+| 14-csv-report | 29.01 / 640 / 296.16 | 38.41 / 5,412 / 296.96 | 63.15 / 1,664 / 671.05 |
+| 15-log-analyzer | 12.25 / 640 / 267.59 | 16.46 / 8,220 / 307.83 | 13.71 / 1,536 / 920.05 |
+| 16-bank | 15.66 / 768 / 232.90 | 25.18 / 2,840 / 242.15 | 40.79 / 3,684 / 566.09 |
+| 17-grades | 9.76 / 1,408 / 299.77 | 11.98 / 2,740 / 378.27 | 25.70 / 2,176 / 1045.65 |
+| 18-expr-eval | 7.74 / 768 / 399.62 | 8.50 / 1,168 / 211.75 | 8.51 / 2,176 / 545.82 |
+| 19-life | 3.95 / 768 / 319.33 | 13.35 / 1,040 / 208.53 | 6.00 / 1,792 / 423.39 |
+| 20-shortest-path | 95.37 / 13,808 / 368.36 | 118.60 / 8,848 / 160.86 | 144.63 / 8,352 / 516.23 |
+| 21-text-wrap | 9.35 / 5,600 / 164.06 | 10.31 / 7,184 / 208.67 | 14.23 / 3,680 / 423.17 |
+| 22-nbody | 8.33 / 776 / 262.53 | 9.35 / 1,056 / 180.20 | 14.73 / 1,664 / 381.92 |
+| 23-vm | 67.19 / 788 / 331.36 | 69.21 / 1,048 / 242.44 | 101.35 / 1,664 / 859.40 |
+| 24-json | 38.03 / 8,960 / 398.16 | 43.67 / 9,248 / 294.37 | 44.25 / 17,136 / 977.12 |
+| 25-edit-distance | 31.60 / 1,024 / 234.89 | 50.84 / 1,296 / 176.27 | 76.14 / 1,792 / 456.72 |
+| 26-kmeans | 26.22 / 5,504 / 268.76 | 33.93 / 5,796 / 176.67 | 53.82 / 6,512 / 404.84 |
+| 27-orders | 41.38 / 7,680 / 585.26 | 42.78 / 7,224 / 520.06 | 59.73 / 9,452 / 1540.39 |
+| 28-mst | 36.36 / 28,040 / 193.91 | 39.92 / 19,348 / 207.83 | 85.40 / 20,080 / 465.57 |
+| 29-nqueens | 69.13 / 852 / 99.84 | 72.30 / 1,036 / 137.93 | 72.88 / 1,536 / 318.19 |
+| 30-maze | 31.96 / 23,568 / 233.69 | 48.32 / 25,232 / 220.70 | 50.91 / 28,272 / 428.09 |
+| 31-bigint | 57.83 / 872 / 293.46 | 71.62 / 1,044 / 237.38 | 72.58 / 1,792 / 507.68 |
+| 32-lru | 74.46 / 16,896 / 357.51 | 87.74 / 17,044 / 264.24 | 94.08 / 18,032 / 570.39 |
+| 33-topo | 53.27 / 14,924 / 309.77 | 63.53 / 15,040 / 238.28 | 87.79 / 17,264 / 794.93 |
+| 34-matmul | 15.96 / 6,000 / 307.65 | 35.88 / 5,776 / 198.20 | 52.33 / 5,376 / 391.57 |
+| 35-kmp | 26.57 / 2,560 / 232.06 | 100.58 / 1,932 / 161.60 | 94.37 / 2,660 / 369.76 |
+| 36-knapsack | 24.23 / 1,408 / 196.34 | 51.43 / 1,676 / 188.01 | 24.65 / 2,432 / 325.96 |
+| 37-trie | 8.06 / 4,480 / 277.35 | 9.31 / 10,380 / 163.02 | 21.12 / 16,500 / 389.42 |
+| 38-primality | 51.45 / 4,480 / 143.29 | 53.35 / 4,748 / 181.78 | 65.94 / 1,664 / 474.74 |
+| 39-message-index | 38.28 / 14,668 / 323.63 | 47.00 / 11,284 / 248.07 | 42.03 / 9,456 / 557.92 |
+| 40-cycle-audit | 24.00 / 15,380 / 446.56 | 35.48 / 16,144 / 252.38 | 45.37 / 13,420 / 541.91 |
+| 41-stereo-meter | 8.61 / 972 / 198.76 | 10.52 / 3,724 / 160.42 | 15.83 / 5,552 / 381.11 |
 
-## The three newest programs
+## The three newest programs and close calls against Rust
 
 | Task | Paired Thorn / Rust | Paired Thorn / C++ |
 | --- | ---: | ---: |
-| 39-message-index | 1.128 [1.119, 1.154] | 1.273 [1.246, 1.318] |
-| 40-cycle-audit | 0.685 [0.675, 0.713] | 0.528 [0.521, 0.545] |
-| 41-stereo-meter | 0.820 [0.814, 0.830] | 0.538 [0.534, 0.550] |
+| 07-anagrams | 0.974 [0.929, 1.010] | 0.511 [0.494, 0.534] |
+| 12-roman | 0.982 [0.951, 1.023] | 0.765 [0.749, 0.778] |
+| 18-expr-eval | 0.953 [0.863, 1.011] | 0.913 [0.851, 0.952] |
+| 39-message-index | 0.804 [0.780, 0.825] | 0.913 [0.880, 0.946] |
+| 40-cycle-audit | 0.672 [0.659, 0.715] | 0.523 [0.511, 0.553] |
+| 41-stereo-meter | 0.827 [0.799, 0.841] | 0.542 [0.532, 0.551] |
 
-For each pair, divide times within a round, then take the median and
-order statistics 11 and 23 of the 33 ratios. An interval entirely below
-1 is a clear win in that comparison, not a simultaneous confidence band
-across the suite. Peak RSS is the child high-water mark, not compiler or
-system RAM. The `/bin/true` floor was 448 KiB. Stereo Meter streams its
-input in both Thorn versions; repository Rust and C++ keep it in memory.
-See the [frozen workload notes](../../docs/research/phase-4-expansion.md).
+Each entry is the median paired runtime ratio with the 11th and 23rd
+ordered ratios in brackets. An interval entirely below 1 is a clear win
+for that comparison, not a simultaneous confidence band across all 41.
+Peak RSS is the process high-water mark, not compiler or system RAM.
+The `/bin/true` floor was 540 KiB.
+[Frozen workload notes](../../docs/research/phase-4-expansion.md).
 
 ## What changed in this run
 
-Cycle Audit went from 47.19 to 23.84 ms; peak RSS fell from 30,848 to
-15,376 KiB and the primed build rose from 369.93 to 408.27 ms. It was
-the only program with a change in generated C. The stock Rust comparison
-moved from 39/41 to 40/41 within this run. All rows, including losses,
-remain in the score. Shifts on other programs are not new compiler wins.
+Message Index went from **53.09 to 38.28 ms**. Peak RSS went from 14,540 to
+14,668 KiB and the primed build from 338.06 to 323.63 ms. It was the only
+program with a change in generated C. The previous and new compilers
+recorded 40/41 and 41/41 runtime medians at or below Rust respectively
+in this run. Shifts elsewhere are not new compiler wins.
 
-For the paired comparison, build the previous revision
-`8bc338803d91e32d18b53cadda9f82f40f524862` in a separate checkout
-called `before`, then run the prepared scorecard from this checkout:
+Build the previous revision `2c9aa7bdac64af24f79ce1de4c12db214b25fc0a` in a
+separate checkout called `before`, then run from this prepared checkout:
 
 ```sh
 nice -n 10 target/release/scorecard --pin 8 --rounds 33 --build-rounds 3 \
-  --seed 40873 --max-busy 5 --thorn base=../before/target/release/thorn \
+  --seed 39873 --max-busy 5 --thorn base=../before/target/release/thorn \
   --thorn th=target/release/thorn --json scorecard.json --md scorecard.md
 ```
 
-The raw report uses `base` for that earlier compiler, `th` for the current
-one (code and tests tree `475edd598cb4b512abcfc3f95d568f3decec79e3`),
-`rs` for Rust and `cpp` for C++. Only compiler paths were made relative.
-Scorecard source blob: `21e97c1756cef3069148a66b153bde17ad583e6b`.
+In the raw report `base` is the previous compiler, `th` the new compiler
+(code and tests tree `392e84526673a37c9a9a3c3c0656d91b7eb3c9e5`), `rs` Rust and
+`cpp` C++. Only compiler paths were made relative. Scorecard source
+blob: `21e97c1756cef3069148a66b153bde17ad583e6b`.

@@ -79,7 +79,7 @@ parsing them twice, 23.81 ms retaining and replaying a checked prefix.
 Linux x86-64 AMD EPYC 9V74, GCC/G++ 14.2.0, Clang 19.1.7, rustc 1.92.0.
 Fresh whole processes with one warmup and randomized order per round.
 Times are medians in ms. Ratios are medians of within-round ratios.
-[Default 41](../../bench/report/current-scorecard.md) · [raw data](../../bench/report/current-scorecard.json).
+[Default 41](https://github.com/skylarryan212-maker/Thorn/blob/2c9aa7bdac64af24f79ce1de4c12db214b25fc0a/bench/report/current-scorecard.md) · [raw data](https://github.com/skylarryan212-maker/Thorn/blob/2c9aa7bdac64af24f79ce1de4c12db214b25fc0a/bench/report/current-scorecard.json).
 
 | CPU / compiler / seed | Rounds | Before | After | Stock Rust | Stock C++ | After / Rust | Wins vs Rust |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
