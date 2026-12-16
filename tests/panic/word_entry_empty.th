@@ -1,0 +1,4 @@
+# panic: index -1 out of range (length 0)
+b:{str:[int]}={"key":[]}
+for k in "new key".split:
+ if k !in b||b[k][-1]!=0:b[k].push(0)
