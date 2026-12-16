@@ -101,6 +101,21 @@ def verify(work, original, stage, env, web):
     subprocess.run([stage, "check", "--v1", "bootstrap/engine.th"],
                    env=env, cwd=ROOT, check=True, timeout=90)
     print("Stage-2 checked its own compiler source", flush=True)
+    cursor = work / "cursor-hosted-only.th"
+    fixture = (ROOT / "compiler/tests/fixtures/cursor_rules.th.txt").read_text()
+    for name in ("p", "as", "use", "no_alloc"):
+        cursor.write_text(fixture.replace("parser p:", f"parser {name}:", 1))
+        restricted = subprocess.run([stage, "check", "--v1", "--diagnostic-format=json", cursor],
+                                    env=env, timeout=30, capture_output=True)
+        if restricted.returncode != 1:
+            raise RuntimeError(f"standalone parser must reject hosted-only cursor {name}")
+        diagnostic, = json.loads(restricted.stdout)["diagnostics"]
+        if (diagnostic["code"] != "THORN_PARSE"
+                or diagnostic["message"] != "parser cursor notation is not supported by the experimental standalone compiler"
+                or diagnostic["help"] != "use the Rust-hosted Thorn compiler with --v1"
+                or diagnostic["span"]["start"] != {"line": 2, "column": 1}):
+            raise RuntimeError(f"wrong standalone cursor diagnostic for {name}: {diagnostic}")
+    print("Stage-2 reports the hosted-only cursor boundary", flush=True)
     control(work, stage, env)
     semantics.verify(ROOT, work, stage, original, env)
     # Compare classifications and actual structured error payloads, not

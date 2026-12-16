@@ -252,6 +252,8 @@ parse(&g:G,unit:str,source:str,file:bool,first:int):[int]=
   cols.push(col)
   ends.push(last)
   tags.push(tag(k,w))
+ if file&&words.len>2&&words[0]=="parser"&&(tags[1] in [1,63,64,65])&&tags[2]==14:
+  issue(unit,lines[0],cols[0],lines[0],ends[0],"THORN_PARSE","parser cursor notation is not supported by the experimental standalone compiler","use the Rust-hosted Thorn compiler with --v1")
  tape=grammar.parseunit(tags,g.v1,file)
  if tape[-4]!=0:
   pos=min(tape[-3],lines.len-1)

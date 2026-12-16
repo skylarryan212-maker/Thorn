@@ -1,0 +1,38 @@
+# Hosted v1 fixture. The Phase 11 seed need not accept this source.
+parser p:Cursor via classify,unclassified,eat,require,event
+type Cursor(t:[int],at:int,v1:bool,err:int,out:[int])
+
+index(p:Cursor,k:int):int=p.at+k
+classify(p:Cursor,k:int):int=index(p,k)<p.t.len?p.t[index(p,k)]:0
+unclassified(p:Cursor,k:int):int=classify(p,k)+100
+eat(&p:Cursor,tag:int):bool=
+ if classify(p,0)!=tag:return false
+ p.at+=1
+ true
+require(&p:Cursor,tag:int,code:int)=
+ if p.err==0&&!eat(&p,tag):p.err=code
+event(&p:Cursor,kind:int,mark:int,data:int)=
+ if p.err==0:
+  p.out.push(kind)
+  p.out.push(mark)
+  p.out.push(data)
+
+rule start()=
+ on 1:
+  emit(10,pos,raw)
+  tail()
+ otherwise 7:
+  step
+ else:
+  expect(0,44)
+rule tail()=
+ bail
+ if v1mode&&take(2):emit(20,pos,peek(0))
+ expect(3,99)
+ bail
+ step
+ emit(30,pos,peek)
+ # A nested expression uses the same cursor with its original byte spans.
+ emit(40,inputs.len,int("{error}"))
+ c=raw(1)
+ if c==100:events.push(255)

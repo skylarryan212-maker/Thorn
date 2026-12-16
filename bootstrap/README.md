@@ -62,7 +62,10 @@ and test actual executed behavior. The pinned Rust source must not be
 silently replaced by the changing checkout. Don't commit generated C,
 ELFs, toolchains or benchmark fixtures.
 
-**Limits:** No automatic fallback to the optimizing compiler. The standalone
+**Limits:** No automatic fallback to the optimizing compiler. The
+[hosted v1 parser cursor notation](../spec/thorn.md#parser-cursor-rules-hosted-v1)
+is not accepted by this standalone snapshot. The compiler sources continue to
+use syntax accepted by the pinned seed. The standalone
 CLI does not implement every command-line option (notably `--dev`), the
 normal artifact cache or network fetching. Use local package images. Builds
 will not replace a different existing output: use a fresh name with `-o`.

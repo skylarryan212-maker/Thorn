@@ -145,6 +145,67 @@ functions can share a list, map, field or variable: `ops={"+":{a,b->a+b},"-":{a,
 `ops[op](x,y)`. Write the type when nothing else shows the parameters: `fs:[int->int]=[]`,
 `type Btn(label,on:str->())`. A function that never meets another is called directly.
 
+## Parser cursor rules (hosted v1)
+
+Parser rules let a recursive-descent parser declare its working cursor once. This is opt-in for one
+file: put the parser directive before its first definition or import, and use `rule` for functions that
+share that cursor. Ordinary functions and all other files keep ordinary Thorn syntax.
+
+```thorn
+parser p:Cursor via classify,unclassified,eat,require,event
+type Cursor(t:[int],at:int,v1:bool,err:int,out:[int])
+
+rule expression()=
+ bail
+ start=pos
+ term()
+ on 22:
+  expression()
+  expect(14,14)
+  expression()
+  emit(19,start,0)
+```
+
+This is an excerpt. The five adapter functions and the cursor record are defined in the same file.
+The adapters are positional in the directive: names like `classify` and `eat` are examples, not
+reserved words. The checked record has `t:[int]`, `at:int`, `v1:bool`, `err:int` and `out:[int]` fields.
+Additional fields are allowed.
+
+| Rule expression or statement | Ordinary Thorn meaning with the example adapters |
+|---|---|
+| `peek`, `peek(n)` | `classify(p,0)`, `classify(p,n)` |
+| `raw`, `raw(n)` | `unclassified(p,0)`, `unclassified(p,n)` |
+| `take(tag)` | `eat(&p,tag)` |
+| `expect(tag,code)` | `require(&p,tag,code)` |
+| `emit(kind,start,data)` | `event(&p,kind,start,data)` |
+| `pos`, `error`, `v1mode`, `inputs`, `events` | `p.at`, `p.err`, `p.v1`, `p.t`, `p.out` |
+| `step`, `bail` | `p.at+=1`, `if p.err!=0:return` |
+| `on 22:`, `otherwise 18:` | `if eat(&p,22):`, `elif eat(&p,18):` |
+
+The first two adapters take the cursor by value and one integer offset, and declare an integer
+result. The third takes the cursor in place and an integer tag, and declares a boolean result. The
+last two take the cursor in place followed by two and three integers, respectively. They own the
+error-recording and event-recording behavior; for example, the notation does not itself define what
+a token tag means or what a failed consume does. All calls and field updates go through the usual
+Thorn type, mutation and borrow checks, with no separate runtime. `on` and `otherwise` use literal
+integer tags and follow the same branching rules as `if` and `elif`, including short-circuiting.
+
+A rule uses an indented body and otherwise has the same explicit parameters and result syntax as a
+function. It is declared with an implicit first in-place cursor parameter. Inside rules, calls to
+other rules in that file supply it automatically; outside a rule, call them as functions with the
+explicit first `&cursor` argument, including across imports. The cursor variable, rule names and
+the contextual words in the table cannot be rebound inside a rule. The adapter functions are
+selected by the directive, even if an ordinary local has the same name as an adapter. Written
+calls to ordinary local names still follow normal Thorn lookup. The cursor fields in the table are
+writable places when the usual in-place rules allow it. An underscore remains a discard in bindings
+that normally support it, such as loop variables and patterns.
+
+Use the Rust-hosted compiler with `--v1` (or a v1 project), including for `thorn fmt`. Diagnostics point
+into the original file; the directive is the written reference to its adapters. The experimental
+Phase 11 standalone compiler currently rejects this notation explicitly. Its seed and sources have
+not been migrated, so the existing pinned bootstrap stays usable. Parser rules are optional and
+there is no general source-minification mode.
+
 ## Types and matching
 
 ```
